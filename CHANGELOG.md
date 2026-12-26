@@ -1,0 +1,93 @@
+# Changelog
+
+Changes in Octumbra compared with VODKA 0.9.2. Brackets name the pull request or commit and the author of work we took over.
+Code from other projects keeps its GPL-3.0-or-later license.
+
+## Raw reflections
+
+- **Reflections no longer use ray data from an older frame.** Our logs showed 114 to 334 such frames in a session. The rays of one view could be replaced by those of another before they were used. Each view now keeps its own copy, and the fault did not come back in the logs of the next sessions.
+- **Very bright light no longer turns black.** In water and glass, the limit for bright light now follows the exposure. In our tests the old fixed limit could remove most of the light of strong lamps. (larp-more-better [#554](https://github.com/larp-more-better/larp-more-better/pull/554), @Bionov and @nakedirony; vodka-reflection-fixes `820e31c`, @LITH)
+- **Ray Reconstruction no longer starts over when a frame has no reflection distances.** VODKA 0.9.2 decides this in another way, so we wrote a rule of our own for it. (larp-more-better [#826](https://github.com/larp-more-better/larp-more-better/pull/826), @isitrunningonounce)
+- Fixed flicker in trees and fine detail with DLSS or FSR frame generation. (larp-more-better [#452](https://github.com/larp-more-better/larp-more-better/pull/452), @spartaque12)
+- Reflections of objects drawn in groups no longer flash in another color. (Vodka Continued `cd11447`, @Sanjxz; found by @gamingwithhomie and @ZakME)
+- Reflections on worn paint and leather no longer switch fully on or off at a hard limit with raw reflections. (vodka-reflection-fixes `820e31c`, @LITH)
+
+## Shadows and light
+
+- **Smoother ray-traced lamp shadows.** There is less grain at their soft edges. We measured how wide the game blurs and never go wider, so contact shadows stay sharp. Very soft shadows end up a little sharper than the game's. New parts of the picture get more samples until they settle. (based on Vodka Continued `83340ca`, @ClemEsBot1)
+- Added **Steadier light in dark corners**, off by default. It reduces dotted patches that flicker. Light is averaged over up to 12 frames, but a real change is followed at once. We tested it with moving shadows, and the trail behind them stays close to that of the game itself. (cause found by @LITH in vodka-reflection-fixes `820e31c`)
+- **The settings of the light probes can no longer be erased by accident.** The game clears a list and relies on its end being respected. Here the clearing could run on into data behind it. This may fix pitch-black rooms with glaring lights. Our version changes only the lists that have such data behind them. (Darner #1196, @NotGomenesai; Tequila [#57](https://github.com/recompdev/tequila/pull/57), @ssobii2)
+- Fixed half shadows that were too bright for lamps with screen-space shadows. Our shaders store the right value at once, so no extra pass is needed. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
+- Fixed a fault in the shader that prepares lamp shadows, with our own code. It left out the lower half of each 8x8 pixel tile. (larp-more-better [#830](https://github.com/larp-more-better/larp-more-better/pull/830), @MaximiliumM)
+- Fixed dark squares in ray-traced lamp shadows. The lighting read a wrong value from the shadow texture. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
+- Fixed glowing hair in sunlight. (larp-more-better 0.8.1)
+- Fixed dots in ray-traced sun shadows of things that stand still, such as fences. (larp-more-better [#578](https://github.com/larp-more-better/larp-more-better/pull/578), @manupa14)
+- Fixed ray-traced light on people that could be wrong in part of a tile. (larp-more-better [#830](https://github.com/larp-more-better/larp-more-better/pull/830), @MaximiliumM)
+- Fixed uneven hair shadows where the two halves of an 8x8 pixel tile were computed apart. (larp-more-better [#830](https://github.com/larp-more-better/larp-more-better/pull/830), @MaximiliumM)
+- Fixed four shaders that could read the surface or decal of a neighboring pixel. (Tequila `d3dfe1d3`, @recompdev)
+
+## Video memory
+
+- Added **When VRAM runs short**. **Protect near** is the default. It keeps close textures sharp and takes detail from distant ones first, but uses more VRAM. Before, a full card also blurred things right in front of you. **Cut all** works as before. **Custom** sets each of five distances.
+- 3D models and ray tracing take memory in smaller pieces on 8 GB cards, so empty pieces can be given back.
+- Data that every frame reads now asks Windows to stay on the card when it is full. (Darner #1180, @Baphomet; Vodka Continued `d4c75ba`, @ClemEsBot1)
+- Tidying of texture memory no longer starts over when memory pressure changes. (Vodka Continued `66c0ef2`, @Ibn_batutta)
+- Unused frame generation textures are released after 10 seconds. (Vodka Continued `8238ea1`, @Habib)
+- Added **Smaller 3D model blocks**, experimental and off by default. It can save memory but may stutter.
+
+## Trees and ground
+
+- **Fixed stains and markings of one object that could appear on the object below it,** in tiles of 8 by 8 pixels. Our version compares the whole tile at once. In our test on the graphics card it sorted 852,421 made-up tiles without an error and took no longer than before. (Tequila `54a1893c`, @recompdev; original in Darner `637c992`, @TrustNo1)
+- **Trees** on High or Ultra now keep their branches farther out. Before, trees could vanish between their last model and the flat stand-in. (larp-more-better [`8e44352`](https://github.com/larp-more-better/larp-more-better/commit/8e4435261e))
+- Fixed far trees and plants that vanished for a single frame. (larp-more-better [#571](https://github.com/larp-more-better/larp-more-better/pull/571), @manupa14)
+- Fixed dark specks on 41 more road materials under headlights. (Vodka Continued `34d9910`, @ClemEsBot1; original by @rison1337)
+- Fixed black tiles at the edges of ground decals. (Jaxe [#527](https://github.com/JaxeMaster/Jaxe/pull/527), @Dexterzoo, @Pooldead)
+
+## Objects
+
+- Fixed missing data for some objects, where a shader read zeros. We do not know yet which objects it affects. (Vodka Continued `e9ee79e`, @grosterr)
+- Ray tracing no longer builds a scene from the old addresses of objects built in the same step. (Vodka Continued `0ef6ff1`, @Sanjxz)
+
+## Stability and speed
+
+- **Six shaders for sun shadows, bounced light, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
+- Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)
+- The game keeps running when Windows refuses a new thread. (Vodka Continued `80d95ec`, @rodziggy)
+- A save in progress is finished before a graphics failure closes the game. (Vodka Continued #208, @Selene0623; original by @iTwiixZ)
+- A particle effect in explosions can no longer ask for more work than a card can do at once. (Vodka Continued `2ceec4f`, @samblian)
+- Large damaged records are read again. (Vodka Continued `d2ef1df`, @hombx)
+- The report written after a freeze can no longer crash the game. (Vodka Continued #377, @druideirabr)
+- Less graphics card work for meshes on bones, with the same output. (Tequila `341218a1`, @recompdev)
+- Less processor work for each frame and while textures stream in. (Vodka Continued `6334aec`, `7d1de71`, `ac2521e`, `3437750`, `f8e9d46`, `28fc09b`, `59dd1cb`, `bd8518e`, `5c0a93b`, @Ibn_razzi)
+- Ready textures no longer wait for ones still being unpacked. (Vodka Continued `4e882ee`, @Ibn_batutta)
+- **Prepare shaders** reads only the files that hold shaders. (Vodka Continued `fc63987`, @ClemEsBot1)
+
+## Settings
+
+- **The console presets now use the real levels of the consoles.** We read all 66 engine tweaks for **Series S**, **PS5 / Series X** and **PS5 Pro** from the game's own list and checked the Series X levels in the running game. The earlier PS5 Pro preset was higher than the console in 12 of them.
+- **Removed quality levels that change nothing, and 20 settings the game never reads.** We followed each setting to the code that uses it.
+- **Sun shadows** and **See-through shadows** now show where a higher level has the lower quality. The game's Medium sun shadows are below Low, and its Ultra see-through shadows are below High.
+- The advanced F9 overlay shows for each of five distances whether low VRAM is lowering textures right now, and by how much.
+- **Vignette**, **Aim and speed vignette**, **Dark screen edges** and **Heat haze** take any value from 0% to 100% and change without a restart.
+- Added **Film grain** and **Lens effects**, from 0% to 100%.
+- The color filter takes any value from 0% to 100%.
+- Added **Faster startup**, on by default. It skips the camera flight between loading a save and playing.
+- Added **Map zoom out** and **Map zoom in**. The pause menu map zooms 1.5 times farther out and closer in by default, and up to 2 times.
+- **DLSS INT8** for RTX 20 and 30 cards is now two settings. **DLSS RR INT8** speeds up Ray Reconstruction and is on by default. **DLSS SR INT8** is for upscaling.
+- **Series S, Series X and PS5 Pro** now change the engine tweaks only. Resolution, upscaling, reflections and Reflex stay as you set them.
+- The engine tweaks are now listed directly in **Advanced**, in the same groups in the launcher and F10. The search finds them too.
+- **Ray-traced sun shadows** now says that it needs a restart.
+- **Motion blur strength** and **Motion blur limit** are now next to Motion blur.
+
+## Launcher
+
+- The bottom bar has two buttons: **Play** and **Prepare shaders**. The second one is off once the shaders are ready, also after a restart.
+- **System** is one page with PC recommendations, runtimes and logs. The benchmark opens from there.
+- There are two themes, **Dark** and **Light**.
+- The launcher is in English only. **Game language** still sets the language of the game.
+- Removed the quality presets, settings and mod profiles, VRAM estimates, interface size, desktop shortcut, playtime and duplicate texture bias.
+
+## Platform
+
+- Added `build.cmd`, which downloads the build tools and builds everything.
+- Removed Linux, Wine and Proton support.

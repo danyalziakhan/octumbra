@@ -1,0 +1,276 @@
+import { gameTabPathKeys, pathFields, pathsReady } from './controls'
+import { refreshDisplays } from './displays'
+import { setNotice } from './feedback'
+import { refreshBindings } from './pages/keybinds'
+import { refreshSaveSources, rememberFolder } from './pages/saves'
+import { drawSettingsTabContent, flushPendingWrites } from './pages/settings'
+import { refreshPcChecks, refreshRuntimes } from './pages/system'
+import { refreshSettings, saveConfig } from './persistence'
+import { loadPreparation } from './preparation'
+import { el, pathIndicator } from './render'
+import { state, type CacheEdit } from './state'
+import { type Paths, type RuntimeStatus } from './types'
+import { drawCoreMismatch, keepSelectedCore, sameCoreMismatch, updateCoreMismatch } from './core-pairing'
+import { views } from './views'
+import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
+
+async function refreshReady(): Promise<void> {
+  const allKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings', 'shaderReplace']
+  const snapshot = allKeys.map(k => state.config.paths[k])
+
+  const game = state.config.paths.gameDir
+  const results = await Promise.allSettled(
+    allKeys.map((key, i) => key === 'gameDir' && snapshot[i] && (!state.ready || state.firstRunPending)
+      ? invoke<string | null>('inspect_game_dir', { path: game })
+      : invoke<void>('check_path', { key, path: key === 'gameDir' ? game : snapshot[i] })),
+  )
+
+  if (game !== (state.config.paths.gameDir)) return
+  if (allKeys.some((k, i) => state.config.paths[k] !== snapshot[i])) return
+
+  const wasReady = state.ready
+  allKeys.forEach((key, i) => {
+    const field = pathFields.find(f => f.key === key)!
+    const raw = snapshot[i]
+    const res = results[i]
+    if (res.status === 'fulfilled') {
+      if (field.optional && !raw) {
+        state.pathStates[key] = { state: 'optional', detail: key === 'shaderReplace' ? 'Auto' : 'Optional' }
+      } else {
+        state.pathStates[key] = { state: 'ok', detail: field.optional ? 'Active' : 'Ready' }
+        if (key === 'gameDir' && res.value) state.pathStates[key].version = res.value
+      }
+    } else {
+      const reason = String(res.reason ?? 'Invalid path')
+      state.pathStates[key] = {
+        state: raw ? 'error' : 'missing',
+        detail: raw ? reason : 'Not set',
+      }
+    }
+  })
+
+  state.ready = pathsReady('play', state.pathStates)
+  if (!state.ready) {
+    state.firstRunPending = true
+    if (!wasReady && state.tab === 'Settings' && state.settingsTab === 'graphics' && !state.search) state.tab = 'Play'
+  }
+  if (state.tab === 'Play' && (wasReady !== state.ready || state.firstRunPending)) {
+    views.renderPane()
+  } else if (state.tab === 'Play') {
+    views.updateChrome()
+  } else {
+    if (state.tab === 'Settings' && state.settingsTab === 'advanced') drawSettingsTabContent()
+    if (state.tab === 'Settings' && (state.settingsTab === 'launcher' || state.search || state.changedOnly)) {
+      // A blur can finish validation between mousedown and click. Leave the
+      // controls mounted and refresh only the path indicators.
+      for (const key of gameTabPathKeys) {
+        const status = pathIndicator(key)
+        const dot = el('path-dot-' + key)
+        const label = el('path-state-' + key)
+        if (dot) dot.className = status.dot
+        if (label) {
+          label.className = status.label
+          label.textContent = status.detail
+        }
+        el('path-' + key)?.setAttribute('aria-invalid', String(status.invalid))
+      }
+    }
+    views.updateChrome()
+  }
+}
+
+// `allowed` is asked once more right before the setting is written.
+function changePath(key: keyof Paths | 'mfgUnlocker', value: string, allowed?: () => boolean): Promise<boolean> {
+  // Blur starts validation before Open gets the click.
+  const edit: CacheEdit | undefined = key === 'cacheDir' ? { value } : undefined
+  if (edit) state.cacheEdit = edit
+  const saved = savePath(key, value, edit, allowed)
+  if (edit) edit.saved = saved
+  const pending = state.pendingPaths ??= new Set()
+  pending.add(saved)
+  return saved.finally(() => pending.delete(saved))
+}
+
+async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: CacheEdit, allowed?: () => boolean): Promise<boolean> {
+  const previous = key === 'mfgUnlocker' ? state.config.launch.mfgUnlocker : state.config.paths[key]
+  const original = el<HTMLInputElement>('path-' + key)
+  const syncInput = (next: string) => {
+    const input = edit ? el<HTMLInputElement>('path-cacheDir') : original
+    if (input) input.value = input.title = next
+  }
+  const pending = edit && state.cacheWrite
+  if (edit && pending) {
+    try {
+      await pending.done
+    } catch {
+      if (edit !== state.cacheEdit) return false
+      if (value === pending.value) {
+        syncInput(edit.value = state.config.paths.cacheDir)
+        return false
+      }
+    }
+    if (edit !== state.cacheEdit) return false
+  }
+  // #4278: VODKA's own folder, picked by hand, is what a blank setting
+  // already uses. Keep it blank so the shader cache key does not change,
+  // also when it was saved before.
+  const bundled = key === 'shaderReplace' && value !== '' &&
+    await invoke<boolean>('is_bundled_shader_dir', { larpExe: state.config.paths.larpExe, path: value }).catch(() => false)
+  if (bundled) value = ''
+  if (value === (edit ? state.config.paths.cacheDir : previous)) {
+    if (bundled) {
+      syncInput(value)
+      setNotice('This is Octumbra’s bundled shader folder, already used when the setting is blank. The setting stays blank.')
+    }
+    if (edit) {
+      syncInput(value)
+      await refreshReady()
+      return edit === state.cacheEdit && state.pathStates.cacheDir.state === 'ok'
+    }
+    return true
+  }
+  let saved = false
+  try {
+    await invoke<void>('check_path', { key, path: value })
+    if (key === 'dataDir' || key === 'bindings' || key === 'gameDir') {
+      await flushPendingWrites()
+    }
+    if (edit && edit !== state.cacheEdit) return false
+    if (allowed && !allowed()) return false
+    // Without a chosen file, the bindings file follows the game and data folders.
+    const reloadBindings = key === 'bindings' || key === 'gameDir' ||
+      (key === 'dataDir' && state.config.paths.bindings !== state.bindingsSource?.path)
+    const invalidateBindings = () => {
+      state.bindingsRevision++
+      state.bindingsState = undefined
+      state.bindingsSource = undefined
+      state.bindingsLoading = false
+      state.capturingBind = null
+    }
+    if (key === 'bindings') invalidateBindings()
+    if (key === 'mfgUnlocker') state.config.launch.mfgUnlocker = value
+    else if (!edit && key !== 'dataDir' && key !== 'larpExe' && key !== 'gameDir' && key !== 'shaderReplace') state.config.paths[key] = value
+    syncInput(value)
+    setNotice()
+    const label = key === 'mfgUnlocker' ? 'Custom MFG DLL' : pathFields.find(f => f.key === key)?.label
+    if (edit) {
+      const done = saveConfig(label, { key: 'cacheDir', value })
+      state.cacheWrite = { value, done }
+      try {
+        await done
+      } finally {
+        state.cacheWrite = undefined
+        if (!state.cacheEdit) syncInput(state.config.paths.cacheDir)
+      }
+    } else if (key === 'dataDir' || key === 'larpExe' || key === 'gameDir' || key === 'shaderReplace') {
+      // Staged: a failed write leaves the setting as it was.
+      await saveConfig(label, { key, value })
+      if (reloadBindings) invalidateBindings()
+    } else await saveConfig(label)
+    saved = true
+    if (bundled) setNotice('This is Octumbra’s bundled shader folder, already used when the setting is blank. The setting stays blank.')
+    if (edit && edit !== state.cacheEdit) return false
+
+    if (key === 'dataDir') {
+      if (previous) rememberFolder(previous)
+      state.savesExtra = null
+      state.saveSourcesRequest++
+      state.saveSources = null
+      if (state.tab === 'Saves') {
+        views.renderPane()
+        void refreshSaveSources()
+      } else if (state.firstRunPending) {
+        void refreshSaveSources().then(() => {
+          if (state.tab === 'Play' && state.firstRunPending) views.renderPane()
+        })
+      }
+      state.settingsRequest++
+      state.settingsLoaded = false
+      state.values = {}
+      // The last used display is remembered beside the settings.
+      void refreshDisplays()
+      await refreshSettings()
+      if (previous) {
+        setNotice(`Data folder changed. Your earlier saves remain in "${previous}". You can switch back on the Saves page.`)
+      }
+    }
+    if (reloadBindings) await refreshBindings()
+    if (key === 'gameDir' || key === 'shaderReplace') void refreshPcChecks(true)
+    if (key === 'larpExe') {
+      if (state.runtimeAuto?.active) void state.runtimeAuto.stop()
+      if (state.coreMismatch) updateCoreMismatch(null)
+      state.packages = []
+      state.runtimeAuto?.changed()
+      state.runtimesChecked = false
+      state.runtimeRequest++
+      void refreshRuntimes(state.tab === 'System')
+      void refreshPcChecks(true)
+    }
+    if (state.tab === 'Settings' && !edit) drawSettingsTabContent()
+    void loadPreparation()
+    await refreshReady()
+    return !edit || state.pathStates.cacheDir.state === 'ok'
+  } catch (error) {
+    if (edit && edit !== state.cacheEdit) return false
+    if (edit && !saved) syncInput(edit.value = state.config.paths.cacheDir)
+    else if (!edit && (key === 'mfgUnlocker' ? state.config.launch.mfgUnlocker : state.config.paths[key]) === previous) syncInput(previous)
+    setNotice(error, true)
+    return false
+  }
+}
+
+async function pickPath(key: keyof Paths | 'mfgUnlocker'): Promise<boolean | undefined> {
+  // A blur save can already be in flight before Browse receives the click.
+  if (state.pendingPaths?.size) await Promise.allSettled([...state.pendingPaths])
+  const before = key === 'cacheDir' ? state.cacheEdit : undefined
+  const field = pathFields.find(f => f.key === key)
+  const ext = key === 'mfgUnlocker' ? 'dll' : field?.ext
+  const locatingCore = key === 'larpExe' && state.firstRunPending
+  const currentPath = () => key === 'mfgUnlocker' ? state.config.launch.mfgUnlocker : state.config.paths[key]
+  const current = currentPath()
+  const chosen = await open({
+    title: locatingCore ? 'Locate core' : `Select ${field?.label ?? 'MFG-Unlocker DLL'}`,
+    directory: !ext,
+    multiple: false,
+    defaultPath: current || undefined,
+    filters: ext && !locatingCore ? [{ name: `${ext.toUpperCase()} files`, extensions: [ext] }] : undefined,
+  })
+  if (key === 'cacheDir' && state.cacheEdit !== before) return
+  if (typeof chosen !== 'string') return
+  // A path save can finish while the native dialog is open.
+  if (currentPath() !== current) return
+  if (chosen === current && (key === 'gameDir' || key === 'larpExe')) {
+    await refreshReady()
+    return state.pathStates[key].state === 'ok'
+  }
+  return changePath(key, chosen)
+}
+
+export async function resolveCoreMismatch(action: string): Promise<void> {
+  const pair = state.coreMismatch
+  if (!pair || state.pairingBusy || state.pendingPaths?.size) return
+  if (action === 'keep') return keepSelectedCore(pair)
+  state.pairingBusy = true
+  drawCoreMismatch()
+  try {
+    if (action === 'pick') {
+      await pickPath('larpExe')
+    } else if (action === 'switch' && pair.bundled) {
+      // The ZIP may have been moved or replaced while the notice was open.
+      const { mismatch } = await invoke<RuntimeStatus>('runtime_status', { larpExe: pair.selected })
+      if (!sameCoreMismatch(state.coreMismatch, pair) || state.config.paths.larpExe !== pair.selected) return
+      if (mismatch?.bundled !== pair.bundled || mismatch.selectedBuild !== pair.selectedBuild ||
+          mismatch.launcherBuild !== pair.launcherBuild) {
+        await refreshRuntimes()
+        return
+      }
+      await changePath('larpExe', pair.bundled)
+    }
+  } finally {
+    state.pairingBusy = false
+    drawCoreMismatch()
+  }
+}
+
+export { changePath, pickPath, refreshReady }

@@ -1,0 +1,115 @@
+<p align="center"><img src="design/octumbra.svg" width="128" alt=""></p>
+
+<h1 align="center">Octumbra</h1>
+
+Better light and shadows on graphics cards with 8 GB. The name joins *octo* for eight and *umbra* for shadow.
+It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX 3070 Ti.
+
+**There are no releases or ready-made builds.** This repository holds source code only. You build Octumbra yourself with one command.
+
+## What is different
+
+- **Close textures stay sharp when video memory runs out.** VODKA 0.9.2 also blurs things right in front of you when the card is full. Octumbra takes detail from distant textures first. You can set each of five distances yourself.
+- **Cleaner reflections with Ray Reconstruction.** Reflections could be built from the ray data of an older frame. Each view now keeps its own. Bright lamps keep their light in water and glass.
+- **Smoother ray-traced lamp shadows.** The filter never blurs wider than we measured in the game, so there is less grain and contact shadows stay sharp.
+- **Steadier light in dark corners,** as an option. Dotted patches flicker less, and light still follows a moving shadow.
+- **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list. Settings and levels that change nothing are gone from the menus.
+- Fixes for dark squares in lamp shadows, dots in sun shadows, glowing hair, stains on the wrong object and dark specks on roads.
+- Fixes for trees that vanish, flicker with frame generation, and crashes.
+- Less work for the graphics card and the processor with the same output.
+
+[CHANGELOG.md](CHANGELOG.md) lists all changes from VODKA 0.9.2 and where they came from.
+
+> [!IMPORTANT]
+> **No game content is included.** This repository contains no original game files, assets, saves, caches or proprietary SDK binaries. You need your own copy of the Xbox Series title. The project is independent of the game's developer and publisher and is not endorsed by them. The replacement shaders are written by hand or adapted from the translator's own output.
+
+> [!WARNING]
+> **Tested on one PC only:** NVIDIA GeForce RTX 3070 Ti 8 GB, Intel Core i5-12600K, 32 GB of memory and Windows 11. On other hardware, above all on AMD and Intel graphics cards, Octumbra has not been tried and may crash or show wrong pictures. If it does, please open an issue with your hardware, your driver version and the log. The untouched VODKA 0.9.2 is a good way to check whether the fault is ours.
+
+## Requirements
+
+- **Your own copy of the Xbox Series title.**
+- **Windows 10 or 11, 64-bit.** Linux, Wine and Proton are not supported.
+- **An NVIDIA RTX card with 8 GB or more.** Octumbra is tuned for these cards.
+- **AMD Radeon RX 6000 or newer should work,** but it is not tested and nothing here is tuned for it.
+
+## Build
+
+1. Download or clone this repository into a short path, such as `C:\octumbra`.
+2. Double-click `build.cmd`.
+
+Nothing has to be installed first, and no administrator rights are needed. The first run downloads the pinned compilers, the Windows SDK, Rust and Node.js from their publishers. It checks every download and keeps it all in `.toolchain`. By building, you accept the license terms of these tools.
+
+The program is optimized with a profile recorded in the game, which is part of this repository. That makes the build take longer: about 16 minutes on our PC, after the downloads.
+
+The result is in `dist\octumbra-win64`. Start `octumbra-launcher.exe` there. The launcher downloads runtimes such as DLSS when you ask for them.
+
+## License and credits
+
+Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-party source keeps its own notices.
+
+### Octumbra
+
+- **VODKA 0.9.2**, by skuza and contributors, is the base of this project. Most of the code is theirs.
+- **[larp-more-better](https://github.com/larp-more-better/larp-more-better)** (GPL-3.0-or-later) provided the fix for glowing hair in sunlight and the finer distant trees. Its authors also provided:
+  - **spartaque12** and **isitrunningonounce**: raw reflections with frame generation.
+  - **nakedirony** and **Bionov**: bright sky in raw reflections.
+  - **MaximiliumM**: lamp shadows, and light on people and hair.
+  - **manupa14**: dots in sun shadows and vanishing far trees.
+- **[Jaxe](https://github.com/JaxeMaster/Jaxe)**: **Dexterzoo** fixed the dark squares in ray-traced lamp shadows, and the black decal tiles from an idea by **Pooldead**.
+- **Vodka Continued** (GPL-3.0-or-later), by **ClemEsBot1**, provided the code that the smoother lamp shadows started from. Octumbra uses its own blur width and sampling, so contact shadows stay sharp. It also provided the wider fix for dark specks on roads, first written by **rison1337**. Its authors also provided:
+  - **Selene0623**, after **iTwiixZ**, and **druideirabr**: safer saves and crash reports.
+  - **Ibn_batutta**, **Ibn_razzi** and **corych**: memory fixes and savings in processor time.
+  - **Sanjxz**: ray tracing and reflection fixes, one of them after work by **gamingwithhomie** and **ZakME**.
+  - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
+- **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, a fix for shaders that could read a neighboring pixel's data, and the fix for stains on the wrong object. **ssobii2** found with it that a clear could erase the settings of the light probes.
+- **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card.
+- **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections. LITH also found the cause of the dotted patches in dark corners.
+- **[VIrage](https://github.com/VIrage-bench/VIrage)** is the benchmark that the launcher downloads.
+
+### VODKA
+
+These projects and people are credited by VODKA, which Octumbra is built on.
+
+**Foundations**
+
+- **VIctory**, by **Marvisak** and contributors: the original Xbox Series compatibility layer.
+- **larp (CNF build)**, by **roystonfernz21** and contributors: the direct source base of VODKA.
+- **larpcity/larp** (GPL-3.0-or-later) and its contributors: many processor, graphics, ray tracing and shader improvements.
+- **Community Enhanced larp**, by **gamingwithhomie** and contributors: save recovery, stability, memory savings and screen effect options.
+- **XCL**, by **ivall** and contributors: a reference for how the title behaves.
+
+**Graphics and shaders**
+
+- **[larp-more-better](https://github.com/larp-more-better/larp-more-better)** (GPL-3.0-or-later): faster texture loading by **EmanuelErnesto**, buffer packing, streaming limits, graphics presets and frame timing. Some presets came by way of **recompdev/tequila**.
+- **Tequila** (GPL-3.0-or-later), by **recompdev**: scheduling, keeping of pipelines and a report on long frames.
+- **[LarpCeption](https://github.com/larpalpatin/LarpCeption)** (GPL-3.0-or-later), by **larpalpatin** and **REA**: better scheduling of graphics work, by way of **larp-frontier** by **cuddlyblanket**.
+- **Jaxe** (GPL-3.0), by **MrEikka**: XeSS frame generation, with cube map checks by **ByBogdy** and rounding fixes ported by **notgoodatstocks**.
+- **[Clancy](https://github.com/ka1qux/clancy-larp)**, by **ka1qux**: the table that verifies translated shaders. **LinkoArts**: recovery for the script guard.
+- **OceanDrive** (GPL-3.0), by **SpaYco** and contributors: pipeline preparation in the background, an upscaler fallback and NVIDIA driver profile setup.
+- **MiniXS** (GPL-3.0-or-later), by **Androtim**, and **Boxon** (GPL-3.0-or-later), by **CaullenOmdahl**: descriptor fixes, memory change tracking and frame pacing.
+- **DropItLikeItsHot** (GPL-3.0-or-later), by **RicerBoy**: texture level handling and waiting for culling pipelines.
+- **mythical** (GPL-3.0-or-later): rules for reflection rays and shader memory reads, by way of Frontier, **SousaTrashBin** and **VGLALALA**.
+- **megafist-dragon**, **affluentlizard** and **Zedjones**: local shadow rules and filtering.
+- **iws322112** and **lucasreis1**: the facial animation shader.
+- **geektechniquestudios** and **rinsrevenge**: the fog tile fix.
+- **oVolkra**: the layout of 3D textures.
+- **VGLALALA**: a workaround for five pixel shaders on Radeon.
+- **CreativeNa**: a report of a compiler problem in two shaders.
+
+**Audio, input and display**
+
+- **GIMZZY** (GPL-3.0-or-later): fixes for crackling audio, memory leaks and stutter, and shader improvements.
+- **Darner**, by **TrustNo1** and contributors: mouse and keyboard controls, map and menu support, and screen effect options. Some of these came from **VIda** and from **VI-Patch** by **ZiZc3**.
+- **[dualsense-ps5-parity](https://github.com/Chris346logo/dualsense-ps5-parity)** (GPL-3.0-or-later), by **Chris346logo**: DualSense haptics, speaker, rumble and triggers.
+- **twinsticks**: Bluetooth haptics, touchpad, light bar and button remapping.
+- **lobomfz**, **vingt-2/dualsense-companion** (MIT), **egormanga/SAxense** and **Nielk1's TriggerEffectGenerator**: how the light bar, haptics, Bluetooth audio and triggers work.
+- **[VI-Ultrawide](https://github.com/outcome/VI-Ultrawide)**, by **outcome**: ultrawide and other resolutions with a scaled HUD.
+- **[Universal MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)**, by **dashdogy**: DLSS Frame Generation on RTX 20, 30 and 40 cards. The launcher downloads it on request.
+
+**Stability and tools**
+
+- **frizzynero**: a fallback for shader cache writes, and sun shadow packing adapted from **Whiskey**.
+- **wh0am-i**: keeping prepared pipelines across configurations.
+- **PengVIn** (GPL-3.0-or-later), by **joshdude**: Resizable BAR diagnostics, log search and a texture layout cache.
+- **borxR**: checks for save files. **YCX81**: launcher messages for missing files.

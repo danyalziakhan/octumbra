@@ -1,0 +1,95 @@
+{
+  "groups": [
+    {
+      "name": "msvc",
+      "version": "14.51.36260",
+      "label": "Microsoft C++ compiler",
+      "files": [
+        {"name": "Microsoft.VC.14.51.CRT.Headers.base.vsix", "url": "https://download.visualstudio.microsoft.com/download/pr/a62262cf-b9f6-4770-9454-7372ad8fcec0/e6d9cc5f0750cbc40a6b2468991c57ed0044fa2e242295a6d51bc02d72502b05/Microsoft.VC.14.51.CRT.Headers.base.vsix", "sha256": "e6d9cc5f0750cbc40a6b2468991c57ed0044fa2e242295a6d51bc02d72502b05", "size": 2079990},
+        {"name": "Microsoft.VC.14.51.CRT.x64.Desktop.base.vsix", "url": "https://download.visualstudio.microsoft.com/download/pr/16ac3a9f-21a9-4b80-a1cb-097bd79ea455/b86f502f4092c11af0c99de3e1b535da17d0116af07e8b18dfec58e0b514485c/Microsoft.VC.14.51.CRT.x64.Desktop.base.vsix", "sha256": "b86f502f4092c11af0c99de3e1b535da17d0116af07e8b18dfec58e0b514485c", "size": 66848857},
+        {"name": "Microsoft.VC.14.51.CRT.x64.Store.base.vsix", "url": "https://download.visualstudio.microsoft.com/download/pr/16ac3a9f-21a9-4b80-a1cb-097bd79ea455/1f641df0650a8657f6dc4a9fd030bc11c502a3a735a64a39735b9106c353058a/Microsoft.VC.14.51.CRT.x64.Store.base.vsix", "sha256": "1f641df0650a8657f6dc4a9fd030bc11c502a3a735a64a39735b9106c353058a", "size": 30058345},
+        {"name": "Microsoft.VC.14.51.Tools.HostX64.TargetX64.base.vsix", "url": "https://download.visualstudio.microsoft.com/download/pr/1a3f7ee8-40b3-467a-bca3-18a23a5e9a6c/86451403ada42c612d0eb773e479879e37b0e1ef45a6e406ad1b335805dec6fd/Microsoft.VC.14.51.Tools.HostX64.TargetX64.base.vsix", "sha256": "86451403ada42c612d0eb773e479879e37b0e1ef45a6e406ad1b335805dec6fd", "size": 29101916},
+        {"name": "Microsoft.VC.14.51.Tools.HostX64.TargetX64.Res.base.enu.vsix", "url": "https://download.visualstudio.microsoft.com/download/pr/1a3f7ee8-40b3-467a-bca3-18a23a5e9a6c/4726b44efd50a6ed8b1b891c55e4328a0c16ca1e6725bd9a29e0ee561bcae840/Microsoft.VC.14.51.Tools.HostX64.TargetX64.Res.base.enu.vsix", "sha256": "4726b44efd50a6ed8b1b891c55e4328a0c16ca1e6725bd9a29e0ee561bcae840", "size": 242678}
+      ]
+    },
+    {
+      "name": "sdk",
+      "version": "10.0.26100.7705",
+      "label": "Windows SDK",
+      "files": [
+        {"name": "Windows SDK for Windows Store Apps Tools-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20for%20Windows%20Store%20Apps%20Tools-x86_en-us.msi", "sha256": "8fb00df405939d60e50a2f1f5d068284153ab3520b6b3657c9ce3796e4a60469", "size": 516096},
+        {"name": "Windows SDK for Windows Store Apps Headers-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20for%20Windows%20Store%20Apps%20Headers-x86_en-us.msi", "sha256": "c9f78ae3e730ea1789a37001e204a970099d2acc555cc537fb45ea0bb23b347c", "size": 1060864},
+        {"name": "Windows SDK for Windows Store Apps Headers OnecoreUap-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20for%20Windows%20Store%20Apps%20Headers%20OnecoreUap-x86_en-us.msi", "sha256": "be5ee13ccc98b87211b4f3686972b00fa16f20f266fe9dc5572d62f001e0547c", "size": 471040},
+        {"name": "Windows SDK for Windows Store Apps Libs-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20for%20Windows%20Store%20Apps%20Libs-x86_en-us.msi", "sha256": "1381535d2f6b1894a092da67f8a8fb048a4dfe8060ce75b3275affa81b02586e", "size": 528384},
+        {"name": "Universal CRT Headers Libraries and Sources-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Universal%20CRT%20Headers%20Libraries%20and%20Sources-x86_en-us.msi", "sha256": "f611ce8a9e576e3383917b04b6fbe5ee6bed8363c1a2a8e9d6f8335cbb422675", "size": 589824},
+        {"name": "Windows SDK Desktop Headers x86-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20Desktop%20Headers%20x86-x86_en-us.msi", "sha256": "f1e5159feb948ce90a81dcc6a427dde844610230cb6ed787e35d422de527a5f8", "size": 790528},
+        {"name": "Windows SDK Desktop Headers x64-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20Desktop%20Headers%20x64-x86_en-us.msi", "sha256": "d189ca50e5632b546795922e2262794c068d6ff301860feb4522b8b93cbb3ba8", "size": 450560},
+        {"name": "Windows SDK OnecoreUap Headers x86-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20OnecoreUap%20Headers%20x86-x86_en-us.msi", "sha256": "09725127b70e645fd0c86f004a1b0204ae72d685d70b2e3856efc00533aaeec3", "size": 495616},
+        {"name": "Windows SDK Desktop Libs x64-x86_en-us.msi", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/Windows%20SDK%20Desktop%20Libs%20x64-x86_en-us.msi", "sha256": "2e956ca1cf17800b0f9811a6249b945f045addf18ee85ffe7aea99ec6c27243a", "size": 528384},
+        {"name": "05047a45609f311645eebcac2739fc4c.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/05047a45609f311645eebcac2739fc4c.cab", "sha256": "902003e4976c7bc4bcda9f31f1d835b8072235532412770f66b0bc9f0882cb7e", "size": 230296},
+        {"name": "07a57cdb41ba28cced14005f087267be.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/07a57cdb41ba28cced14005f087267be.cab", "sha256": "1f350449f6f598a4d9b316e69ad9b845db8e8d919b8b34f5c07b32598f6de319", "size": 103680},
+        {"name": "13d68b8a7b6678a368e2d13ff4027521.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/13d68b8a7b6678a368e2d13ff4027521.cab", "sha256": "0b26ede2d22ea531d921269dfffcd14cc71d6932cac0f2720fcec37079286643", "size": 390500},
+        {"name": "16ab2ea2187acffa6435e334796c8c89.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/16ab2ea2187acffa6435e334796c8c89.cab", "sha256": "d29e10bb5ce2e28957b5635b6eeb6a491fdb311c925b398443451f953f399bc2", "size": 666803},
+        {"name": "2630bae9681db6a9f6722366f47d055c.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/2630bae9681db6a9f6722366f47d055c.cab", "sha256": "8af58a5ddeb256460c1563040c2eb6fbaba98cd9256c43b7ada85ed691b482d5", "size": 7616218},
+        {"name": "26ea25236f12b23db661acf268a70cfa.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/26ea25236f12b23db661acf268a70cfa.cab", "sha256": "a6d81007e50b1881d58e802ef4402ff16c62ff4960b41c4263057e3173981919", "size": 93999},
+        {"name": "2a30b5d1115d515c6ddd8cd6b5173835.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/2a30b5d1115d515c6ddd8cd6b5173835.cab", "sha256": "b0f56fe41409081c910495b0798885996eb2aff8e030217b515856157b815efd", "size": 94038},
+        {"name": "2e876dd22fa5e6785f137e3422dd50ec.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/2e876dd22fa5e6785f137e3422dd50ec.cab", "sha256": "bd490c2da3b5837261d43791a02ea3bb6aef1de787f52bec5e7dd638bfb77f51", "size": 9216010},
+        {"name": "463ad1b0783ebda908fd6c16a4abfe93.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/463ad1b0783ebda908fd6c16a4abfe93.cab", "sha256": "43c40559098a2c1efbef6af16f97a44fd80b3bb9fe8ae117c4e6f9f3f852b8e8", "size": 218021},
+        {"name": "4a4c678668584fc994ead5b99ccf7f03.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/4a4c678668584fc994ead5b99ccf7f03.cab", "sha256": "ffcaa1a818539e71cfbb12e9fa2a87cef30f33089b0d20bc1e6c6fd24abf2014", "size": 437868},
+        {"name": "4fe4c8b88812f5339018c0eef95acdb9.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/4fe4c8b88812f5339018c0eef95acdb9.cab", "sha256": "cadd61caab00b5ad3ef449efb54f8a7b1a43a7cfb85f321b544ca578b14e179b", "size": 26653},
+        {"name": "58314d0646d7e1a25e97c902166c3155.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/58314d0646d7e1a25e97c902166c3155.cab", "sha256": "ec209a224c9b2d31f3409208d30f5a6335c55217ad384d6212c833ac83360eba", "size": 16603242},
+        {"name": "5a22e5cde814b041749fb271547f4dd5.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/5a22e5cde814b041749fb271547f4dd5.cab", "sha256": "57e7e309413d05b781ae76d1b5c54dc7aff350b6a460920f1f358e8003aabdfb", "size": 15542250},
+        {"name": "61d57a7a82309cd161a854a6f4619e52.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/61d57a7a82309cd161a854a6f4619e52.cab", "sha256": "a29f471c9a242aab488f9afa067d45f7a462f1c12fc892d66652be7f37a619d1", "size": 9506654},
+        {"name": "68de71e3e2fb9941ee5b7c77500c0508.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/68de71e3e2fb9941ee5b7c77500c0508.cab", "sha256": "a5df26654d49533e70596f234eefbfc57b60de73339a15de121a425fe31bdb5b", "size": 18797577},
+        {"name": "69661e20556b3ca9456b946c2c881ddd.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/69661e20556b3ca9456b946c2c881ddd.cab", "sha256": "bef5b038fce288fa1db234bd61c3e450abecc02f5a386248625073a83010f61e", "size": 18745734},
+        {"name": "6ee7bbee8435130a869cf971694fd9e2.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/6ee7bbee8435130a869cf971694fd9e2.cab", "sha256": "04728e326214d8960a188614995b65a3e9e33f93eaf13dd3ca16fe513cdff0de", "size": 26146004},
+        {"name": "766c0ffd568bbb31bf7fb6793383e24a.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/766c0ffd568bbb31bf7fb6793383e24a.cab", "sha256": "c590f816f3bb15a79a0bf815ca942aeec4a36c08fd66fa35a243c86b4f8bac7d", "size": 8176880},
+        {"name": "78fa3c824c2c48bd4a49ab5969adaaf7.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/78fa3c824c2c48bd4a49ab5969adaaf7.cab", "sha256": "6f9096bc7c182383c22a947d1b2c994d78d1742ca25163fad8fd8c2c848419c5", "size": 54881173},
+        {"name": "7afc7b670accd8e3cc94cfffd516f5cb.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/7afc7b670accd8e3cc94cfffd516f5cb.cab", "sha256": "1d99dc10063c05e8b34b82af18db61c080809456d471674d0272f071526df0ab", "size": 1053493},
+        {"name": "8125ee239710f33ea485965f76fae646.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/8125ee239710f33ea485965f76fae646.cab", "sha256": "afca62a1e32f28fad347f7610c6ef663506a798db78ac4e4cf545aeaa4c5d1d3", "size": 5779649},
+        {"name": "96076045170fe5db6d5dcf14b6f6688e.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/96076045170fe5db6d5dcf14b6f6688e.cab", "sha256": "82d970f5b628250ef72467d0826260c6a9f32252f42daa3c31fed2a23170170e", "size": 678655},
+        {"name": "a1e2a83aa8a71c48c742eeaff6e71928.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/a1e2a83aa8a71c48c742eeaff6e71928.cab", "sha256": "29f8ed0537b49087321dfb7cce60aad7252900ecfbd81d6336fdb67056778a5d", "size": 27764279},
+        {"name": "b2f03f34ff83ec013b9e45c7cd8e8a73.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/b2f03f34ff83ec013b9e45c7cd8e8a73.cab", "sha256": "a17b9674b79ac4c8d9c4516c41d6f32fcde041bdb07ec7f0758c16ee8a62ecac", "size": 156894},
+        {"name": "b82881a61b7477bd4eb5de2cd5037fe2.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/b82881a61b7477bd4eb5de2cd5037fe2.cab", "sha256": "7df7d66a1c1d9f4f64b5d071dc706a6e2fde59cbd4c2b7cc6eac02cf0582bd22", "size": 27927506},
+        {"name": "beb5360d2daaa3167dea7ad16c28f996.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/beb5360d2daaa3167dea7ad16c28f996.cab", "sha256": "6feaabf4b1b09b4e3210adddb12c8c8d6702d731da033784ef0330488f5bef51", "size": 609253},
+        {"name": "c0aa6d435b0851bf34365aadabd0c20f.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/c0aa6d435b0851bf34365aadabd0c20f.cab", "sha256": "b9e05d77c4e719d4f394b5a66328cfb2df2a80914785545eeb049a69fcb11d3c", "size": 4951894},
+        {"name": "d1de88680a8e53fe75e01e94dc0ed767.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/d1de88680a8e53fe75e01e94dc0ed767.cab", "sha256": "9d88fa269dc02fd3fde50a056c04d6dfcc5b8a15739ae0f3e7ac51cc1c88f5b8", "size": 46971},
+        {"name": "d95da93904819b1f7e68adb98b49a9c7.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/d95da93904819b1f7e68adb98b49a9c7.cab", "sha256": "bc3beabebc0a9f161bbbe69dbce0075019ca6e40f5df5a8b2342a8a2ab25b22a", "size": 42017},
+        {"name": "dcfb1aa345e349091a44e86ce1766566.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/dcfb1aa345e349091a44e86ce1766566.cab", "sha256": "d512a8751e0a338028e1ac168d80b5a7722c2830677a6cd617cf5e4be87be353", "size": 93964},
+        {"name": "e10768bb6e9d0ea730280336b697da66.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/e10768bb6e9d0ea730280336b697da66.cab", "sha256": "46e21578a4cfce3bd6e4eacc10b92121a825ce443cc2f6cce84b07e37b9d21bc", "size": 7328808},
+        {"name": "e3d1b35aecfccda1b4af6fe5988ac4be.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/e3d1b35aecfccda1b4af6fe5988ac4be.cab", "sha256": "b62dca92fa3a59a6a811d181adfb3c033c44b44b4d99892662294e3e4c34e2ba", "size": 15463439},
+        {"name": "e89e3dcbb016928c7e426238337d69eb.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/e89e3dcbb016928c7e426238337d69eb.cab", "sha256": "4e5f0346d59faae3742c79d48df74f221b202da347f5751cc3e53156941368f1", "size": 920606},
+        {"name": "eca0aa33de85194cd50ed6e0aae0156f.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/eca0aa33de85194cd50ed6e0aae0156f.cab", "sha256": "c0c6cc329d2be2ddba902649c46efb9064186c2185445451602c90d9c7eb3dd8", "size": 42174},
+        {"name": "f2e05dfd38ed343d3de77209cf3ecdae.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/f2e05dfd38ed343d3de77209cf3ecdae.cab", "sha256": "c536e6742d56a05c47310c23e09a9e5a5552d914f5752ff9050eee88e009bcf9", "size": 1240695},
+        {"name": "f9b24c8280986c0683fbceca5326d806.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/f9b24c8280986c0683fbceca5326d806.cab", "sha256": "154f4a24ec22ea0c932709f0e1a2c443946b42c14291a49a280ab4ea0eaa504d", "size": 7245228},
+        {"name": "f9ff50431335056fb4fbac05b8268204.cab", "url": "https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/f9ff50431335056fb4fbac05b8268204.cab", "sha256": "355cc1e65b9e5f02a0b3a4f32d02f9241b97030d3527166eff6a372d5d0e1bac", "size": 19158}
+      ]
+    },
+    {
+      "name": "llvm",
+      "version": "23.1.4",
+      "label": "Clang",
+      "files": [
+        {"name": "clang+llvm-23.1.4-x86_64-pc-windows-msvc.tar.zst", "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/clang%2Bllvm-23.1.4-x86_64-pc-windows-msvc.tar.zst", "sha256": "1a3f2f998e230b5791cc4e2bfe11a1f7c07fe42c96ff44f227c9db0bedfaf091", "size": 276626313},
+        {"name": "zstd-v1.6.0-win64.zip", "url": "https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-v1.6.0-win64.zip", "sha256": "d1b4337932739f4dca65c9e98517d1dc6724d6f378dfff2ebb0ead81b9e6d4f2", "size": 1560495}
+      ]
+    },
+    {
+      "name": "node",
+      "version": "24.16.0",
+      "label": "Node.js and pnpm",
+      "files": [
+        {"name": "node-v24.16.0-win-x64.zip", "url": "https://nodejs.org/dist/v24.16.0/node-v24.16.0-win-x64.zip", "sha256": "edaca9bd58ec8e92037dac4e877d52f6b8f430b81c18b57e264b4e2fb111cd56", "size": 36946639},
+        {"name": "pnpm-11.21.0.tgz", "url": "https://registry.npmjs.org/pnpm/-/pnpm-11.21.0.tgz", "sha256": "87237d37eadb79dc626a0576eb3a52d23d70422c323ae5e00fc05c91f4323780", "size": 8799855}
+      ]
+    },
+    {
+      "name": "rust",
+      "version": "1.100.1",
+      "label": "Rust installer",
+      "files": [
+        {"name": "rustup-init.exe", "url": "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-pc-windows-msvc/rustup-init.exe", "sha256": "0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b", "size": 12873728}
+      ]
+    }
+  ]
+}

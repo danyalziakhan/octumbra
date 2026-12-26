@@ -1,0 +1,1010 @@
+import { closeDropdown, dropdownTarget, syncDropdowns } from './dropdown'
+import {
+  allowsNative,
+  automaticSwitchOptions,
+  decorationResolution,
+  defaultUpscalerMode,
+  fovSlider,
+  hdrSliderFields,
+  percentageKeys,
+  autoStreamBudget,
+  memorySlider,
+  memorySteps,
+  percentageSlider,
+  friendlyDescriptions,
+  icons,
+  isBinarySwitchDef,
+  launchFields,
+  pathFields,
+  outputSize,
+  aspectRatios,
+  displayAspect,
+  resolutionAspect,
+  resolutionChoices,
+  resolutionGroups,
+  renderDimensions,
+  segmentedTitleControls,
+  titleSwitchOff,
+  type LaunchFieldMeta,
+  type SegmentedOption,
+  parentOf,
+} from './controls'
+import { gameDisplayOptions } from './displays'
+import { olderRtx } from './dlss-advice'
+import { frameGenProvider, launchHook, runtimePlan, vendor, warnNeuralRendering } from './runtimePlan'
+import { state } from './state'
+import { type Definition, type LaunchOptions, type Paths, type SetupCheck, type Values } from './types'
+import { esc, renderChoices, renderSwitch } from './ui'
+
+const TITLE_CASE: Values = {
+  default: 'Auto',
+  pageup: 'Page Up',
+  pagedown: 'Page Down',
+  scrolllock: 'Scroll Lock',
+  printscreen: 'Print Screen',
+  borderless: 'Borderless',
+  windowed: 'Windowed',
+  dlss: 'DLSS',
+  fsr: 'FSR',
+  xess: 'XeSS',
+  rcas: 'RCAS',
+  cas: 'CAS',
+  usb: 'USB',
+  nis: 'NIS',
+  off: 'Off',
+  on: 'On',
+  boost: 'Boost',
+  hardware: 'Hardware',
+  native: 'Native / DLAA',
+  quality: 'Quality',
+  balanced: 'Balanced',
+  performance: 'Performance',
+  'ultra quality': 'Ultra Quality',
+  'ultra performance': 'Ultra Performance',
+  '1x': '1×',
+  '2x': '2×',
+  '3x': '3×',
+  '4x': '4×',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  ultra: 'Ultra',
+  full: 'Full',
+  '1 level down': 'Half',
+  '2 levels down': 'Quarter',
+  natural: 'Natural',
+  standard: 'Standard',
+  cinematic: 'Cinematic',
+  auto: 'Auto',
+}
+
+function el<T extends HTMLElement = HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null
+}
+
+function baseName(path: string): string {
+  const clean = path.replace(/[\\/]+$/, '')
+  return clean.split(/[\\/]/).pop() || clean
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1).replace(/\.0$/, '')} GiB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1).replace(/\.0$/, '')} MiB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB`
+  return `${bytes} B`
+}
+
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(totalSec / 3600)
+  const mins = Math.floor((totalSec % 3600) / 60)
+  const secs = totalSec % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return hours > 0 ? `${pad(hours)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`
+}
+
+function formatTimestamp(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function compactGpuName(gpu: string | null | undefined): string {
+  if (!gpu) return state.hardwarePending ? 'Detecting…' : 'No GPU reported'
+  return gpu
+    .replace(/\bNVIDIA\s+GeForce\s+/i, '')
+    .replace(/\bAMD\s+Radeon\s+/i, 'Radeon ')
+    .replace(/\bIntel\(R\)\s+/i, 'Intel ')
+    .replace(/\(TM\)|\(R\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function isNvidiaGpu(): boolean {
+  return vendor(state.hardware) === 'nvidia'
+}
+
+// Keep workstation models and suffixes in sync with dlss/nr/runtime.rs.
+function neuralRenderingGpu(gpu: string): boolean {
+  const name = gpu.replace(/\0+$/, '').replace(/[ \t\n\r\f]+/g, ' ').replace(/^ | $/g, '')
+  if (!/^(?:NVIDIA )?RTX /i.test(name)) {
+    const match = /(?:^| )GeForce (.*)$/i.exec(name)
+    return match !== null && /^RTX [2-5]0[1-9]\d(?:Ti|D)?(?: |$)/i.test(match[1])
+  }
+  const workstation = name.replace(/^(?:NVIDIA )?RTX /i, '')
+  if (/^PRO (?:6000 Blackwell (?:Max-Q )?Workstation|4000 Blackwell SFF) Edition$/i.test(workstation)) return true
+  const model = workstation.replace(/ (?:Laptop|Mobile)(?: GPU)?$/i, '')
+  return /^(?:A400|A500|A1000(?: 6GB)?|A2000(?: (?:8|12)GB)?|A3000(?: 12GB)?|A4000|A4500|A5000|A5500|A6000)$/i.test(model)
+    || /^(?:2000|3000|3500|4000(?: SFF)?|5000|6000) Ada(?: Generation)?$/i.test(model)
+    || /^PRO (?:500|1000|2000|3000|4000|4500|5000(?: (?:48|72)GB)?|6000) Blackwell(?: Generation)?$/i.test(model)
+}
+
+function isIntelGpu(): boolean {
+  return vendor(state.hardware) === 'intel'
+}
+
+function selectedRuntimes() {
+  return runtimePlan(state.packages, state.hardware, {
+    upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
+    generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
+    int8: int8Loaded(), unlocker: state.config.launch.useMfgUnlocker,
+    customUnlocker: !!state.config.launch.mfgUnlocker,
+    frameWarp: settingValue('frame_warp'),
+  })
+}
+
+function frameGenerationOptions(): SegmentedOption[] {
+  const gen = settingValue('frame_generator')
+  const xessNonIntel = gen === 'xess' && !isIntelGpu()
+  const fsrOnly2x = gen === 'fsr' || (!isNvidiaGpu() && gen === 'default')
+  if (!xessNonIntel && !fsrOnly2x) return segmentedTitleControls.frame_generation
+  const reason = fsrOnly2x
+    ? 'FSR Frame Generation supports 2× only.'
+    : 'Intel XeSS Frame Generation runs at 2× on NVIDIA/AMD GPUs (3×/4× require Intel Arc).'
+  return segmentedTitleControls.frame_generation.map(opt =>
+    opt.value === '3x' || opt.value === '4x' ? { ...opt, disabled: true, title: reason } : opt,
+  )
+}
+
+function larpRootDir(): string {
+  const facts = state.boot?.platform
+  if (facts && facts.core === state.config.paths.larpExe) {
+    return facts.runtimeDir ?? ''
+  }
+  return state.config.paths.larpExe.replace(/[\\/][^\\/]+$/, '')
+}
+
+function isBusyProcess(): boolean {
+  return state.starting || !!state.process?.active || !!state.benchmarkActive
+}
+
+function changesBlocked(): boolean {
+  return isBusyProcess() || state.stopping || state.runtimeBusy || state.modsBusy ||
+    !!state.setupBusy
+}
+
+/** What the game itself uses for a key that is not in settings.ini. */
+function titleLevel(key: string): string {
+  const def = state.definitions.get(key)
+  return def?.consoleLevels?.[isSeriesS() ? 0 : 1] ?? def?.startChoice ?? 'default'
+}
+
+/** Three settings start with what the card and the console give. */
+function cardChoice(key: string): string | undefined {
+  if (key === 'upscaler_mode') return defaultUpscalerMode(state.config.launch.console)
+  if (key === 'upscaler' || key === 'frame_generator') return isNvidiaGpu() ? 'dlss' : 'fsr'
+  return undefined
+}
+
+/** The column of the console levels the player's choices belong to. PS5 Pro is stored as Series X plus its own levels. */
+function consoleColumn(): 0 | 1 | 2 {
+  if (isSeriesS()) return 0
+  let pro = 0
+  for (const { key, consoleLevels } of state.definitions.values()) {
+    if (!consoleLevels || consoleLevels[1] === consoleLevels[2]) continue
+    const value = settingValue(key)
+    pro += Number(value === consoleLevels[2]) - Number(value === consoleLevels[1])
+  }
+  return pro > 0 ? 2 : 1
+}
+
+/** The value a reset gives. */
+function resetValue(key: string): string {
+  const def = state.definitions.get(key)
+  // The card is not known until it has been read.
+  if (vendor(state.hardware) === 'unknown' && key !== 'upscaler_mode' && cardChoice(key)) return 'default'
+  return def?.consoleLevels?.[consoleColumn()] ?? def?.startChoice ?? cardChoice(key) ?? 'default'
+}
+
+function settingValue(key: string, source: 'effective' | 'saved' = 'effective'): string {
+  const value = state.pendingSettingWrites[key] ?? state.values[key] ?? titleLevel(key)
+  // Imported NVIDIA profiles use Auto (FSR) on known non-NVIDIA GPUs. Keep the INI intact for Undo and reset.
+  if (source === 'effective' && key === 'frame_generator' && value === 'dlss' && !!state.hardware && !isNvidiaGpu()) return 'fsr'
+  return value
+}
+
+function isTitleModified(key: string): boolean {
+  const saved = settingValue(key, 'saved')
+  return saved !== 'default' && saved !== resetValue(key) && !isAutoDefault(state.definitions.get(key), saved)
+}
+
+function isLaunchModified(key: keyof LaunchOptions): boolean {
+  return state.config.launch[key] !== state.boot.defaultLaunch[key]
+}
+
+function isFieldModified(key: string): boolean {
+  if (key === 'resolution') return state.config.launch.resolution !== state.boot.defaultLaunch.resolution
+  const def = state.definitions.get(key)
+  if (def && !def.launchOnly) return isTitleModified(key)
+  return isLaunchModified(key as keyof LaunchOptions)
+}
+
+/** Whether Ray Reconstruction starts with its INT8 model. */
+function rrStarts(): boolean {
+  return settingValue('ray_reconstruction') === 'on' && ['default', 'dlss'].includes(settingValue('upscaler'))
+}
+
+function rrInt8Usable(): boolean {
+  return isNvidiaGpu() && olderRtx(state.hardware) && ['mixed', 'performance'].includes(state.config.launch.rrInt8)
+    && ['default', 'dlss'].includes(settingValue('upscaler'))
+}
+
+function rrInt8Active(): boolean {
+  return rrStarts() && rrInt8Usable()
+}
+
+/** One package holds both INT8 models and its own frame generation. */
+function int8Loaded(): boolean {
+  const { dlssInt8 } = state.config.launch
+  return (!!dlssInt8 && dlssInt8 !== 'off') || rrInt8Usable()
+}
+
+function selectedFrameGenProvider(multiplier = settingValue('frame_generation'), generator = settingValue('frame_generator')) {
+  return frameGenProvider(isNvidiaGpu() ? state.hardware?.arch : undefined, int8Loaded(), multiplier, generator)
+}
+
+function selectedLaunchHook(multiplier = settingValue('frame_generation'), generator = settingValue('frame_generator')) {
+  return launchHook(isNvidiaGpu() ? state.hardware?.arch : undefined, int8Loaded(), multiplier, generator)
+}
+
+function unlockerRelevant(): boolean {
+  return selectedLaunchHook() === 'unlocker'
+}
+
+function dlssFgStackState(multiplier = settingValue('frame_generation'), generator = settingValue('frame_generator')) {
+  const provider = selectedFrameGenProvider(multiplier, generator)
+  const checked = state.runtimesChecked && state.packages.length > 0
+  const ok = (id: string) => checked && state.packages.some(pkg => pkg.id === id && pkg.status === 'Verified')
+  // Streamline ships nvngx_dlssg.dll. Only DLSS upscaling needs nvngx_dlss.dll.
+  const required = ['streamline']
+  const launch = state.config.launch
+  const hook = selectedLaunchHook(multiplier, generator)
+  const unlock = hook === 'unlocker' && launch.useMfgUnlocker
+  if (hook === 'int8') required.push('dlss-int8')
+  if (unlock && !launch.mfgUnlocker) required.push('mfg')
+  // The INT8 proxy may still be active for upscaling.
+  const needed = provider !== 'none' || hook === 'int8' || unlock
+  return {
+    provider, streamlineReady: ok('streamline'), mfgReady: ok('mfg'),
+    missingIds: checked && needed ? required.filter(id => !ok(id)) : [],
+  }
+}
+
+function neuralRenderingWarning(): string {
+  if (!warnNeuralRendering(settingValue('neural_rendering') === 'on',
+    selectedFrameGenProvider(), settingValue('frame_generation'), state.config.launch.useMfgUnlocker)) return ''
+  return `<div class="quick-runtime experimental-warning" role="note">
+    <span>With MFG Unlocker, openNR (DLSS 5) pauses automatically to prevent a known GPU hang. On RTX 40, use native 2×. On RTX 20/30, use DLSS INT8 or FSR Frame Generation.</span>
+  </div>`
+}
+
+export function runtimePercent(id: string): string {
+  const update = state.runtimeProgress
+  return update?.id === id && update.total && update.total > 0
+    ? Math.min(100, Math.round(update.bytes / update.total * 100)) + '%' : ''
+}
+
+// An empty string hides the prompt while the selection settles. Only a
+// manual package (including a failed automatic attempt) needs a button.
+export function runtimeInstallStatus(id: string, label: string): string | undefined {
+  if (state.runtimeProgress?.id === id || state.runtimeAuto?.queuedIds.includes(id)) {
+    return `Installing ${esc(label)}… <span data-runtime-percent="${esc(id)}">${runtimePercent(id)}</span>`
+  }
+  return state.runtimeAuto?.manages(id) ? '' : undefined
+}
+
+function runtimeNote(id: 'dlss' | 'xess'): string {
+  if (!state.runtimesChecked) return ''
+  if (id === 'xess') {
+    if (!state.packages.some(pkg => pkg.id === 'xess' && pkg.status === 'Missing')) return ''
+    const status = runtimeInstallStatus(id, 'Intel XeSS')
+    if (status !== undefined) return status && `<div class="quick-runtime" role="note">${status}</div>`
+    return `<div class="quick-runtime" role="note">
+      <span>Install Intel XeSS to use this option.</span>
+      <button class="btn sm" type="button" data-runtime="xess" data-unavailable="${!state.config.paths.larpExe}">Install XeSS</button>
+    </div>`
+  }
+  if (state.hardwarePending) return ''
+  const { missingIds } = dlssFgStackState()
+  if (!missingIds.length) return ''
+  const names: Record<string, string> = { streamline: 'Streamline', mfg: 'MFG Unlocker', 'dlss-int8': 'DLSS INT8' }
+  const pending = missingIds.map(id => ({ id, status: runtimeInstallStatus(id, names[id]) }))
+  const progress = pending.find(item => item.id === state.runtimeProgress?.id) ?? pending.find(item => item.status)
+  if (progress) return `<div class="quick-runtime" role="note">${progress.status}</div>`
+  const manual = pending.filter(item => item.status === undefined)
+  if (!manual.length) return ''
+  return `<div class="quick-runtime" role="note">
+    <span>Install ${esc(manual.map(item => names[item.id]).join(' + '))} to use this option.</span>
+    <button class="btn sm" type="button" data-action="install-dlss-fg">Install</button>
+  </div>`
+}
+
+/** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
+function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
+  if (key === 'ultrawide' && state.config.launch.resolution !== 'default') {
+    return { disabled: true, offHint: 'An explicit resolution sets aspect and UI itself.' }
+  }
+  // Each trigger's own strength and Always on stiffness.
+  const ownTriggers = ['controller_trigger_aim', 'controller_trigger_shoot', 'controller_trigger_brake', 'controller_trigger_gas', 'controller_trigger_stiffness']
+  if (state.config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'controller_trigger_strength', ...ownTriggers, 'controller_light_bar', 'controller_light_bar_color', 'controller_light_bar_first', 'controller_light_bar_second', 'controller_wanted_stars'].includes(key)) {
+    return { disabled: true, offHint: 'SDL mode disables adaptive triggers and light bar. USB haptics still work.' }
+  }
+  // The runtime paces with VSync whenever LARP_VSYNC is set, so the tearing
+  // flag never applies while it is on (#4933). Show that precedence instead
+  // of rewriting either saved choice.
+  if (key === 'allowTearing' && state.config.launch.vsync) {
+    return { disabled: true, offHint: 'No effect while VSync is on. Turn off VSync to use it.' }
+  }
+  if (key.startsWith('texture_cut_') && settingValue('texture_cut') !== 'custom') {
+    return { disabled: true, offHint: `Set When VRAM runs short to Custom first.` }
+  }
+  if (key === 'first_person_fov' && settingValue('first_person') !== 'on') {
+    return { disabled: true, offHint: `Turn on First-person view first.` }
+  }
+  if (!state.config.launch.dsTriggers && ownTriggers.includes(key)) {
+    return { disabled: true, offHint: `Turn on Adaptive triggers first.` }
+  }
+  const up = settingValue('upscaler')
+  const fg = settingValue('frame_generation')
+  const fgOff = fg === 'default' || fg === 'off'
+  const gen = settingValue('frame_generator')
+
+  if (key === 'frame_warp' || key === 'frame_warp_reach') {
+    // A saved conflict can be switched off, but its reach cannot be adjusted.
+    const enabled = settingValue('frame_warp') === 'on'
+    if (key === 'frame_warp' && enabled) {
+      // The launcher labels the game's built-in upscaler (off) as TAAU.
+      return isNvidiaGpu() && up === 'off'
+        ? { disabled: false, offHint: 'Frame Warp is paused with TAAU. Choose DLSS, FSR or XeSS.' }
+        : { disabled: false }
+    }
+    if (!isNvidiaGpu()) return { disabled: true, offHint: friendlyDescriptions.frame_warp }
+    if (up === 'off') return { disabled: true, offHint: 'Choose DLSS, FSR or XeSS to adjust this.' }
+    const dlssGen = gen === 'dlss' || gen === 'default' // Auto selects DLSS on NVIDIA.
+    if (!fgOff && !dlssGen) {
+      return { disabled: true, offHint: 'Frame Warp with Frame Generation requires DLSS Frame Generation.' }
+    }
+    if (key === 'frame_warp_reach' && !enabled) return { disabled: true, offHint: `Turn on Reflex Frame Warp first.` }
+  }
+  const isNrChild = key.startsWith('neural_rendering_')
+  if (key === 'neural_rendering' || isNrChild) {
+    // A stale preference must always be switchable off. The runtime checks
+    // the selected adapter, model signature and driver before collecting guides.
+    const enabled = settingValue('neural_rendering') === 'on'
+    if (key === 'neural_rendering' && enabled) return { disabled: false }
+    if (state.hardware?.vendorId !== 0x10de || !neuralRenderingGpu(state.hardware.gpu ?? '')) {
+      return { disabled: true, offHint: friendlyDescriptions.neural_rendering }
+    }
+    if (!['default', 'dlss', 'fsr', 'xess'].includes(up)) {
+      return { disabled: true, offHint: 'Choose DLSS, FSR or XeSS to adjust this.' }
+    }
+    if (isNrChild && !enabled) return { disabled: true, offHint: `Turn on Neural Rendering first.` }
+  }
+  if (!isNvidiaGpu() && ['dlssPreset', 'rrPreset', 'dlssInt8', 'rrInt8', 'ray_reconstruction', 'raw_reflections', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
+    return { disabled: true, offHint: 'DLSS needs an RTX card. FSR works on most GPUs.' }
+  }
+  if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
+    if (up === 'off') return { disabled: true, offHint: 'Choose DLSS, FSR or XeSS to adjust this.' }
+  }
+  // INT8 can supply DLSS frame generation independently of the upscaler.
+  if (key === 'dlssInt8' && !rrStarts() && frameGenProvider(state.hardware?.arch, true, fg, gen) === 'int8') return { disabled: false }
+  if (key === 'rrInt8' && !olderRtx(state.hardware)) {
+    return { disabled: true, offHint: 'Only for RTX 20 and 30 cards.' }
+  }
+  if (['dlssPreset', 'rrPreset', 'ray_reconstruction', 'raw_reflections', 'dlssInt8', 'rrInt8'].includes(key)) {
+    if (up === 'off' || up === 'fsr' || up === 'xess') {
+      return { disabled: true, offHint: 'Only when Upscaler is set to DLSS or Auto.' }
+    }
+    const rr = settingValue('ray_reconstruction') === 'on'
+    if (key === 'dlssPreset' && rr) {
+      return { disabled: true, offHint: 'Ray Reconstruction uses its own preset. Your SR choice is saved.' }
+    }
+    if (key === 'dlssInt8' && rr) {
+      return { disabled: true, offHint: 'Ray Reconstruction uses DLSS RR INT8 instead. Your SR choice is saved.' }
+    }
+    if ((key === 'rrPreset' || key === 'rrInt8') && !rr) {
+      return { disabled: true, offHint: `Turn on Ray Reconstruction first.` }
+    }
+    if (key === 'rrPreset' && rrInt8Active()) {
+      return { disabled: true, offHint: 'DLSS RR INT8 always uses preset F. Turn it off to choose another.' }
+    }
+  }
+  if (key === 'raw_reflections' && settingValue('ray_reconstruction') !== 'on') {
+    return { disabled: true, offHint: `Turn on Ray Reconstruction first.` }
+  }
+  if (key === 'upscaler_sharpener') {
+    if (up === 'off' || up === 'xess') {
+      return { disabled: true, offHint: 'Only when Upscaler is set to DLSS, FSR or Auto.' }
+    }
+    const sharp = settingValue('upscaler_sharpening')
+    if (sharp === 'off') {
+      return { disabled: true, offHint: 'Only when Upscaler Sharpening is on.' }
+    }
+  }
+  if (key === 'frame_generator') {
+    if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to choose DLSS, FSR, or XeSS.' }
+    // Resolve Auto at click time so the generator and multiplier share one save.
+    if (state.hardwarePending) return { disabled: true, offHint: 'Detecting…' }
+  }
+  if (key === 'useMfgUnlocker') {
+    if (unlockerRelevant()) return { disabled: false }
+    if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to use MFG-Unlocker.' }
+    if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: 'Only used with DLSS Frame Generation.' }
+    return { disabled: true }
+  }
+  if (hdrSliderFields.includes(key) && settingValue('hdr') !== 'on') {
+    return { disabled: true, offHint: 'Turn on HDR10 above to adjust this.' }
+  }
+  return { disabled: false }
+}
+
+// Where Auto is one of a controller setting's own choices, it is also its default.
+function isAutoDefault(def: Definition | undefined, value: string): boolean {
+  return value === 'auto' && def?.defaultDetail === 'auto' && def.key.startsWith('controller_')
+}
+
+/** What a setting nobody changed says: Auto, or for the controller's own Default. */
+function defaultChoiceLabel(def: Definition): string {
+  if (!def.defaultDetail || isAutoDefault(def, def.defaultDetail)) return 'Auto'
+  if (def.defaultDetail === 'match trigger strength') return 'Match trigger strength'
+  if (def.key === 'controller_speaker') return `Default (Controller only)`
+  return `${def.key.startsWith('controller_') ? 'Default' : 'Auto'} (${formatChoiceLabel(def.defaultDetail)})`
+}
+
+function formatChoiceLabel(value: string): string {
+  if (TITLE_CASE[value]) return TITLE_CASE[value]
+  if (/^\d+x\d+$/.test(value)) return value.replace('x', '×')
+  return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
+function renderSegmentedHtml(
+  kind: 'setting' | 'option',
+  key: string,
+  current: string,
+  options: SegmentedOption[],
+  disabled = false,
+): string {
+  const label = kind === 'setting' ? state.definitions.get(key)?.label : launchFields.find(f => f.key === key)?.label
+  if (key === 'upscaler' || key === 'frame_generator') {
+    if (current === 'default') current = cardChoice(key) ?? current
+    if (!isNvidiaGpu()) options = options.filter(option => option.value !== 'dlss')
+    if (!isNvidiaGpu() && current === 'dlss') current = 'fsr'
+  }
+  if (key === 'frame_generation' && options.some(opt => opt.value === current && opt.disabled)) current = '2x'
+  if (key === 'upscaler_sharpener' && (settingValue('upscaler') === 'fsr' || !isNvidiaGpu())) {
+    // FSR uses its built-in RCAS for saved DLSS CAS profiles.
+    options = options.filter(option => option.value !== 'cas')
+    if (current === 'cas') current = 'rcas'
+  }
+  return renderChoices(kind, key, label ?? key, current, options, disabled)
+}
+
+function memoryAmounts(key: string): number[] {
+  return memorySteps(key, isSeriesS(), Math.floor((state.hardware?.vramBytes ?? 0) / 2 ** 20))
+}
+
+function memoryReadout(key: string, value: number | null) {
+  const auto = key === 'streamBudget'
+    ? autoStreamBudget(isSeriesS(), Math.floor((state.hardware?.vramBytes ?? 0) / 2 ** 20), state.config.launch.cardBudget)
+    : undefined
+  return memorySlider(memoryAmounts(key), value, key === 'cardBudget' ? 'No limit' : auto ? `Auto (${auto} MB)` : 'Auto')
+}
+
+function renderSlider(id: string, key: string, label: string, sl: ReturnType<typeof formatSliderReadout>, disabled = false): string {
+  return `
+      <div class="slider-control">
+        <input type="range" id="${id}" class="slider-input ${sl.isDefault ? 'is-default' : ''}"
+          data-slider="${esc(key)}" min="${sl.min}" max="${sl.max}" step="1" value="${sl.index}"
+          style="--fill:${sl.pct}%" aria-label="${esc(label)}" aria-valuetext="${esc(sl.text)}"${disabled ? ' disabled' : ''}>
+        <span class="slider-readout ${sl.isDefault ? 'is-default' : ''}" id="slider-readout-${esc(key)}">${esc(sl.text)}</span>
+      </div>`
+}
+
+function formatSliderReadout(
+  key: string,
+  val: string,
+): { text: string; isDefault: boolean; index: number; min: number; max: number; pct: number } {
+  if (percentageKeys.has(key)) {
+    const def = state.definitions.get(key)
+    return percentageSlider(def?.choices ?? [], val, def?.defaultDetail ?? '100%')
+  }
+  if (key === 'first_person_fov') {
+    return fovSlider(state.definitions.get(key)?.choices ?? [], val, 'Game default')
+  }
+  if (hdrSliderFields.includes(key)) {
+    const def = state.definitions.get(key)
+    const nits = key === 'hdr_peak_brightness' || key === 'hdr_paper_white'
+    return percentageSlider(def?.choices ?? [], val, def?.startChoice ?? '', choice => nits ? `${choice} nits` : choice)
+  }
+  if (key === 'upscaler_sharpening') {
+    const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
+    if (val === 'default') val = '0.2'
+    if (val === 'off') return { text: 'Off', isDefault: false, index: 0, min: 0, max: 10, pct: 0 }
+    const idx = Math.max(0, steps.indexOf(val))
+    const numeric = Number.parseFloat(val)
+    return {
+      text: Number.isFinite(numeric) ? numeric.toFixed(1) : val,
+      isDefault: val === '0.2',
+      index: idx,
+      min: 0,
+      max: 10,
+      pct: (idx / 10) * 100,
+    }
+  }
+  const num = Number.parseInt(val, 10)
+  const clamped = Number.isFinite(num) ? Math.min(30, Math.max(0, num)) : 15
+  const gammaVal = (clamped * 0.0533 + 1.6).toFixed(2)
+  return {
+    text: `${clamped} · ${gammaVal}γ`,
+    isDefault: clamped === 15,
+    index: clamped,
+    min: 0,
+    max: 30,
+    pct: (clamped / 30) * 100,
+  }
+}
+
+function defaultResolutionLabel(): string {
+  const { console: profile, ultrawide } = state.config.launch
+  const { displayWidth: width, displayHeight: height } = state.hardware ?? {}
+  if (ultrawide && width && height && (width < 640 || width > 7680 || height < 360 || height > 4320)) {
+    return `Auto (uw-options.ini)`
+  }
+  return `Auto (${formatChoiceLabel(outputSize(profile, 'default', state.hardware, ultrawide))})`
+}
+
+function renderAspectRatioRow(): string {
+  const { console: profile, resolution, ultrawide } = state.config.launch
+  const { displayWidth: width, displayHeight: height } = state.hardware ?? {}
+  const iniAuto = ultrawide && !!width && !!height && (width < 640 || width > 7680 || height < 360 || height > 4320)
+  const aspect = !iniAuto && width && height
+    ? resolutionAspect(outputSize(profile, 'default', state.hardware, ultrawide)) : undefined
+  const current = resolutionAspect(resolution) ?? 'default'
+  const auto = aspect ? `Auto (${aspect})` : 'Auto'
+  const disabled = getFieldDimState('resolution').disabled
+  return `<div class="setting-row ${disabled ? 'is-dimmed' : ''}" data-row-key="aspectRatio">
+    <div class="setting-info">
+      <div class="setting-label-row">
+        <label class="setting-label" for="option-aspectRatio">Aspect ratio</label>
+      </div>
+    </div>
+    <div class="setting-control-cell wide">
+      <div class="select-wrap">
+        <select id="option-aspectRatio" class="select-native" data-option="aspectRatio"${disabled ? ' disabled' : ''}>
+          <option value="default"${current === 'default' ? ' selected' : ''}>${esc(auto)}</option>
+          ${aspectRatios.map(a => `<option value="${a}"${current === a ? ' selected' : ''}>${a}</option>`).join('')}
+        </select>
+        <span class="select-chevron">${icons.chevron}</span>
+      </div>
+    </div>
+  </div>`
+}
+
+function resolutionHints(size: string): string {
+  const { displayWidth: width, displayHeight: height } = state.hardware ?? {}
+  if (!width || !height) return ''
+  const { console: profile, ultrawide } = state.config.launch
+  if (size === 'default' && ultrawide && (width < 640 || width > 7680 || height < 360 || height > 4320)) return ''
+  const output = outputSize(profile, size, state.hardware, ultrawide)
+  const [w, h] = output.split('x').map(Number)
+  const picture = resolutionAspect(output)
+  const screen = displayAspect(state.hardware)
+  const hints = []
+  if (picture && screen && picture !== screen) hints.push(esc(`Black bars: ${picture} picture on a ${screen} display`))
+  if (w > width || h > height) hints.push('Larger than display (downsampled)')
+  return hints.map(text => `<p class="setting-desc">${text}</p>`).join('')
+}
+
+function resolutionOptions(current: string, filter?: string): string {
+  const groups = resolutionGroups(resolutionChoices(state.definitions), state.hardware)
+  const options = (sizes: string[]) => sizes.map(size =>
+    `<option value="${esc(size)}"${current === size ? ' selected' : ''}>${esc(formatChoiceLabel(size))}</option>`,
+  ).join('')
+  if (filter) return options(groups.find(group => group.aspect === filter)?.sizes ?? [])
+  return groups.map(group => `<optgroup label="${group.aspect}">${options(group.sizes)}</optgroup>`).join('')
+}
+
+function renderResolutionSelectHtml(id: string, disabled = false): string {
+  const current = state.config.launch.resolution
+  const aspect = resolutionAspect(current)
+  return `
+    <div class="select-wrap">
+      <select id="${id}" class="select-native" aria-label="Resolution" data-option="resolution"${disabled ? ' disabled' : ''}>
+        ${aspect ? '' : `<option value="default" selected>${esc(defaultResolutionLabel())}</option>`}
+        ${resolutionOptions(current, aspect)}
+      </select>
+      <span class="select-chevron">${icons.chevron}</span>
+    </div>`
+}
+
+function isSeriesS(): boolean {
+  return state.config.launch.console === 'series-s'
+}
+
+function nativeAvailable(): boolean {
+  const { console: profile, resolution, ultrawide } = state.config.launch
+  return allowsNative(profile, resolution, settingValue('upscaler'), isNvidiaGpu(), state.hardware, ultrawide)
+}
+
+// Keep a saved Native preference when changing profile or resolution. Display
+// the effective fallback without silently overwriting the player's INI.
+function displayChoice(key: string): string {
+  const saved = settingValue(key)
+  const value = saved === 'default' ? cardChoice(key) ?? saved : saved
+  if (isAutoDefault(state.definitions.get(key), value)) return 'default'
+  return key === 'upscaler_mode' && value === 'native' && !nativeAvailable() ? 'quality' : value
+}
+
+function choicesFor(key: string, choices: string[]): string[] {
+  return key === 'upscaler_mode' && !nativeAvailable() ? choices.filter(c => c !== 'native') : choices
+}
+
+function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
+  const def = state.definitions.get('upscaler_mode')
+  const choices = choicesFor('upscaler_mode', def?.choices ?? ['native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance'])
+  const current = displayChoice('upscaler_mode')
+  const { console: profile, resolution, ultrawide } = state.config.launch
+  const backend = settingValue('upscaler')
+  const opts = choices.map(mode => {
+    const size = renderDimensions(profile, resolution, mode, backend, isNvidiaGpu(), state.hardware, ultrawide)
+    const label = formatChoiceLabel(mode)
+    return [mode, size ? `${label} · \u2066${size}\u2069` : label]
+  })
+  return `
+    <div class="select-wrap">
+      <select id="${id}" class="select-native" aria-label="${esc(def?.label ?? 'Upscaler mode')}" data-setting="upscaler_mode"${disabled ? ' disabled' : ''}>
+        ${opts.map(([v, l]) => `<option value="${esc(v)}"${current === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+      </select>
+      <span class="select-chevron">${icons.chevron}</span>
+    </div>`
+}
+
+function renderTitleSettingRow(def: Definition): string {
+  const decoration = def.key === 'decoration_resolution_shift' ? decorationResolution
+    // As F10 has them.
+    : def.key === 'directional_shadow_quality' ? { label: def.label, choices: { medium: 'Medium (lower than Low)' } as Values }
+    : def.key === 'shadow_alpha_shadow_quality' ? { label: def.label, choices: { ultra: 'Ultra (lower than High)' } as Values }
+    : def.key === 'controller_speaker' ? { label: def.label, choices: { on: 'Controller only', both: 'Controller and main output' } as Values }
+    : undefined
+  const label = decoration?.label ?? def.label
+  const isRes = def.launchOnly && def.key === 'resolution'
+  const current = isRes ? state.config.launch.resolution : displayChoice(def.key)
+  const modified = isRes ? isLaunchModified('resolution') : isTitleModified(def.key)
+  const dim = getFieldDimState(def.key)
+  const id = 'setting-' + def.key
+  // An enabled row can carry a hint too, such as a saved preference that is paused.
+  const desc = dim.offHint ? dim.offHint
+    : def.key === 'first_person' && (settingValue('first_person_key') === 'off' || settingValue('panel_key') === 'f7')
+      ? 'Switches between first-person and third-person camera views.'
+    : def.key === 'upscaler_mode' && isSeriesS() && !nativeAvailable()
+      ? 'Series S DLAA requires DLSS and a resolution up to 2560×1440.'
+      : friendlyDescriptions[def.key] ?? (def.advanced && !def.key.startsWith('tex_lod_') ? '' : def.description)
+
+  let controlHtml = ''
+  let cellClass = 'setting-control-cell'
+
+  if (isRes) {
+    cellClass += ' wide'
+    controlHtml = renderResolutionSelectHtml(id, dim.disabled)
+  } else if (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key === 'first_person_fov' || hdrSliderFields.includes(def.key) || percentageKeys.has(def.key)) {
+    const sl = formatSliderReadout(def.key, current)
+    controlHtml = renderSlider(id, def.key, label, sl, dim.disabled)
+  } else if (def.key === 'upscaler_mode') {
+    cellClass += ' wide'
+    controlHtml = renderUpscalerModeSelectHtml(id, dim.disabled)
+  } else if (titleSwitchOff[def.key]) {
+    controlHtml = renderSwitch('title-switch', def.key, label, current === 'on', dim.disabled)
+  } else if (segmentedTitleControls[def.key]) {
+    const segOptions = def.key === 'frame_generation' ? frameGenerationOptions()
+      : segmentedTitleControls[def.key]
+    controlHtml = renderSegmentedHtml('setting', def.key, current, segOptions, dim.disabled)
+  } else if ((def.consoleLevels || def.startChoice) && isBinarySwitchDef(def)) {
+    controlHtml = renderSwitch('title-switch', def.key, label, current === 'on', dim.disabled)
+  } else if (isBinarySwitchDef(def)) {
+    controlHtml = renderSegmentedHtml('setting', def.key, current, automaticSwitchOptions, dim.disabled)
+  } else {
+    cellClass += ' wide'
+    const opts: [string, string][] = [
+      ...(def.consoleLevels || def.startChoice ? [] : [['default', defaultChoiceLabel(def)] as [string, string]]),
+      ...def.choices.filter(choice => !isAutoDefault(def, choice))
+        .map(choice => [choice, decoration?.choices[choice] ?? formatChoiceLabel(choice)] as [string, string]),
+    ]
+    const attr = `data-setting="${esc(def.key)}"`
+    controlHtml = `
+      <div class="select-wrap">
+        <select id="${id}" class="select-native" ${attr}${dim.disabled ? ' disabled' : ''}>
+          ${opts.map(([v, l]) => `<option value="${esc(v)}"${current === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+        </select>
+        <span class="select-chevron">${icons.chevron}</span>
+      </div>`
+  }
+
+  return `
+    <div class="setting-row ${modified ? 'is-modified' : ''} ${dim.disabled ? 'is-dimmed' : ''} ${parentOf.has(def.key) ? 'is-sub' : ''}" data-row-key="${esc(def.key)}">
+      <div class="setting-info">
+        <div class="setting-label-row">
+          ${!isRes && !def.consoleLevels && !(def.startChoice && isBinarySwitchDef(def)) && !titleSwitchOff[def.key] && (segmentedTitleControls[def.key] || isBinarySwitchDef(def))
+            ? `<span class="setting-label">${esc(label)}</span>`
+            : `<label class="setting-label" for="${id}">${esc(label)}</label>`}
+          <span class="mod-dot" title="Modified from default"></span>
+        </div>
+        ${desc ? '<p class="setting-desc">' + esc(desc) + '</p>' : ''}
+        ${isRes ? resolutionHints(current) : ''}
+        ${def.key === 'draw_scale' && settingValue('lod_scale') !== titleLevel('lod_scale') ? `<p class="setting-desc">
+          Object distance is set separately under Engine tweaks.
+          <button type="button" class="link-btn" data-revert-kind="setting" data-revert-key="lod_scale">Reset</button>
+        </p>` : ''}
+      </div>
+      <div class="${cellClass}">
+        <button type="button" class="btn sm icon-only ghost revert-btn"
+          data-revert-kind="${isRes ? 'option' : 'setting'}" data-revert-key="${esc(def.key)}"
+          title="Reset ${esc(label)}" aria-label="Reset ${esc(label)}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
+        ${controlHtml}
+      </div>
+    </div>`
+}
+
+function launchChoiceLabel(label: string): string {
+  return label === 'Native input' ? 'Native' : label
+}
+
+function renderLaunchFieldRow(field: LaunchFieldMeta, customControl?: string): string {
+  const id = field.control === 'dll' ? 'path-mfgUnlocker' : 'option-' + field.key
+  const val = state.config.launch[field.key]
+  const modified = isLaunchModified(field.key)
+  const dim = getFieldDimState(field.key)
+
+  let desc = dim.disabled && dim.offHint ? dim.offHint : field.description
+
+  if (field.key === 'dsInput' && val === 'native') {
+    desc = 'Other controllers pause while a PlayStation controller is connected.'
+  }
+  if (field.key === 'dsInput' && val === 'sdl') {
+    desc = 'SDL mode disables adaptive triggers and light bar. USB haptics still work.'
+    // Runtime checks cover the executable folder only. A custom LARP_SDL_PATH
+    // can still work, and a missing license alone does not prevent SDL loading.
+    const sdl = state.runtimesChecked && state.packages.find(pkg => pkg.id === 'sdl')
+    if (sdl && (sdl.missing.includes('SDL3.dll') || sdl.mismatched.includes('SDL3.dll'))) {
+      desc += ' ' + 'Check SDL3.dll in Runtimes or in your custom SDL folder.'
+    }
+  }
+
+  if (field.control === 'dll') {
+    const strVal = String(val ?? '')
+    return `
+      <div class="setting-row is-path-row ${modified ? 'is-modified' : ''}" data-row-key="${esc(field.key)}">
+        <div class="setting-path-head">
+          <div class="setting-info">
+            <div class="setting-label-row">
+              <label class="setting-label" for="${id}">${esc(field.label)}</label>
+              <span class="mod-dot" title="Modified from default"></span>
+            </div>
+            <p class="setting-desc">${esc(desc)}</p>
+          </div>
+          <button type="button" class="btn sm icon-only ghost revert-btn"
+            data-revert-kind="option" data-revert-key="${esc(field.key)}"
+            title="Clear ${esc(field.label)}" aria-label="Clear ${esc(field.label)}">${icons.revert}</button>
+        </div>
+        <div class="path-input-group">
+          <input class="input" id="${id}" data-path="mfgUnlocker" spellcheck="false"
+            value="${esc(strVal)}" placeholder="Auto · uses built-in mfg/MFGUnlocker.dll" title="${esc(strVal)}">
+          ${strVal ? `<button type="button" class="btn sm icon-only ghost" data-clear-path="mfgUnlocker" title="Clear override" aria-label="Clear override">${icons.close}</button>` : ''}
+          <button type="button" class="btn sm" id="browse-mfgUnlocker" data-pick="mfgUnlocker">${icons.folder}<span>Browse</span></button>
+        </div>
+      </div>`
+  }
+
+  let controlHtml = ''
+  let cellClass = 'setting-control-cell'
+
+  if (field.control === 'segmented' && field.choices) {
+    controlHtml = customControl ?? renderSegmentedHtml(
+      'option',
+      field.key,
+      String(val),
+      field.choices.map(([v, l]) => ({ value: v, label: l })),
+      dim.disabled,
+    )
+  } else if (field.control === 'select' && field.choices) {
+    cellClass += ' wide'
+    const options = field.key === 'gameDisplay' ? gameDisplayOptions()
+      : field.choices.map(([v, l]) => [v, launchChoiceLabel(l)])
+    controlHtml = `
+      <div class="select-wrap">
+        <select id="${id}" class="select-native" data-option="${esc(field.key)}"${dim.disabled ? ' disabled' : ''}>
+          ${options.map(([v, l]) => `<option value="${esc(v)}"${String(val) === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+        </select>
+        <span class="select-chevron">${icons.chevron}</span>
+      </div>`
+  } else if (field.control === 'toggle') {
+    const checked = Boolean(val) && !(field.key === 'useMfgUnlocker' && dim.disabled)
+    controlHtml = renderSwitch('option', field.key, field.label, checked, dim.disabled)
+  } else if (field.control === 'slider') {
+    controlHtml = renderSlider(id, field.key, field.label, memoryReadout(field.key, val as number | null), dim.disabled)
+  } else {
+    cellClass += ' num-cell'
+    controlHtml = `
+      <div class="num-wrap ${field.unit ? 'has-unit' : ''}">
+        <input id="${id}" class="input" type="number" data-option="${esc(field.key)}"
+          value="${esc(val ?? field.fallback ?? '')}"
+          ${field.min != null ? `min="${field.min}"` : ''}
+          ${field.max != null ? `max="${field.max}"` : ''}
+          step="${field.control === 'integer' ? '1' : 'any'}"
+          ${dim.disabled ? 'disabled' : ''}>
+        ${field.unit ? `<span class="num-unit">${esc(field.unit)}</span>` : ''}
+      </div>`
+  }
+
+  return `
+    <div class="setting-row ${modified ? 'is-modified' : ''} ${dim.disabled ? 'is-dimmed' : ''} ${parentOf.has(field.key) ? 'is-sub' : ''}" data-row-key="${esc(field.key)}">
+      <div class="setting-info">
+        <div class="setting-label-row">
+          ${field.control === 'segmented'
+            ? `<span class="setting-label">${esc(field.label)}</span>`
+            : `<label class="setting-label" for="${id}">${esc(field.label)}</label>`}
+          <span class="mod-dot" title="Modified from default"></span>
+        </div>
+        ${desc ? '<p class="setting-desc">' + esc(desc) + '</p>' : ''}
+      </div>
+      <div class="${cellClass}">
+        <button type="button" class="btn sm icon-only ghost revert-btn"
+          data-revert-kind="option" data-revert-key="${esc(field.key)}"
+          title="Reset ${esc(field.label)}" aria-label="Reset ${esc(field.label)}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
+        ${controlHtml}
+      </div>
+    </div>`
+}
+
+function pathIndicator(key: keyof Paths) {
+  const { state: status, detail } = state.pathStates[key]
+  return {
+    dot: 'dot ' + (status === 'ok' ? 'ok' : status === 'optional' ? 'hollow' : 'warn'),
+    label: 'path-state-inline ' + (status === 'ok' ? 'ok' : status === 'optional' ? '' : 'warn'),
+    invalid: status === 'error' || status === 'missing',
+    detail: detail,
+  }
+}
+
+function renderPathSettingRow(key: keyof Paths): string {
+  const field = pathFields.find(f => f.key === key)!
+  const help = field.help
+  const val = key === 'cacheDir' && state.cacheEdit ? state.cacheEdit.value : state.config.paths[key]
+  const status = pathIndicator(key)
+  const clearBtn =
+    field.optional && val
+      ? `<button type="button" class="btn sm icon-only ghost" data-clear-path="${field.key}" title="Clear ${esc(field.label)}" aria-label="Clear ${esc(field.label)}">${icons.close}</button>`
+      : ''
+
+  return `
+    <div class="setting-row is-path-row" data-path-row="${field.key}">
+      <div class="setting-path-head">
+        <div class="setting-info">
+          <div class="setting-label-row">
+            <span class="${status.dot}" id="path-dot-${field.key}"></span>
+            <label class="setting-label" for="path-${field.key}">${esc(field.label)}</label>
+            <span class="${status.label}" id="path-state-${field.key}">${esc(status.detail)}</span>
+          </div>
+          <p class="setting-desc">${esc(help)}</p>
+        </div>
+      </div>
+      <div class="path-input-group">
+        <input class="input" dir="ltr" id="path-${field.key}" data-path="${field.key}" spellcheck="false"
+          aria-describedby="path-state-${field.key}" aria-invalid="${status.invalid}"
+          value="${esc(val)}" placeholder="${esc(help)}" title="${esc(val)}">
+        ${clearBtn}
+        ${field.key === 'cacheDir' ? `<button type="button" class="btn sm" id="open-cache" data-action="open-cache">Open shader cache</button>` : ''}
+        <button type="button" class="btn sm" id="browse-${field.key}" data-pick="${field.key}">${icons.folder}<span>Browse</span></button>
+      </div>
+    </div>`
+}
+
+function renderFieldByKey(key: string): string {
+  if (key === 'aspectRatio') return renderAspectRatioRow()
+  const def = state.definitions.get(key)
+  if (def) return renderTitleSettingRow(def)
+  const lf = launchFields.find(f => f.key === key)
+  if (lf) return renderLaunchFieldRow(lf)
+  return ''
+}
+
+// Keep the same keyboard target through synchronous UI redraws. A reset button
+// disappears when the value returns to its default, so focus its control instead.
+function replaceContent(host: HTMLElement, html: string | DocumentFragment): void {
+  const active = document.activeElement
+  const previous = active instanceof HTMLElement && host.contains(active) ? active : null
+  const rowKey = previous?.dataset.revertKey ?? previous?.dataset.clearPath
+  closeDropdown(host)
+  if (typeof html === 'string') host.innerHTML = html
+  else host.replaceChildren(html)
+  syncDropdowns(host)
+  if (!previous) return
+  const next = rowKey
+    ? el('path-' + rowKey) ?? host.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"] :is(input, select, [role="radio"][tabindex="0"])`)
+    : previous.id ? el(previous.id) : null
+  dropdownTarget(next)?.focus({ preventScroll: true })
+}
+
+// Opening links and removing files require an explicit click on their own row.
+// Pagefile and DXR changes are reviewed one by one in their own preview.
+function isBulkSetupFix(check: SetupCheck): boolean {
+  return Boolean(check.fix) && !['gpu', 'driver', 'shaders', 'shader-folder', 'pagefile', 'dxr'].includes(check.id)
+}
+
+// Shader files from an older release in the folder chosen in Settings.
+function shaderFolderIssue(): SetupCheck | undefined {
+  return state.setupChecks.find(check => check.id === 'shader-folder' && check.status === 'bad')
+}
+
+function focusPath(key: string): void {
+  const input = el('path-' + key)
+  input?.focus({ preventScroll: true })
+  input?.closest('.setting-row')?.scrollIntoView({ block: 'center' })
+}
+
+export {
+  baseName,
+  compactGpuName,
+  consoleColumn,
+  displayChoice,
+  dlssFgStackState,
+  el,
+  focusPath,
+  formatBytes,
+  formatChoiceLabel,
+  formatDuration,
+  formatSliderReadout,
+  memoryAmounts,
+  memoryReadout,
+  formatTimestamp,
+  frameGenerationOptions,
+  getFieldDimState,
+  int8Loaded,
+  isBulkSetupFix,
+  isBusyProcess,
+  isFieldModified,
+  isIntelGpu,
+  isNvidiaGpu,
+  isLaunchModified,
+  isTitleModified,
+  larpRootDir,
+  launchChoiceLabel,
+  neuralRenderingWarning,
+  pathIndicator,
+  changesBlocked,
+  renderFieldByKey,
+  renderLaunchFieldRow,
+  renderPathSettingRow,
+  renderResolutionSelectHtml,
+  resolutionOptions,
+  renderSegmentedHtml,
+  renderTitleSettingRow,
+  renderUpscalerModeSelectHtml,
+  replaceContent,
+  resetValue,
+  runtimeNote,
+  selectedFrameGenProvider,
+  selectedRuntimes,
+  shaderFolderIssue,
+  unlockerRelevant,
+  settingValue,
+}

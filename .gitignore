@@ -1,0 +1,66 @@
+# Build output
+target/
+/dist/
+/launcher/dist/
+/launcher/src-tauri/gen/
+*.dll
+*.exe
+*.lib
+*.obj
+*.exp
+*.ilk
+*.pdb
+*.zip
+
+# Toolchain and packages
+/.toolchain/
+node_modules/
+.pnpm-store/
+
+# VIrage, downloaded for training and benchmarks
+/virage/
+
+# Runtimes the launcher downloads
+/D3D12/
+/dlss/
+/fsr/
+/streamline/
+/sdl3-license.txt
+
+# Caches
+/.cache/
+/cache/
+/pipelines/
+/shaders-cache/
+/blobs/
+/blobs-*/
+/warm-manifest-*.bin
+__pycache__/
+
+# Game data, saves and captures
+/data/
+/dumps/
+/game/
+/logs/
+/saves/
+/storage/
+/replay-output/
+/evals/runs/
+*.rpf
+*.xvd
+*.xs
+*.vkr
+*.vkt
+*.vkt.*.partial
+
+# Logs, crash dumps and partial downloads
+*.log
+*.dmp
+*.mdmp
+*.part
+
+# Editor and local files
+.vs/
+.vscode/
+.idea/
+*.user

@@ -1,0 +1,129 @@
+// Fixes for single programs. They stay out of the translator's digest (`translation_format::stock_source`)
+// and key only the programs they name, so no other saved shader is made again.
+use super::Feed;
+
+/// CS_RaytracingResolve for people. They test a scalar register that holds a number on one path
+/// and a stale lane mask on another. Such a test is one compare for the whole wave.
+/// The rule is from larp-more-better, pull request 830 (GPL-3.0-or-later). It changes no other
+/// program of this title version.
+const NUMBER_OR_MASK: [u64; 20] = [
+    0x0ae6_9044_bfd1_5035, 0x1a10_89a1_8f7f_f5f8, 0x203f_78ef_ece5_bbdf, 0x38e7_dedf_37c9_0130,
+    0x4e69_dc87_70bf_27fc, 0x52ab_310c_43b9_f99c, 0x5c10_a560_26ce_13dd, 0x695f_ebfd_5efc_ed05,
+    0x7b95_6e1f_6d56_609f, 0x810e_4e3c_f423_7f07, 0x82d4_69a7_fec6_4cb4, 0x842d_e0c3_2bc8_dcc5,
+    0x9674_4a8c_d6c0_588f, 0xa126_6cc7_391a_e0d6, 0xa732_84b6_0aa3_03ed, 0xb740_639a_48e6_88c6,
+    0xbe85_f65a_5865_6cec, 0xe2b8_58e5_6873_1a51, 0xf018_c205_b519_9d39, 0xfcd4_5c3d_0020_311b,
+];
+
+/// The writers of lamp shadows traced in screen space alone. Each stores one packed byte into two
+/// atlases. These are the stores into the atlas the lighting reads (table 1 +0x160). It holds
+/// `lit_byte` of that byte (shaders/replace/shadow_atlas_byte.hlsli).
+const LIT_STORES: [(u64, &[usize]); 2] =
+    [(0xeb9a_057a_81d1_8c42, &[0x6410]), (0xe6ac_855a_4cdd_b16d, &[0x70b0, 0x70c4])];
+
+/// Road materials whose four normal reads take a gradient from a neighbor that may not have made
+/// its coordinates, which shows as dark specks under headlights. `Module::road_normal_gradients`
+/// corrects them. The list is from Vodka Continued by ClemEsBot1 (GPL-3.0-or-later).
+const ROAD_NORMALS: [u64; 41] = [
+    0x023e_53b0_8ce0_1357, 0x0746_f240_954d_3125, 0x1359_95ff_ecbc_861a, 0x149e_9a12_03ec_ddb3,
+    0x17f0_5cc0_a2ff_4316, 0x1dd9_6b17_7b71_fda2, 0x2af2_776a_4074_8f7f, 0x3c42_417f_3375_057e,
+    0x419e_bf0b_f457_bb1c, 0x4963_85b7_a540_0d0e, 0x52c5_4614_953c_faf4, 0x54fa_c5d3_e86f_9aa3,
+    0x5a94_c88f_2ee4_0bc8, 0x5bfc_2711_d761_4aac, 0x64d9_a8c6_5c92_7eaf, 0x6687_e330_10d0_4fa8,
+    0x67e0_5575_327a_87af, 0x6b6d_b9f1_a526_daeb, 0x6c3a_24ab_3406_c760, 0x6de7_0414_a201_c811,
+    0x6e9e_6af0_7741_8e4b, 0x6fa6_7c6b_b8d4_2ea3, 0x70cb_520e_f827_5799, 0x71f3_18de_cc12_33b0,
+    0x7302_48aa_a698_7cc1, 0x7da1_402a_bc1d_4af4, 0x811d_ef3a_36d9_1267, 0x89a4_90ad_57e1_8211,
+    0x95d1_4fac_2a5b_5840, 0xb6b2_c652_37da_725c, 0xb77b_6edd_733f_b420, 0xb99b_21da_73f6_267e,
+    0xbb23_eaac_564f_1d86, 0xbba9_63a7_3239_297d, 0xcbfe_ba8f_ce1d_d1ae, 0xce86_cdee_a9f1_b2c7,
+    0xd54b_a0ff_001d_abdd, 0xe5b2_121a_02f4_f741, 0xec61_eb0b_02eb_d410, 0xf583_acad_6877_a928,
+    0xf6f8_ce9d_dc56_4d30,
+];
+
+const NUMBER_TAG: u64 = 0x4f43_4649_5800_0001;
+const LIT_TAG: u64 = 0x4f43_4649_5800_0002;
+#[cfg(test)]
+thread_local! {
+    /// Leaves the road rewrite out, for a test that compares both translations.
+    pub(crate) static PLAIN_ROADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+const ROAD_TAG: u64 = 0x4f43_4649_5800_0003;
+
+thread_local! {
+    static NUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) struct Entered(bool);
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        NUMBER.set(self.0);
+    }
+}
+
+/// Turns on what applies to the program `hash` until the result is dropped.
+pub(crate) fn enter(hash: u64) -> Entered {
+    Entered(NUMBER.replace(NUMBER_OR_MASK.contains(&hash)))
+}
+
+pub(crate) fn number_or_mask() -> bool {
+    NUMBER.get()
+}
+
+pub(in crate::emit) fn lit_store(hash: u64, offset: usize) -> bool {
+    LIT_STORES.iter().any(|(h, at)| *h == hash && at.contains(&offset))
+}
+
+pub(crate) fn road_normals(hash: u64) -> bool {
+    #[cfg(test)]
+    if PLAIN_ROADS.get() {
+        return false;
+    }
+    ROAD_NORMALS.contains(&hash)
+}
+
+pub(super) fn feed(hash: u64, f: &mut Feed) -> bool {
+    let number = NUMBER_OR_MASK.contains(&hash);
+    if number {
+        f.u64(NUMBER_TAG);
+    }
+    let lit = LIT_STORES.iter().find(|e| e.0 == hash);
+    if let Some((_, at)) = lit {
+        f.u64(LIT_TAG);
+        f.list(at, |f, &at| f.usize(at));
+    }
+    let road = road_normals(hash);
+    if road {
+        f.u64(ROAD_TAG);
+    }
+    number || lit.is_some() || road
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::emit::by_hash::{CODE, Code};
+
+    #[test]
+    fn both_halves_of_a_group_meet_before_a_plant_batch_is_signed_off() {
+        const BARRIER: u32 = 0xbf8a_0000;
+        // Code length and key, the first lane's branch, the wait before the count is read.
+        const PROGRAMS: [(usize, u64, usize, usize); 6] = [
+            (21376, 0x0d55_91d8_3a5a_8bcb, 0x4ee8, 0x4f30),
+            (11136, 0x0454_e1ad_b35e_9aac, 0x26c8, 0x2710),
+            (8832, 0x3038_4946_b5c4_c819, 0x1e74, 0x1eb0),
+            (8832, 0x9b23_a084_7bc3_2624, 0x1e74, 0x1eb0),
+            (19584, 0x3f88_2082_9385_7e16, 0x4808, 0x4850),
+            (19584, 0xf37f_3f88_02d6_64ce, 0x4800, 0x4848),
+        ];
+        for (len, fnv, before, after) in PROGRAMS {
+            let rules: Vec<&Code> = CODE.iter().filter(|r| r.len == len && r.fnv == fnv).collect();
+            let [count, read] = rules[..] else { panic!("{fnv:#018x}: {} rules", rules.len()) };
+            assert_eq!((count.from, read.from, read.to), (before, after, after + 4), "{fnv:#018x}");
+            assert_eq!(count.to, before + 4 * count.words.len(), "{fnv:#018x}");
+            assert!(count.to <= read.from && read.to <= len, "{fnv:#018x}");
+            assert_eq!((count.words[0], read.words), (BARRIER, &[BARRIER][..]), "{fnv:#018x}");
+            // The other lanes still pass the count and not the second meeting.
+            assert_eq!(count.words[2] >> 16, 0xbf88, "{fnv:#018x}: s_cbranch_execz");
+            let target = before + 12 + 4 * (count.words[2] & 0xffff) as usize;
+            assert!((count.to..=read.from).contains(&target), "{fnv:#018x}: to {target:#x}");
+            assert!(!count.every_host && !read.every_host, "{fnv:#018x}");
+        }
+    }
+}

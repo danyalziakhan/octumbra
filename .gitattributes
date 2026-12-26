@@ -1,0 +1,2 @@
+# Keep every byte. Some cache keys are hashes of source files.
+* -text

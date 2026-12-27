@@ -1077,6 +1077,48 @@ fn optional_overrides_preserve_auto_and_route_playstation_independently_of_effec
 }
 
 #[test]
+fn extra_variables_reach_play_and_every_preparation_and_win_over_the_launchers_defaults() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("launcher");
+    let game = temp.path().join("game");
+    fs::create_dir_all(&game).unwrap();
+    fs::write(game.join(GAME_EXE), b"exe").unwrap();
+    let mut config = Config {
+        paths: config::Paths {
+            game_dir: game,
+            larp_exe: root.join("octumbra.exe"),
+            data_dir: temp.path().join("data"),
+            cache_dir: temp.path().join("cache"),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    config.launch.steadier_sound = true;
+    config.launch.gpu_crash_diagnostics = true;
+    config.launch.extra_variables = "larp_cores=free; LARP_AUDIO_BUFFER_MS=90;LARP_D3D12_DRED=hw".into();
+    let value = |child: &Command, name: &str| {
+        let (_, value) = child.get_envs().find(|(key, _)| key.eq_ignore_ascii_case(name))?;
+        value.map(|v| v.to_str().unwrap().to_owned())
+    };
+    for (kind, mode) in [(Kind::Play, "full"), (Kind::Shaders, "full"), (Kind::Shaders, "balanced"), (Kind::Shaders, "fast")] {
+        config.launch.prepare_mode = mode.into();
+        let child = prepare_command(&config, &root, kind).unwrap();
+        for (name, wanted) in [("LARP_CORES", "free"), ("LARP_AUDIO_BUFFER_MS", "90"), ("LARP_D3D12_DRED", "hw")] {
+            assert_eq!(value(&child, name).as_deref(), Some(wanted), "{name} for {kind:?} {mode}");
+        }
+    }
+    assert_eq!(value(&prepare_command(&config, &root, Kind::Profile).unwrap(), "LARP_CORES"), None);
+
+    // A wrong entry stops the start and can still be saved.
+    config.launch.extra_variables = "LARP_CORES=free;LARP_HDR=on".into();
+    config.validate().unwrap();
+    for kind in [Kind::Play, Kind::Shaders] {
+        let error = format!("{:#}", prepare_command(&config, &root, kind).unwrap_err());
+        assert!(error.contains("Settings → Advanced") && error.contains("LARP_HDR"), "{error}");
+    }
+}
+
+#[test]
 fn unmanaged_larp_overrides_pass_through() {
     for key in [
         "LARP_PIPELINE_WORKERS",

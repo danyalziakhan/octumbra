@@ -179,12 +179,6 @@ impl LaunchContext {
     ) -> crate::settings::Values {
         changes
     }
-    pub(crate) fn warp(&self) -> Option<std::ffi::OsString> {
-        std::env::var_os("LARP_WARP")
-    }
-    pub(crate) fn mouse_override(&self) -> Option<std::ffi::OsString> {
-        std::env::var_os("LARP_MOUSE_RAW_THREAD")
-    }
 }
 
 #[cfg(test)]

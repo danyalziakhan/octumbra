@@ -815,6 +815,31 @@ function renderLaunchFieldRow(field: LaunchFieldMeta, customControl?: string): s
       </div>`
   }
 
+  if (field.control === 'variables') {
+    const check = state.extraVariables
+    return `
+      <div class="setting-row is-path-row ${modified ? 'is-modified' : ''}" data-row-key="${esc(field.key)}">
+        <div class="setting-path-head">
+          <div class="setting-info">
+            <div class="setting-label-row">
+              <label class="setting-label" for="${id}">${esc(field.label)}</label>
+              <span class="mod-dot" title="Modified from default"></span>
+            </div>
+            <p class="setting-desc">${esc(desc)}</p>
+          </div>
+          <button type="button" class="btn sm icon-only ghost revert-btn"
+            data-revert-kind="option" data-revert-key="${esc(field.key)}"
+            title="Clear ${esc(field.label)}" aria-label="Clear ${esc(field.label)}">${icons.revert}</button>
+        </div>
+        <div class="path-input-group">
+          <input class="input" id="${id}" type="text" data-option="${esc(field.key)}" spellcheck="false" autocomplete="off"
+            value="${esc(String(val ?? ''))}" placeholder="LARP_NAME=1; LARP_OTHER=2"
+            aria-describedby="extra-variables-state" aria-invalid="${!!check?.error}">
+          <p class="path-state-inline ${check?.error ? 'warn' : ''}" id="extra-variables-state" role="status">${esc(check?.error ?? check?.note ?? '')}</p>
+        </div>
+      </div>`
+  }
+
   let controlHtml = ''
   let cellClass = 'setting-control-cell'
 

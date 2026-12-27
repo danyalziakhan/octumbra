@@ -1,4 +1,5 @@
 import { refreshDisplays } from '../../displays'
+import { checkExtraVariables } from '../../extra-variables'
 import { flashSaved } from '../../feedback'
 import { clearConsoleUndo, consoleProfileEdit } from '../../console-profile'
 import { flushSettingWrites, saveConfig, setTheme } from '../../persistence'
@@ -115,6 +116,7 @@ export async function resetActiveSettingsTab(hooks: ResetHooks): Promise<void> {
   const writes: Promise<void>[] = [flushSettingWrites(label)]
   if (launchChanged) writes.push(saveConfig(label))
   if (keys.includes('gameDisplay')) void refreshDisplays()
+  if (keys.includes('extraVariables')) void checkExtraVariables()
   if (bindingsChanged) writes.push(persistBindings(label))
   views.drawSettingsTabContent()
   await Promise.all(writes)

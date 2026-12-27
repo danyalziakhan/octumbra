@@ -4,6 +4,7 @@ import { settingCopy } from './settings/copy'
 import { demandingPreset, suggestInt8 } from '../dlss-advice'
 import { icons, launchFields, memorySliders, resolutionChoices, resolutionForAspect, settingsTabs } from '../controls'
 import { chosenDisplay, gameDisplayOptions, refreshDisplays } from '../displays'
+import { checkExtraVariables } from '../extra-variables'
 import { setNotice, updateSyncPill } from '../feedback'
 import { saveConfig, saveTitleSetting } from '../persistence'
 import {
@@ -94,11 +95,13 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
     state.config.launch.gameDisplayName = chosenDisplay()?.name ?? ''
     void refreshDisplays()
   }
+  if (key === 'extraVariables') void checkExtraVariables()
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? 'Resolution' : (field?.label ?? key)
   const choice = field?.choices?.find(([id]) => id === String(value))
   const valStr = key === 'gameDisplay' ? gameDisplayOptions().find(([id]) => id === value)?.[1] ?? ''
     : choice ? launchChoiceLabel(choice[1])
+    : key === 'extraVariables' ? (value ? 'Changed' : 'None')
     : typeof value === 'boolean' ? (value ? 'On' : 'Off')
     : field?.control === 'slider' ? memoryReadout(key, value as number | null).text
     : value == null ? String(field?.fallback ?? 'Default') : formatChoiceLabel(String(value))

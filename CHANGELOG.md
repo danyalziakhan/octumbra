@@ -89,6 +89,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - There are two themes, **Dark** and **Light**.
 - The launcher is in English only. **Game language** still sets the language of the game.
 - Removed the quality presets, settings and mod profiles, VRAM estimates, interface size, desktop shortcut, playtime and duplicate texture bias.
+- Added **Extra variables** under **Advanced**, for testing. It passes `LARP_` variables to the game and to **Prepare shaders**. A wrong entry is shown as you type, and so is an entry that makes the game prepare its shaders again. (idea from Vodka Continued `abb7701`, @ClemEsBot1)
 
 ## Controllers, keyboard and mouse
 

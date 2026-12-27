@@ -48,7 +48,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
     ['Performance', ['asyncCompute', 'subrenderWorkers', 'prepareMode', 'lazyPipelines', 'gpuCrashDiagnostics', 'gpuCrashAuto']],
     ['Memory', ['cardBudget', 'streamBudget', 'keptMipsMb', 'dstorageCacheGb']],
     ['Presentation', ['allowTearing', 'sync_interval']],
-    ['Overrides', ['mfgUnlocker', 'shaderReplace', 'driverProfile']],
+    ['Overrides', ['mfgUnlocker', 'shaderReplace', 'driverProfile', 'extraVariables']],
   ],
 }
 

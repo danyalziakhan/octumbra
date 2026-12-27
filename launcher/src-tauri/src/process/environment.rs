@@ -238,6 +238,10 @@ fn build_for_adapter(
     if kind == Kind::Profile {
         return Ok(child);
     }
+    // Wins over the same variable in Windows. Names the launcher sets itself are refused.
+    let extra = extra_variables::parse(&config.launch.extra_variables)
+        .context("Extra variables (Settings → Advanced)")?;
+    child.envs(extra);
 
     #[cfg(windows)]
     config::validate_path("gameDir", &paths.game_dir)?;
@@ -450,7 +454,7 @@ fn build_for_adapter(
     let user_details = ctx
         .inherited(gpu_details::SWITCH)
         .map(ToOwned::to_owned)
-        .or_else(|| std::env::var_os(gpu_details::SWITCH));
+        .or_else(|| extra_variables::chosen(launch, gpu_details::SWITCH));
     gpu_details::apply_full(&mut child, launch, user_details.as_deref());
     // Auto inherits both overrides, including a disabled HID reader. Native
     // wins over SDL in the runtime, so reset that preference when requesting

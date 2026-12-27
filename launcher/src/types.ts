@@ -61,6 +61,16 @@ export interface LaunchOptions {
   /** 'last', 'primary' or the id of a display. */
   gameDisplay: string
   gameDisplayName: string
+  /** As typed. Wrong ones are kept and stop the game from starting. */
+  extraVariables: string
+}
+
+export interface ExtraVariablesCheck {
+  error: string | null
+  /** What the variables cost at the next start. */
+  note: string | null
+  /** Those that a shader preparation depends on. */
+  prepares: string
 }
 
 export interface PlatformFacts {
@@ -112,6 +122,7 @@ export interface Bootstrap {
   config: Config
   configPath: string
   defaultLaunch: LaunchOptions
+  extraVariables: ExtraVariablesCheck
   singleKeyActions: string[]
   definitions: Definition[]
   notice: string | null

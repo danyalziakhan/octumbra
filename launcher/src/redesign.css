@@ -579,6 +579,13 @@
   direction: ltr;
   text-overflow: ellipsis;
 }
+#extra-variables-state {
+  flex-basis: 100%;
+  margin: 0;
+}
+#extra-variables-state:empty {
+  display: none;
+}
 #settings-content .setting-path-head {
   min-width: 0;
 }

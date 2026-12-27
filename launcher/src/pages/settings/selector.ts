@@ -172,6 +172,7 @@ function defaultText(row: HTMLElement, key: string): string {
     Object.values(button.dataset).includes(String(value ?? level)),
   )
   if (item) return item.textContent?.trim() ?? ''
+  if (key === 'extraVariables') return ''
   if (value != null && value !== '') return String(value)
   return row.querySelector('.revert-btn') ? 'Auto' : ''
 }

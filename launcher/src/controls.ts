@@ -64,7 +64,7 @@ export const pathFields: PathFieldMeta[] = [
   },
 ]
 
-export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'slider' | 'integer' | 'decimal' | 'dll'
+export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'slider' | 'integer' | 'decimal' | 'dll' | 'variables'
 
 export interface LaunchFieldMeta {
   key: keyof LaunchOptions
@@ -263,6 +263,12 @@ export const launchFields: LaunchFieldMeta[] = [
     label: 'GPU crash details',
     description: 'Logs extra crash info for bug reports. Slightly lowers FPS.',
     control: 'toggle',
+  },
+  {
+    key: 'extraVariables',
+    label: 'Extra variables',
+    description: 'For testing. Passes LARP_ variables to the game, separated by semicolons.',
+    control: 'variables',
   },
   {
     key: 'gpuCrashAuto',

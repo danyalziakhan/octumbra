@@ -15,7 +15,8 @@ function preparationInputs(profile = state.config.launch.console): string {
   const { launch } = state.config
   // Balanced and Full prepare pipelines for one console (`--console`). Fast has none.
   return JSON.stringify([preparationPaths(), launch.prepareMode, launch.prepareMode === 'fast' ? null : profile,
-    ...settings.map(key => state.values[key] ?? state.definitions.get(key)?.startChoice ?? null)])
+    ...settings.map(key => state.values[key] ?? state.definitions.get(key)?.startChoice ?? null),
+    ...(state.extraVariables?.prepares ? [state.extraVariables.prepares] : [])])
 }
 
 let activeInputs: { paths: string; settings: string } | undefined

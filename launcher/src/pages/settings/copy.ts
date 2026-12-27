@@ -407,6 +407,11 @@ export const settingCopy: Record<string, SettingCopy> = {
   local_shadow_quality: { label: 'Local light shadows' },
   mfgUnlocker: { label: 'Frame generation unlocker DLL' },
   shaderReplace: { label: 'Shader replacements folder' },
+  extraVariables: {
+    label: 'Extra variables',
+    description:
+      'For testing. Passes LARP_ variables to the game, separated by semicolons. They win over the same ones in Windows. What the launcher sets itself cannot be set here.',
+  },
   driverProfile: {
     label: 'NVIDIA driver profile',
     description:

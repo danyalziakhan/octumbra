@@ -114,6 +114,10 @@ pub struct LaunchOptions {
     /// That display's own name, to show while it is disconnected.
     #[serde(deserialize_with = "text_or_empty")]
     pub game_display_name: String,
+    /// `LARP_` variables as typed ([`crate::extra_variables`]). Saved when they are wrong too, so
+    /// that the player can correct them. The game does not start with wrong ones.
+    #[serde(deserialize_with = "text_or_empty")]
+    pub extra_variables: String,
 }
 
 /// Anything but a string reads as empty instead of failing the whole file.
@@ -167,6 +171,7 @@ impl Default for LaunchOptions {
             mfg_unlocker: PathBuf::new(),
             game_display: crate::displays::LAST.into(),
             game_display_name: String::new(),
+            extra_variables: String::new(),
         }
     }
 }

@@ -57,6 +57,25 @@ test('Play when done is consumed once and only a successful current run establis
   assert.equal(s.shadersReady(), false)
 })
 
+test('extra variables that change the shaders ask for a new preparation, and the old one still counts without them', () => {
+  const s = fixture()
+  const prepare = () => {
+    s.beginPreparation()
+    s.process = { kind: 'shaders', active: false }
+    s.shaderStats.ingest('prepared 5/5 shaders (3 cached, 2 newly translated, 3 pipelines, 0 skipped)')
+    s.finishPreparation()
+  }
+  prepare()
+  s.extraVariables = { error: null, note: null, prepares: '' }
+  assert.equal(s.shadersReady(), true)
+  s.extraVariables = { error: null, note: 'All again', prepares: 'LARP_SHADER_OPT=1' }
+  assert.equal(s.shadersReady(), false)
+  prepare()
+  assert.equal(s.shadersReady(), true)
+  s.extraVariables = { error: null, note: null, prepares: '' }
+  assert.equal(s.shadersReady(), true)
+})
+
 test('a game start counts as a preparation when nearly everything came from the cache', () => {
   // The counts of real starts. The second one translated its shaders again.
   const starts = [

@@ -3,6 +3,7 @@ import { listenForProcessStatus } from './api/launcherShell'
 import { fovSetting, hdrSliderFields, memorySliders, percentageKeys, titleSwitchOff } from './controls'
 import { refreshDisplays } from './displays'
 import { installDropdowns } from './dropdown'
+import { checkExtraVariables } from './extra-variables'
 import { setNotice } from './feedback'
 import { type ModChange } from './mods'
 import { firstRunProcessChanged, runFirstRunAction } from './pages/first-run'
@@ -254,6 +255,9 @@ function wireEvents(): void {
         saveTitleSetting(key, String(idx), undefined, 180)
         syncSliderInPlace(key)
       }
+    } else if (target.dataset.option === 'extraVariables') {
+      state.config.launch.extraVariables = target.value
+      void checkExtraVariables()
     } else if (handleBindingRange(target)) {
       syncSettingsCounts()
       return
@@ -462,6 +466,7 @@ async function main(): Promise<void> {
   const deliverStartupStatus = await listenForProcessStatus(handleProcessStatus)
   state.boot = await invoke<Bootstrap>('bootstrap')
   state.config = state.boot.config
+  state.extraVariables = state.boot.extraVariables
   state.config.rememberWindowState ??= true
   state.firstRunPending = state.boot.firstRun
   if (state.firstRunPending) state.tab = 'Play'

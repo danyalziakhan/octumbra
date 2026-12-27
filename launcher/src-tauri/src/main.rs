@@ -8,6 +8,7 @@ mod config;
 mod cpu;
 mod diagnostics;
 mod displays;
+mod extra_variables;
 mod first_run;
 mod hardware;
 mod instance;
@@ -129,6 +130,7 @@ struct Bootstrap {
     config: Config,
     config_path: PathBuf,
     default_launch: LaunchOptions,
+    extra_variables: extra_variables::Check,
     single_key_actions: &'static [&'static str],
     definitions: Vec<settings::Definition>,
     notice: Option<String>,
@@ -154,6 +156,7 @@ fn load_bootstrap(state: &Launcher) -> Reply<Bootstrap> {
     Ok(Bootstrap {
         platform: platform::capabilities(&config),
         first_run: first_run && notice.is_none(),
+        extra_variables: extra_variables::check_extra_variables(&config.launch.extra_variables),
         config,
         config_path,
         default_launch: LaunchOptions::default(),
@@ -844,6 +847,7 @@ fn main() {
             finish_close,
             hardware_info,
             displays::game_displays,
+            extra_variables::check_extra_variables,
             check_path,
             is_bundled_shader_dir,
             check_bundled_shaders,

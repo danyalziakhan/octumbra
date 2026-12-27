@@ -57,6 +57,36 @@ fn emit_shipped_shaders() {
     fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
 }
 
+/// The variables that count for the runtime's cache keys, from its sources.
+fn emit_variable_lists() {
+    let crates = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../crates");
+    let names = |file: &str, list: &str| -> Vec<String> {
+        let path = crates.join(file);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let source = fs::read_to_string(&path).unwrap();
+        let (_, rest) = source.split_once(&format!("const {list}:")).unwrap_or_else(|| panic!("{list} in {file}"));
+        let (body, _) = rest.split_once("];").unwrap();
+        let code: Vec<_> = body.lines().map(|line| line.split("//").next().unwrap()).collect();
+        let names: Vec<_> = code.join("").split('"').skip(1).step_by(2).map(str::to_owned).collect();
+        assert!(!names.is_empty(), "{list} in {file} is empty");
+        names
+    };
+    let mut shaders = names("larp-shader/src/lib.rs", "SWITCHES");
+    for list in ["LATER_SWITCHES", "EMULATION"] {
+        shaders.extend(names("larp-shader/src/emit/key.rs", list));
+    }
+    let manifest = "larp-gpu/src/pipeline/manifest.rs";
+    let mut code = String::new();
+    for (name, list) in [
+        ("SHADERS", shaders),
+        ("RUNTIME_ONLY", names(manifest, "RUNTIME_ONLY")),
+        ("RUNTIME_ONLY_PREFIXES", names(manifest, "RUNTIME_ONLY_PREFIXES")),
+    ] {
+        code.push_str(&format!("const {name}: &[&str] = &{list:?};\n"));
+    }
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("variable_lists.rs"), code).unwrap();
+}
+
 /// Loads every static import from System32 (`LOAD_LIBRARY_SEARCH_SYSTEM32`),
 /// never from the launcher's folder, where game mods may have left their own
 /// `winmm.dll` or `dxgi.dll`. Windows applies it before `main`, which limits
@@ -79,6 +109,7 @@ fn main() {
     let commit = env::var("VODKA_SOURCE_COMMIT").unwrap_or_else(|_| "dev".into());
     println!("cargo:rustc-env=VODKA_SOURCE_COMMIT={commit}");
     emit_shipped_shaders();
+    emit_variable_lists();
     limit_imports_to_system32();
     tauri_build::build();
 }

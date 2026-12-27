@@ -8,6 +8,7 @@ import {
   type Bootstrap,
   type Config,
   type Definition,
+  type ExtraVariablesCheck,
   type GameDisplay,
   type Hardware,
   type LiveTelemetry,
@@ -31,6 +32,7 @@ type NoticeAction = { label: string; action: string; primary?: boolean }
 class LauncherState {
   boot!: Bootstrap
   config!: Config
+  extraVariables: ExtraVariablesCheck | undefined
   tab: Tab = 'Settings'
   hardware: Hardware | undefined
   hardwarePending = true

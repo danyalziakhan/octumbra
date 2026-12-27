@@ -228,7 +228,14 @@ impl Runner {
             attempt,
         };
         let base = base.to_owned();
-        let user_details = std::env::var_os(gpu_details::SWITCH);
+        if kind != Kind::Profile && !config.launch.extra_variables.trim().is_empty() {
+            output.note(format!(
+                "Extra variables from Settings → Advanced: {}",
+                config.launch.extra_variables.trim()
+            ));
+            output.history.lock().unwrap().adjusted(attempt, "extra variables (see the launcher log)");
+        }
+        let user_details = extra_variables::chosen(&config.launch, gpu_details::SWITCH);
         if gpu_details::apply(&mut first, kind, &config.launch, &base, user_details.as_deref()) {
             output.note("Light GPU crash details are on for this run (LARP_D3D12_DRED=hw) because an earlier one ended in a graphics failure. You can turn this off in Settings → Advanced.");
             output
@@ -374,7 +381,7 @@ impl Runner {
             &mut first,
             kind,
             &config.paths.game_dir,
-            ctx.mouse_override().as_deref(),
+            extra_variables::chosen(&config.launch, RAW_MOUSE_THREAD).as_deref(),
         ) {
             output.note(
                 "TrueKeys files detected. Selected game-window mouse input for this launch (LARP_MOUSE_RAW_THREAD=0).",

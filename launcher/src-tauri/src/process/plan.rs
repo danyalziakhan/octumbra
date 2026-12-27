@@ -85,7 +85,7 @@ fn planned_with_writes(
     translate: bool,
     write: bool,
 ) -> Result<Command> {
-    let warp = ctx.warp();
+    let warp = extra_variables::chosen(&config.launch, "LARP_WARP");
     let display = crate::displays::output(config);
     let create = |write| -> Result<Command> {
         let mut child = build(ctx, config, root, kind, warp.as_deref(), write, display)?;

@@ -16,6 +16,7 @@ pub(crate) mod crash;
 
 use crate::{
     config::{self, Config, PlayStationInput},
+    extra_variables,
     settings::{self, DEFAULT, SETTINGS, Values},
 };
 

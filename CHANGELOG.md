@@ -79,6 +79,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Launcher
 
 - The bottom bar has two buttons: **Play** and **Prepare shaders**. The second one is off once the shaders are ready, also after a restart.
+- **Play** no longer fails while the launcher checks the PC.
 - **System** is one page with PC recommendations, runtimes and logs. The benchmark opens from there.
 - There are two themes, **Dark** and **Light**.
 - The launcher is in English only. **Game language** still sets the language of the game.

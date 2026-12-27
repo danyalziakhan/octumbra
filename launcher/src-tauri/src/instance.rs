@@ -4,6 +4,7 @@
 use std::{
     fs::{self, File, TryLockError},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -47,13 +48,39 @@ mod startup;
 pub use lease::{InstallBusy, Installation, lock_install, lock_install_pair};
 
 pub fn lock_runner(app: &AppHandle, root: &Path, launcher: &Path) -> Result<Installation> {
-    lock_install_pair(root, launcher)?.for_runner(&app.state::<Owner>().dir)
+    lock_after_probe(root, launcher)?.for_runner(&app.state::<Owner>().dir)
+}
+
+/// The launcher's own driver checks that hold an installation now.
+static PROBES: AtomicUsize = AtomicUsize::new(0);
+
+// A driver check of this launcher ends soon. Only a game or an installation is worth a message.
+fn lock_after_probe(root: &Path, launcher: &Path) -> Result<Installation> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let probing = PROBES.load(Ordering::Acquire) > 0;
+        match lock_install_pair(root, launcher) {
+            Err(error) if probing && error.is::<InstallBusy>() && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
 }
 
 // A background driver check is optional. It must never queue behind a game
 // or run the executable while another user is replacing it.
 #[cfg(any(windows, test))]
 pub fn probe<T>(root: &Path, check: impl FnOnce() -> T) -> Result<T> {
+    struct Probe;
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            PROBES.fetch_sub(1, Ordering::Release);
+        }
+    }
+    PROBES.fetch_add(1, Ordering::AcqRel);
+    // Dropped last, after the lock is free.
+    let _probe = Probe;
     let _guard = lock_install(root)?;
     Ok(check())
 }
@@ -181,6 +208,28 @@ mod tests {
     use super::*;
     use crate::process;
     use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn a_start_waits_for_the_launchers_own_driver_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let checking = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                probe(root, || {
+                    checking.wait();
+                    std::thread::sleep(Duration::from_millis(300));
+                })
+                .unwrap();
+            });
+            checking.wait();
+            assert!(lock_install(root).is_err());
+            lock_after_probe(root, &root.join("octumbra-launcher.exe")).unwrap();
+        });
+        // Without a check a held installation is refused, as before.
+        let _game = lock_install(root).unwrap();
+        assert!(lock_after_probe(root, &root.join("octumbra-launcher.exe")).is_err());
+    }
 
     #[test]
     fn automatic_probe_skips_busy_install_and_holds_lock_for_the_whole_command() {

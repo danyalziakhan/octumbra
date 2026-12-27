@@ -61,7 +61,7 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **MaximiliumM**: lamp shadows, and light on people and hair.
   - **manupa14**: dots in sun shadows and vanishing far trees.
 - **[Jaxe](https://github.com/JaxeMaster/Jaxe)**: **Dexterzoo** fixed the dark squares in ray-traced lamp shadows, and the black decal tiles from an idea by **Pooldead**.
-- **Vodka Continued** (GPL-3.0-or-later), by **ClemEsBot1**, provided the code that the smoother lamp shadows started from. Octumbra uses its own blur width and sampling, so contact shadows stay sharp. It also provided the wider fix for dark specks on roads, first written by **rison1337**, first person in vehicles and the idea of the field for extra variables. Its authors also provided:
+- **Vodka Continued** (GPL-3.0-or-later), by **ClemEsBot1**, provided the code that the smoother lamp shadows started from. Octumbra uses its own blur width and sampling, so contact shadows stay sharp. It also provided the wider fix for dark specks on roads, first written by **rison1337**, first person in vehicles, the nitro key and the idea of the field for extra variables. Its authors also provided:
   - **Selene0623**, after **iTwiixZ**, and **druideirabr**: safer saves and crash reports.
   - **Ibn_batutta**, **Ibn_razzi** and **corych**: memory fixes and savings in processor time.
   - **Sanjxz**: ray tracing and reflection fixes, one of them after work by **gamingwithhomie** and **ZakME**.

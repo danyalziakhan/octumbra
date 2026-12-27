@@ -97,6 +97,7 @@ The controller changes are not tested locally with a controller, but they are ve
 - **Short presses on a controller are no longer lost when a frame takes long.** The game reads a controller once a frame, so a quick press could fall in between. A button that is still held when F10 closes does not count as a new press. (Tequila `191058d`, @recompdev)
 - **PlayStation controllers are read while vibration and lights are sent.** Before, input waited for each of these reports. A report that fails is sent again. (Tequila `dbc058a`, @recompdev)
 - **Vibration in the triggers of Xbox controllers** that have it. A stop that the controller refuses is tried again, so it does not go on vibrating. (Vodka Continued `cc2caf1` and `cfd3298`, @Ibn_batutta)
+- **Nitro and the horn have separate keys.** The game uses one button for both and decides by the gas pedal. The Nitro key, not set by default, now never honks, and the Horn key never starts nitro. A controller works as before. (Vodka Continued `52887e0` and `dc9110e`, @ClemEsBot1)
 - The right stick turns the camera again after the mouse was moved. (Vodka Continued `d136bc7`, @Ibn_batutta)
 - **Button choices for cars, boats, aircraft and drones** work on a controller with mouse and keyboard support turned off. (Vodka Continued `8b8e0e6`, @ClemEsBot1)
 - The mouse steers the weapon and radio wheel with `NativeAim = 0` too. (Vodka Continued `5cc8df9`, @Nikita-Pugach)

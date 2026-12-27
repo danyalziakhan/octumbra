@@ -37,6 +37,7 @@ pub const ACTION_KEYS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Nitro",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -62,6 +63,7 @@ pub const SINGLE_KEY_ACTIONS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Nitro",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -79,6 +81,7 @@ const BACKFILL_ACTIONS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Nitro",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -163,6 +166,7 @@ impl Default for Bindings {
             ("SwitchShoulder", &["X"][..]),
             ("Dive", &["Ctrl"][..]),
             ("VehicleAim", &["Mouse2"][..]),
+            ("Nitro", &[][..]),
             ("Horn", &["N"][..]),
             ("Handbrake", &["Space"][..]),
             ("AircraftYawLeft", &["Q"][..]),
@@ -705,7 +709,8 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
     // an implicit choice. A missing Focus line is CapsLock alone in game.
     if !explicit_layout && !seen_actions.is_empty() {
         b.auto_pad_layout = seen_actions.contains("Focus") && defaults.keys.iter().all(|(action, stock)| {
-            if !active(action) {
+            // As in the game: a nitro key changes nothing on foot.
+            if !active(action) || action == "Nitro" {
                 return true;
             }
             let mut effective = Vec::new();
@@ -824,6 +829,7 @@ pub fn format_ini(b: &Bindings) -> String {
         "SwitchShoulder",
         "Dive",
         "VehicleAim",
+        "Nitro",
         "Horn",
         "Handbrake",
         "AircraftYawLeft",
@@ -1155,6 +1161,7 @@ mod tests {
         let stock = legacy.replace("Shift, Enter", "0x10, Return").replace("Ctrl", "Control")
             .replace("MoveUp = W", "MoveUp = 0x57").replace("0.135", "0.2");
         assert!(parse(&stock).unwrap().auto_pad_layout);
+        assert!(parse(&stock.replace("Nitro = none", "Nitro = T")).unwrap().auto_pad_layout);
         let dormant = parse(&format!("{stock}\nAircraftRollLeft = N\nAircraftRollRight = U\nAircraftFire = O")).unwrap();
         assert!(dormant.auto_pad_layout);
         assert_eq!(dormant.keys["Horn"], ["N"]);

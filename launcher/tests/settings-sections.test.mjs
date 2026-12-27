@@ -389,6 +389,8 @@ test('#278 Horn, driving, aircraft, crouch and dive respect seat-specific overri
   assert.ok(!conflicts.has('Headlights'))
   assert.deepEqual(conflicts.get('AircraftGear'), [{ index: 0, others: ['AircraftPitchBack'] }])
   assert.deepEqual(bindingConflicts({ Horn: ['0x48'], Headlights: ['H'] }, singles).get('Horn'), [{ index: 0, others: ['Headlights'] }])
+  // The nitro key takes the button on boats too, where Space jumps.
+  assert.deepEqual(bindingConflicts({ Nitro: ['Space'], X: ['Space'] }, singles).get('Nitro'), [{ index: 0, others: ['X'] }])
 })
 
 function captureKey(keys, index, token) {

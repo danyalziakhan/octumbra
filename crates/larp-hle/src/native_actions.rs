@@ -490,7 +490,7 @@ fn wheel_pulse() -> std::sync::MutexGuard<'static, WheelPulse> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
@@ -708,6 +708,8 @@ pub fn install_for(blake3_hex: &str, base: usize) {
         return;
     }
     // SAFETY: mapped image of `BUILD` before any title thread runs.
+    unsafe { crate::nitro::install(base) };
+    // SAFETY: as above.
     let checks: &[(&str, usize, &[u8])] = &[
         ("INPUT_UPDATE", INPUT_UPDATE, &INPUT_UPDATE_PROLOGUE),
         ("SUBSCRIBE", SUBSCRIBE, &SUBSCRIBE_PROLOGUE),

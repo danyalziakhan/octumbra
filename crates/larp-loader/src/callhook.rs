@@ -154,6 +154,26 @@ pub unsafe fn redirect_call(site: usize, target: usize, before: Before) -> Resul
     unsafe { write_code(site, &call) }
 }
 
+/// Makes the `call target` at `site` call `replacement` instead, which has the
+/// signature of `target` and may call it. Refuses (and changes nothing) unless
+/// the 5 bytes there are that call.
+///
+/// # Safety
+/// `site` is mapped title code that no thread runs yet.
+pub unsafe fn replace_call(site: usize, target: usize, replacement: usize) -> Result<()> {
+    // SAFETY: the caller's mapped code.
+    let found = unsafe { std::slice::from_raw_parts(site as *const u8, 5) };
+    if !is_call_to(found, site, target) {
+        bail!("bytes at {site:#x} are {found:02x?}, not a call to {target:#x}");
+    }
+    let mut jump = vec![0xFF, 0x25, 0, 0, 0, 0]; // jmp [rip]
+    jump.extend((replacement as u64).to_le_bytes());
+    let mut call = vec![0xE8];
+    call.extend(rel32(site + 5, place(site, &jump)?)?);
+    // SAFETY: the caller's promise.
+    unsafe { write_code(site, &call) }
+}
+
 /// Turns the function entry at `entry`, whose first bytes must be
 /// `prologue` (whole instructions, position independent, at least 5
 /// bytes), into a jump to a thunk that runs `before`, then the prologue,
@@ -213,4 +233,31 @@ pub fn after_stub(after: After) -> Result<usize> {
     NEAR.store(stub, Ordering::Relaxed);
     made.push((after as usize, stub));
     Ok(stub)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_call_returns_our_value_and_another_call_is_refused() {
+        extern "win64" fn ours(a: u64, b: u64) -> u64 {
+            a * 10 + b
+        }
+        // At 0: sub rsp,0x28; call 0x40; add rsp,0x28; ret. At 0x40: xor eax,eax; ret.
+        let mut code = [0xCC; 0x43];
+        code[..14].copy_from_slice(&[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0, 0, 0, 0x48, 0x83, 0xC4, 0x28, 0xC3]);
+        code[0x40..].copy_from_slice(&[0x31, 0xC0, 0xC3]);
+        let at = place(ours as *const () as usize, &code).unwrap();
+        // SAFETY: the code above, which only this test runs.
+        let call: extern "win64" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(at) };
+        assert_eq!(call(4, 2), 0);
+        // SAFETY: as above.
+        unsafe {
+            assert!(replace_call(at + 4, at + 0x41, ours as *const () as usize).is_err());
+            assert_eq!(call(4, 2), 0);
+            replace_call(at + 4, at + 0x40, ours as *const () as usize).unwrap();
+        }
+        assert_eq!(call(4, 2), 42);
+    }
 }

@@ -482,6 +482,7 @@ export const keybindGroups: KeybindGroupMeta[] = [
     title: 'Vehicles and aircraft',
     actions: [
       { key: 'Horn', label: 'Horn', pad: 'LS', description: '' },
+      { key: 'Nitro', label: 'Nitro', pad: 'PC key', description: 'Hold it with the gas in a car that has nitro. It never honks.' },
       { key: 'Handbrake', label: 'Handbrake', pad: 'Car A', description: 'Car handbrake while driving; Space stays Jump on foot and boats.' },
       { key: 'AircraftYawLeft', label: 'Aircraft yaw left', pad: 'Air X', description: 'Rudder yaw left while flying planes, helicopters, or blimps (Q by default).' },
       { key: 'AircraftYawRight', label: 'Aircraft yaw right', pad: 'Air B', description: 'Rudder yaw right while flying planes, helicopters, or blimps (E by default).' },

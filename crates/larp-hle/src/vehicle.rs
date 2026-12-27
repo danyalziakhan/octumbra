@@ -522,6 +522,21 @@ pub fn seat() -> Seat {
     seat
 }
 
+/// Whether the local player drives `vehicle`.
+pub(crate) fn drives(vehicle: u64) -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || !in_play(base) {
+        return false;
+    }
+    // SAFETY: build 1.0.2.1 local player & ECS state, pointer-checked at every step.
+    unsafe {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        ptr_ok(player)
+            && vehicle_ped_is_in(base, player, ((player + 0x9c) as *const u32).read_unaligned()) == Some(vehicle)
+            && is_driver_of(base, vehicle, player)
+    }
+}
+
 /// Which pair of trigger settings counts now ([`trigger_place`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TriggerPlace {

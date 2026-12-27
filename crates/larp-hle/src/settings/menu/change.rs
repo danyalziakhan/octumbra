@@ -83,7 +83,7 @@ fn pad_default(option: larp_game::settings::ControllerOption) -> Option<f64> {
 
 /// A default that has no number, in words.
 pub(super) fn default_text(opt: &Opt) -> String {
-    crate::settings::layer_default(opt.def).map_or_else(|| "Game".into(), catalog::capital)
+    crate::settings::layer_default(opt.def).map_or_else(|| "Game".into(), |text| catalog::capital(&catalog::choice(opt.def.key, text)))
 }
 
 /// Whether the draw distance still scales this choice, as it is the title's own value.

@@ -516,7 +516,7 @@ options! {
             "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay."),
     }
     BRIGHTNESS("Brightness and HDR") {
-        "gamma" => row("Gamma", "Higher values look darker.").slider().when(|v| v("hdr") == 0.0),
+        "gamma" => row("Gamma", "From 0 to 30. Higher values look darker.").slider().when(|v| v("hdr") == 0.0),
         "hdr" => row("HDR", "Turn on HDR in the Windows display settings first."),
         "hdr_peak_brightness" => row("Peak brightness",
             "Set this to your display's maximum brightness. Too high can turn highlights plain white.")
@@ -557,10 +557,10 @@ options! {
     }
     GENERAL("General") {
         "faster_startup" => row("Faster startup", "Skips the camera flight between loading a save and playing."),
-        "map_zoom_out" => row("Map zoom out",
-            "How much farther the pause menu map zooms out. 1x is the game's own limit.").slider(),
-        "map_zoom_in" => row("Map zoom in",
-            "How much closer the pause menu map zooms in. 1x is the game's own limit.").slider(),
+        "map_zoom_out" => row("Max map zoom out",
+            "How much farther out the pause menu map can zoom than in the original game.").slider(),
+        "map_zoom_in" => row("Max map zoom in",
+            "How much closer in the pause menu map can zoom than in the original game.").slider(),
     }
     CAMERA("Camera") {
         "first_person" => row("First-person view",
@@ -727,6 +727,11 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("panel_position", "top-right") => "Top right",
         ("panel_position", "bottom-left") => "Bottom left",
         ("panel_position", "bottom-right") => "Bottom right",
+        ("map_zoom_out" | "map_zoom_in", "1x") => "Original",
+        ("map_zoom_out" | "map_zoom_in", times) => {
+            let times: f32 = times.trim_end_matches('x').parse().unwrap_or(1.0);
+            return format!("+{:.0}%", (times - 1.0) * 100.0).into();
+        }
         ("upscaler", "off") => "TAAU",
         ("first_person", "on") => "Everywhere",
         ("first_person", "vehicles") => "In vehicles",
@@ -884,6 +889,16 @@ mod tests {
         ].map(Item::Control));
         all.extend((0..mnk::CONTROLS.len()).map(|i| Item::Control(Id::Bind(i))));
         all
+    }
+
+    #[test]
+    fn the_map_zoom_shows_what_is_added_to_the_original_limit() {
+        for key in ["map_zoom_out", "map_zoom_in"] {
+            let shown: Vec<_> = larp_game::settings::MAP_ZOOMS.iter().map(|c| choice(key, c.text)).collect();
+            assert_eq!(shown, [
+                "Original", "+10%", "+20%", "+30%", "+40%", "+50%", "+60%", "+70%", "+80%", "+90%", "+100%",
+            ], "{key}");
+        }
     }
 
     #[test]

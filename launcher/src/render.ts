@@ -10,6 +10,7 @@ import {
   autoStreamBudget,
   memorySlider,
   memorySteps,
+  mapZoomLabel,
   percentageSlider,
   friendlyDescriptions,
   icons,
@@ -526,7 +527,8 @@ function formatSliderReadout(
 ): { text: string; isDefault: boolean; index: number; min: number; max: number; pct: number } {
   if (percentageKeys.has(key)) {
     const def = state.definitions.get(key)
-    return percentageSlider(def?.choices ?? [], val, def?.defaultDetail ?? '100%')
+    return percentageSlider(def?.choices ?? [], val, def?.defaultDetail ?? '100%',
+      key.startsWith('map_zoom') ? mapZoomLabel : undefined)
   }
   if (key === 'first_person_fov') {
     return fovSlider(state.definitions.get(key)?.choices ?? [], val, 'Game default')
@@ -553,9 +555,8 @@ function formatSliderReadout(
   }
   const num = Number.parseInt(val, 10)
   const clamped = Number.isFinite(num) ? Math.min(30, Math.max(0, num)) : 15
-  const gammaVal = (clamped * 0.0533 + 1.6).toFixed(2)
   return {
-    text: `${clamped} · ${gammaVal}γ`,
+    text: String(clamped),
     isDefault: clamped === 15,
     index: clamped,
     min: 0,

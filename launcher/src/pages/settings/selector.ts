@@ -99,7 +99,6 @@ function relabel(row: HTMLElement, key: string, items: HTMLButtonElement[]): voi
   const labels: Record<string, string[]> = {
     reflex: ['Off', 'On', 'On + Boost'],
     prompts: ['Auto', 'Keyboard', 'Xbox', 'PlayStation'],
-    vehicleAutoCenter: ['1.5 s', 'Off', 'Console'],
   }
   items.forEach((item, index) => {
     if (labels[key]?.[index]) item.textContent = labels[key][index]

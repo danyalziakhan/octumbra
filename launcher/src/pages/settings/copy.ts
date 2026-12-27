@@ -127,8 +127,8 @@ export const settingCopy: Record<string, SettingCopy> = {
   motion_blur: { label: 'Motion blur', impact: { GPU: 1 } },
   motion_blur_scale: { label: 'Motion blur strength' },
   faster_startup: { label: 'Faster startup', description: 'Skips the camera flight between loading a save and playing.' },
-  map_zoom_out: { label: 'Map zoom out', description: 'How much farther the pause menu map zooms out. 1x is the game’s own limit.' },
-  map_zoom_in: { label: 'Map zoom in', description: 'How much closer the pause menu map zooms in. 1x is the game’s own limit.' },
+  map_zoom_out: { label: 'Max map zoom out', description: 'How much farther out the pause menu map can zoom than in the original game.' },
+  map_zoom_in: { label: 'Max map zoom in', description: 'How much closer in the pause menu map can zoom than in the original game.' },
   small_geometry_blocks: { label: 'Smaller 3D model blocks', description: 'Can save video memory. May add stutter while driving.' },
   steady_bounced_light: { label: 'Steadier light in dark corners', description: 'Reduces dotted patches that flicker in dark corners. Costs some FPS.' },
   depth_of_field: {
@@ -196,7 +196,7 @@ export const settingCopy: Record<string, SettingCopy> = {
     description: 'Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.',
     impact: { Latency: 1 },
   },
-  gamma: { label: 'Gamma', description: 'Adjusts mid-tone brightness in SDR. Higher values look darker.' },
+  gamma: { label: 'Gamma', description: 'Adjusts mid-tone brightness in SDR, from 0 to 30. Higher values look darker.' },
   hdr: { label: 'HDR', description: 'Turn on HDR in Windows display settings first.' },
   hdr_peak_brightness: {
     label: 'Peak brightness',
@@ -249,7 +249,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   vehicleAutoCenter: {
     label: 'Vehicle camera auto-center',
     description:
-      'Recenters the vehicle camera after you stop moving the mouse. Console uses the original timing. F8 toggles it in game.',
+      'Recenters the vehicle camera after you stop moving the mouse. Original uses the timing of the game. F8 toggles it in game.',
   },
   sprintMode: {
     label: 'Sprint input',

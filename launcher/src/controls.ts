@@ -419,9 +419,9 @@ export const promptStyleOptions: SegmentedOption[] = [
 ]
 
 export const autoCenterOptions: SegmentedOption[] = [
-  { value: 'delay', label: 'After 1.5 s' },
   { value: 'off', label: 'Off' },
-  { value: 'on', label: 'Stock' },
+  { value: 'delay', label: 'After 1.5 s' },
+  { value: 'on', label: 'Original' },
 ]
 
 /** Keyboard gas ramp, in milliseconds. `0` keeps full throttle the moment W is pressed. */
@@ -772,8 +772,8 @@ export const friendlyDescriptions: Record<string, string> = {
   perf_alerts: 'Only problems warns when memory or shader compilation slows the game. Always shows what limits FPS. F11 dismisses a warning.',
   first_person: 'Shows the character’s view everywhere, or only while you are in a vehicle. F7 turns it off and on.',
   faster_startup: 'Skips the camera flight between loading a save and playing.',
-  map_zoom_out: 'How much farther the pause menu map zooms out. 1x is the game’s own limit.',
-  map_zoom_in: 'How much closer the pause menu map zooms in. 1x is the game’s own limit.',
+  map_zoom_out: 'How much farther out the pause menu map can zoom than in the original game.',
+  map_zoom_in: 'How much closer in the pause menu map can zoom than in the original game.',
   first_person_fov: 'Wider or narrower camera view in first person.',
   rain_fix: 'Overrides Rain Fix live in game (Auto follows launcher).',
   display_mode: 'Press Alt+Enter to switch between windowed and borderless.',
@@ -1210,6 +1210,12 @@ export function percentageSlider(choices: string[], value: string, fallback = '1
   const index = Math.max(0, choices.indexOf(value === 'default' ? fallback : value))
   const max = Math.max(0, choices.length - 1)
   return { index, min: 0, max, isDefault, text: format(choices[index] ?? fallback), pct: max ? 100 * index / max : 0 }
+}
+
+/** Shows the setting's times as what is added to the original limit. */
+export function mapZoomLabel(choice: string): string {
+  const added = Math.round((Number.parseFloat(choice) - 1) * 100)
+  return added ? `+${added}%` : 'Original'
 }
 
 const steps = (from: number, to: number, by: number) =>

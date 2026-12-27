@@ -254,7 +254,7 @@ pub fn first_person_fov() -> Option<f32> {
 /// Read once by `apps/larp`, before the title starts.
 static FASTER_STARTUP: AtomicBool = AtomicBool::new(true);
 /// Out and in, in tenths of the title's own limit.
-static MAP_ZOOM: [AtomicU8; 2] = [AtomicU8::new(15), AtomicU8::new(15)];
+static MAP_ZOOM: [AtomicU8; 2] = [AtomicU8::new(10), AtomicU8::new(10)];
 /// Who asks for raw reflections at the next start: [`RAW_FROM_VARIABLE`] and [`RAW_FROM_FILE`].
 static RAW_FROM: AtomicU8 = AtomicU8::new(0);
 /// `LARP_RR_RAW` is set to a value that turns them on.
@@ -560,7 +560,7 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::AnisotropicFiltering => larp_gpu::ask_aniso16(value != Some(0.0)),
         Target::FasterStartup => FASTER_STARTUP.store(value != Some(0.0), Ordering::Relaxed),
         Target::MapZoomOut | Target::MapZoomIn => MAP_ZOOM[usize::from(def.target == Target::MapZoomIn)]
-            .store((value.unwrap_or(1.5) * 10.0).round() as u8, Ordering::Relaxed),
+            .store((value.unwrap_or(1.0) * 10.0).round() as u8, Ordering::Relaxed),
         // Read once, with the first geometry.
         Target::SmallGeometryBlocks => larp_gpu::pieces::ask_small_geometry_blocks(value == Some(1.0)),
         Target::RawReflections => larp_gpu::rrraw::ask(value == Some(1.0)),

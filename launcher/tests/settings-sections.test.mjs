@@ -9,7 +9,7 @@ import * as controls from '../src/controls.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 import {
   allRemapFields, autoPadLayoutControl, controllerGroups, dualsenseFields, edgeFields, flyingNote, friendlyDescriptions,
-  launchFields, padActionOf, padActions, padKey, pathFields, percentageKeys, percentageSlider, remapFieldsOf,
+  launchFields, mapZoomLabel, padActionOf, padActions, padKey, pathFields, percentageKeys, percentageSlider, remapFieldsOf,
   segmentedTitleControls, sprintModeOptions, swimmingNote, titleSwitchOff,
   gasRampChoices, nearestGasRamp,
 } from '../src/controls.ts'
@@ -272,13 +272,17 @@ test('percentage sliders round-trip runtime choices and respect custom defaults'
       assert.equal(slider.isDefault, value === '100%')
       assert.equal(slider.max, choices.length - 1)
     }
-    const fallback = key === 'color_filter' ? '0%' : key.startsWith('map_zoom') ? '1.5x' : undefined
+    const fallback = key === 'color_filter' ? '0%' : key.startsWith('map_zoom') ? '1x' : undefined
     const auto = percentageSlider(choices, 'default', fallback)
     const defaultValue = fallback ?? '100%'
     assert.equal(auto.text, defaultValue)
     assert.equal(auto.isDefault, true)
     assert.equal(auto.index, choices.indexOf(defaultValue))
   }
+})
+
+test('the map zoom shows what is added to the original limit', () => {
+  assert.deepEqual(['1x', '1.1x', '1.5x', '1.9x', '2x'].map(mapZoomLabel), ['Original', '+10%', '+50%', '+90%', '+100%'])
 })
 
 test('search combines hints, keys, raw settings, and safely highlighted punctuation', async () => {

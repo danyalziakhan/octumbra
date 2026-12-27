@@ -213,7 +213,7 @@ impl Target {
             Target::AnisotropicFiltering => Some("on"),
             Target::SmallGeometryBlocks => Some("off"),
             Target::FasterStartup => Some("on"),
-            Target::MapZoomOut | Target::MapZoomIn => Some("1.5x"),
+            Target::MapZoomOut | Target::MapZoomIn => Some("1x"),
             Target::RawReflections => Some("off"),
             Target::SteadyBouncedLight => Some("off"),
             Target::FirstPerson => Some("off"),
@@ -1587,7 +1587,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "map_zoom_out",
         page: Page::Picture,
-        label: "Map zoom out",
+        label: "Max map zoom out",
         about: "How much farther the pause menu map zooms out. 1x is the title's own limit.",
         target: Target::MapZoomOut,
         choices: MAP_ZOOMS,
@@ -1597,7 +1597,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "map_zoom_in",
         page: Page::Picture,
-        label: "Map zoom in",
+        label: "Max map zoom in",
         about: "How much closer the pause menu map zooms in. 1x is the title's own limit.",
         target: Target::MapZoomIn,
         choices: MAP_ZOOMS,
@@ -3544,11 +3544,11 @@ mod tests {
     }
 
     #[test]
-    fn faster_startup_and_the_map_zoom_are_on_by_default_and_change_at_the_next_start() {
+    fn faster_startup_is_on_and_the_map_keeps_its_zoom_until_changed_for_the_next_start() {
         for (key, target, choices, default) in [
             ("faster_startup", Target::FasterStartup, SWITCH, "on"),
-            ("map_zoom_out", Target::MapZoomOut, MAP_ZOOMS, "1.5x"),
-            ("map_zoom_in", Target::MapZoomIn, MAP_ZOOMS, "1.5x"),
+            ("map_zoom_out", Target::MapZoomOut, MAP_ZOOMS, "1x"),
+            ("map_zoom_in", Target::MapZoomIn, MAP_ZOOMS, "1x"),
         ] {
             let s = SETTINGS.iter().find(|s| s.key == key).unwrap();
             assert_eq!((s.target, s.choices, s.target.layer_default()), (target, choices, Some(default)), "{key}");

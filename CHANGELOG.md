@@ -73,7 +73,6 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - Added **Film grain** and **Lens effects**, from 0% to 100%.
 - The color filter takes any value from 0% to 100%.
 - Added **Faster startup**, on by default. It skips the camera flight between loading a save and playing.
-- Added **Map zoom out** and **Map zoom in**. The pause menu map zooms 1.5 times farther out and closer in by default, and up to 2 times.
 - **DLSS INT8** for RTX 20 and 30 cards is now two settings. **DLSS RR INT8** speeds up Ray Reconstruction and is on by default. **DLSS SR INT8** is for upscaling.
 - **Series S, Series X and PS5 Pro** now change the engine tweaks only. Resolution, upscaling, reflections and Reflex stay as you set them.
 - The engine tweaks are now listed directly in **Advanced**, in the same groups in the launcher and F10. The search finds them too.
@@ -81,6 +80,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Motion blur strength** and **Motion blur limit** are now next to Motion blur.
 - Added **In vehicles** to **First-person view**. You see through the character's eyes while in a vehicle, also as a passenger, and from outside on foot. F7 turns the chosen view off and on. It does not need mouse and keyboard support, and a pause does not change the view. (Vodka Continued `abb7701`, @ClemEsBot1)
 - F9 and F10 now only say what limits the frame rate, without advice on what to change. The F9 overlay is also shorter.
+- Added **Max map zoom out** and **Max map zoom in**. They let the pause menu map zoom up to 100% farther out and closer in. The original limits are the default.
 
 ## Launcher
 

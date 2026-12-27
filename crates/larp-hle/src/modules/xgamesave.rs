@@ -252,8 +252,32 @@ fn commit(
     let names: Vec<&str> = blobs.iter().map(|(n, _)| *n).collect();
     write(staged.join(BLOB_COUNT), &(names.len() as u32).to_le_bytes())?;
     write(staged.join(MANIFEST), &manifest(name, display, &names))?;
-    std::fs::rename(&staged, dir.join(format!("v{number}")))?;
-    Ok(())
+    rename_patiently(&staged, &dir.join(format!("v{number}")), RENAME_PATIENCE)
+}
+
+const RENAME_PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Windows refuses to rename a folder while a file in it is open. A virus scanner or a backup
+/// opens each new file for a moment.
+// From Tequila, commit a6f7b602 (GPL-3.0-or-later).
+fn rename_patiently(from: &Path, to: &Path, patience: std::time::Duration) -> std::io::Result<()> {
+    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+    const PASSING: [i32; 3] = [5, 32, 33];
+    let since = std::time::Instant::now();
+    let mut refused = 0_u32;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if e.raw_os_error().is_some_and(|code| PASSING.contains(&code)) && since.elapsed() < patience => {
+                refused += 1;
+                std::thread::sleep(std::time::Duration::from_millis(u64::from(refused.min(5)) * 10));
+            }
+            Ok(()) if refused != 0 => {
+                tracing::info!(refused, "game save: stored after another program let go of its files");
+                return Ok(());
+            }
+            done => return done,
+        }
+    }
 }
 
 // As with a new blob, flush an independent copy before committing it: the
@@ -972,6 +996,28 @@ mod legacy_tests {
     }
 
     #[test]
+    fn a_save_waits_for_another_program_to_let_go_of_its_files() {
+        use std::{os::windows::fs::OpenOptionsExt, time::Duration};
+        let fixture = Fixture::new();
+        let (staged, committed) = (fixture.0.join("v1.new"), fixture.0.join("v1"));
+        fs::create_dir(&staged).unwrap();
+        fs::write(staged.join("0"), b"progress").unwrap();
+        let scanned = fs::OpenOptions::new().read(true).share_mode(7).open(staged.join("0")).unwrap();
+        assert!(rename_patiently(&staged, &committed, Duration::ZERO).is_err());
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(scanned);
+        });
+        rename_patiently(&staged, &committed, Duration::from_secs(20)).unwrap();
+        scanner.join().unwrap();
+        assert_eq!(fs::read(committed.join("0")).unwrap(), b"progress");
+        // A missing folder does not come back with time.
+        let since = std::time::Instant::now();
+        assert!(rename_patiently(&staged, &committed, Duration::from_secs(20)).is_err());
+        assert!(since.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
     fn copied_blob_survives_removal_of_its_source() {
         let fixture = Fixture::new();
         let source = fixture.0.join("source");
@@ -1063,7 +1109,7 @@ fn delete(root: &Path, name: &str) -> HRESULT {
     }
     let gone = dir.with_extension("gone");
     let _ = std::fs::remove_dir_all(&gone);
-    if let Err(e) = std::fs::rename(&dir, &gone) {
+    if let Err(e) = rename_patiently(&dir, &gone, RENAME_PATIENCE) {
         return io_error!("delete_container", e);
     }
     let _ = std::fs::remove_dir_all(&gone);

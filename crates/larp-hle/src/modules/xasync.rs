@@ -30,6 +30,7 @@ pub const PROVIDER: Guid = Guid {
 pub const E_PENDING: HRESULT = 0x8000_000A_u32 as i32;
 pub const E_ABORT: HRESULT = 0x8000_4004_u32 as i32;
 const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
+const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
 pub const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as i32;
 pub const E_INVALIDARG: HRESULT = 0x8007_0057_u32 as i32;
 pub const E_NOT_SUFFICIENT_BUFFER: HRESULT = 0x8007_007A_u32 as i32;
@@ -301,7 +302,7 @@ struct Port {
 }
 
 impl Port {
-    fn new(mode: Mode) -> Arc<Port> {
+    fn new(mode: Mode) -> std::io::Result<Arc<Port>> {
         let port = Arc::new(Port {
             mode,
             tasks: Mutex::default(),
@@ -309,7 +310,7 @@ impl Port {
         });
         if mode == Mode::Serialized {
             let worker = port.clone();
-            std::thread::spawn(move || {
+            std::thread::Builder::new().spawn(move || {
                 larp_tracy::thread_name("xasync: serialized port");
                 super::placement::title_thread();
                 loop {
@@ -322,9 +323,9 @@ impl Port {
                         None => {}
                     }
                 }
-            });
+            })?;
         }
-        port
+        Ok(port)
     }
 
     /// Whether a serialized port's worker can end: every queue using the port is
@@ -521,7 +522,7 @@ impl Queue {
         } else {
             let queue = self.clone();
             let deadline = Instant::now() + Duration::from_millis(delay_ms.into());
-            std::thread::spawn(move || {
+            let started = std::thread::Builder::new().spawn(move || {
                 // (It delivers: the title's monitor callbacks, and an immediate port's task.)
                 super::placement::title_thread();
                 if queue.accounting.wait_delay(deadline) {
@@ -530,6 +531,10 @@ impl Queue {
                     scheduled.run(true);
                 }
             });
+            if let Err(error) = started {
+                tracing::warn!(%error, "could not start a delayed task");
+                return E_OUTOFMEMORY;
+            }
         }
         S_OK
     }
@@ -610,8 +615,8 @@ fn process_queue() -> Option<Arc<Queue>> {
     lock(&PROCESS_QUEUE)
         .get_or_insert_with(|| {
             Some(Queue::new([
-                Port::new(Mode::ThreadPool),
-                Port::new(Mode::ThreadPool),
+                Port::new(Mode::ThreadPool).ok()?,
+                Port::new(Mode::ThreadPool).ok()?,
             ]))
         })
         .clone()
@@ -636,7 +641,14 @@ pub fn XTaskQueueCreate(work: u32, completion: u32, out: *mut *const Queue) -> H
     if out.is_null() {
         return E_INVALIDARG;
     }
-    let queue = Queue::new([Port::new(work), Port::new(completion)]);
+    let ports = Port::new(work).and_then(|work| Ok([work, Port::new(completion)?]));
+    let queue = match ports {
+        Ok(ports) => Queue::new(ports),
+        Err(error) => {
+            tracing::warn!(%error, "could not start the worker of a task queue");
+            return E_OUTOFMEMORY;
+        }
+    };
     // SAFETY: checked non-null; the title passes room for a handle.
     unsafe { out.write(Arc::into_raw(queue)) };
     S_OK

@@ -357,7 +357,9 @@ pub fn status() -> String {
     if generator == Generator::Dlss {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
     }
-    let mut said = if active {
+    let mut said = if active && FSR_REFUSED.load(Relaxed) {
+        return "FSR frame generation could not start. The log says why.".to_owned();
+    } else if active {
         format!("FSR generates {count} to each frame ({}x), by {}.", count + 1, fsr_version())
     } else {
         format!("{}: taken at the title's next present.", generator.name())
@@ -424,6 +426,8 @@ pub(crate) fn dlss_wanted_count() -> u32 {
 /// can still own in-flight submissions.
 static GENERATED_EACH: AtomicU32 = AtomicU32::new(0);
 static RUNNING: AtomicU32 = AtomicU32::new(0);
+/// AMD's runtime made no context for the present pictures.
+static FSR_REFUSED: AtomicBool = AtomicBool::new(false);
 
 /// The frames generated to each of the title's now (0: off).
 pub fn generated_each() -> u32 {
@@ -2224,6 +2228,7 @@ pub(crate) fn present(
         flags: crate::fsrfg::flags(inputs.depth_inverted, inputs.vectors_jittered, inputs.vectors_at_output, format),
     };
     if p.refused == Some(wanted) {
+        FSR_REFUSED.store(true, Relaxed);
         RESERVED_EACH.store(0, Relaxed);
         return aside(p, failed);
     }
@@ -2316,6 +2321,7 @@ pub(crate) fn present(
     }
     match made {
         Some(Some(new)) => {
+            FSR_REFUSED.store(false, Relaxed);
             if let Some(old) = p.feature.replace(new) {
                 p.retire(Box::new(old));
             }

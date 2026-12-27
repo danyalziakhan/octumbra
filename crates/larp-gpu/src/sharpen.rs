@@ -1092,6 +1092,7 @@ pub fn status() -> String {
         crate::dlss::DLSS => "DLSS",
         crate::dlss::FSR if mode == Mode::Nis => "FSR",
         crate::dlss::FSR => return "FSR's own sharpening (RCAS).".to_owned(),
+        crate::dlss::XESS => return "XeSS upscaling is not sharpened.".to_owned(),
         _ => return "The title's own upscaler is not sharpened.".to_owned(),
     };
     if let Some(why) = GIVEN_UP[mode as usize].get() {

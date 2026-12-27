@@ -29,7 +29,7 @@ fn immediate_task_can_start_termination_before_monitor_snapshot() {
     }
 
     bounded(|| {
-        let q = Queue::new([Port::new(Mode::Immediate), Port::new(Mode::Manual)]);
+        let q = Queue::new([Port::new(Mode::Immediate).unwrap(), Port::new(Mode::Manual).unwrap()]);
         let handle = Arc::as_ptr(&q);
         let observed = AtomicUsize::new(0);
         let context = std::ptr::from_ref(&observed).cast_mut().cast();
@@ -101,7 +101,7 @@ fn nested_monitor_cannot_wait_on_outer_queue_but_can_wait_on_unrelated_queue() {
     }
 
     bounded(|| {
-        let new_queue = || Queue::new([Port::new(Mode::Immediate), Port::new(Mode::Manual)]);
+        let new_queue = || Queue::new([Port::new(Mode::Immediate).unwrap(), Port::new(Mode::Manual).unwrap()]);
         let probe = Probe {
             outer: new_queue(),
             inner: new_queue(),

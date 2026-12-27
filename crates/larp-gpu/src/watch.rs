@@ -2053,6 +2053,8 @@ fn arm_blocks(
     to_arm: Vec<usize>,
     written: &mut Vec<usize>,
 ) {
+    // Before the aliases are looked up, so that a view mapped after that changes the epoch.
+    let snap_view = VIEW_EPOCH.load(Ordering::Acquire);
     let mut single_runs: Vec<(usize, usize)> = Vec::new();
     let mut aliased_blocks: Vec<usize> = Vec::new();
     for block in to_arm {
@@ -2080,7 +2082,6 @@ fn arm_blocks(
     }
     if !single_runs.is_empty() {
         let epoch = g.remap_epoch;
-        let snap_view = VIEW_EPOCH.load(Ordering::Acquire);
         drop(g);
         arm_stripes_off_lock(&single_runs, epoch, snap_view, written);
     }

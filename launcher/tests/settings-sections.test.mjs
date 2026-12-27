@@ -967,3 +967,12 @@ test('only zero keyboard gas rise displays Off', () => {
   assert.equal(nearestGasRamp(401), '500')
   assert.equal(nearestGasRamp(5000), '1500')
 })
+
+test('engine settings have the same name in the launcher and in F10', () => {
+  const menu = Object.fromEntries([...rust('../../crates/larp-hle/src/settings/menu/catalog.rs')
+    .matchAll(/"(\w+)" => row\(\s*"([^"]+)"/g)].map(([, key, name]) => [key, name]))
+  const own = Object.fromEntries([...title.matchAll(/engine_field\("(\w+)", "([^"]+)"/g)].map(([, key, name]) => [key, name]))
+  const keys = engineGroups.flatMap(([, keys]) => keys).filter(key => menu[key])
+  assert.ok(keys.length > 30)
+  for (const key of keys) assert.equal(settingCopy[key]?.label ?? own[key], menu[key], key)
+})

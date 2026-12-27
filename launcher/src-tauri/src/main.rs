@@ -781,6 +781,44 @@ fn startup_failure(app: &AppHandle, error: anyhow::Error) {
     platform::startup_error(app, message);
 }
 
+/// Lets a download or a benchmark remove its temporary files before the launcher ends.
+fn end_downloads(state: &Launcher, patience: Duration) {
+    if let Some(batch) = state.runtime_batch.lock().unwrap_or_else(|e| e.into_inner()).1.take() {
+        batch.cancel();
+    }
+    state.benchmark.stop();
+    let deadline = Instant::now() + patience;
+    let busy = || {
+        *state.auto_runtime.0.lock().unwrap_or_else(|e| e.into_inner()) > 0
+            || matches!(state.operations.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+            || state.benchmark.active.load(Ordering::Acquire)
+    };
+    while busy() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn closing_ends_a_download_and_waits_for_its_cleanup() {
+    let state = Launcher::new(PathBuf::from("."));
+    let batch = runtimes::InstallBatch::new(false);
+    state.runtime_batch.lock().unwrap().1 = Some(batch.clone());
+    let operations = Arc::clone(&state.operations);
+    let (ready, held) = std::sync::mpsc::channel();
+    let download = std::thread::spawn(move || {
+        let _operation = operations.lock().unwrap();
+        ready.send(()).unwrap();
+        while batch.remaining().is_ok() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        Instant::now()
+    });
+    held.recv().unwrap();
+    end_downloads(&state, Duration::from_secs(20));
+    assert!(Instant::now() >= download.join().unwrap());
+}
+
 #[tauri::command]
 fn finish_close(
     window: tauri::WebviewWindow,
@@ -790,6 +828,7 @@ fn finish_close(
         return Ok(false);
     }
     window_state::flush_window(&window.as_ref().window());
+    end_downloads(&state, Duration::from_secs(3));
     window.destroy().map_err(|error| error.to_string())?;
     Ok(true)
 }

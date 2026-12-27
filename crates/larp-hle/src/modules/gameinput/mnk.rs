@@ -716,6 +716,11 @@ pub(crate) fn native_action_settings() -> Option<NativeActionSettings> {
     load_bindings().map(|b| b.native_actions)
 }
 
+/// Whether a key or button that aims is held.
+pub(crate) fn aim_held(held: impl Fn(u8) -> bool) -> bool {
+    load_bindings().is_some_and(|b| b.axes[0].iter().copied().any(held))
+}
+
 /// The native slots poll independently from the virtual pad. Apply the
 /// same pilot overrides there so G cannot toggle gear and QuickThrow together.
 pub(crate) fn pilot_native_actions(cfg: NativeActionSettings, seat: Seat, held: impl Fn(u8) -> bool) -> NativeActionSettings {

@@ -441,11 +441,11 @@ const WANTED_COPY: usize = 0x0744_6558;
 /// The most stars the title shows.
 pub(crate) const WANTED_MAX: u32 = 6;
 
-/// The wanted level and the title's copy of it; `None` where they cannot be read.
+/// The local player's ped component `comp` and its size.
 ///
 /// # Safety
 /// `base` is 0 or the title's image of build 1.0.2.1.
-unsafe fn wanted_fields(base: usize) -> Option<(u32, u32)> {
+pub(crate) unsafe fn player_comp(base: usize, comp: usize) -> Option<(u64, u64)> {
     if base == 0 {
         return None;
     }
@@ -462,7 +462,18 @@ unsafe fn wanted_fields(base: usize) -> Option<(u32, u32)> {
         let stride = ((base + PED_COMP_STRIDE) as *const u32).read_unaligned() as usize;
         let map = ((base + PED_COMP_MAP) as *const u64).read_unaligned();
         let pools = ((base + PED_COMP_POOLS) as *const u64).read_unaligned();
-        let (comp, size) = ecs_slot_with_size((handle & INVALID_HANDLE_IDX) as usize, stride, map, pools, WANTED_COMP)?;
+        ecs_slot_with_size((handle & INVALID_HANDLE_IDX) as usize, stride, map, pools, comp)
+    }
+}
+
+/// The wanted level and the title's copy of it; `None` where they cannot be read.
+///
+/// # Safety
+/// `base` is 0 or the title's image of build 1.0.2.1.
+unsafe fn wanted_fields(base: usize) -> Option<(u32, u32)> {
+    // SAFETY: `.data` globals of build 1.0.2.1, pointer- and size-checked.
+    unsafe {
+        let (comp, size) = player_comp(base, WANTED_COMP)?;
         if size < WANTED_LEVEL_OFF + 4 {
             return None;
         }

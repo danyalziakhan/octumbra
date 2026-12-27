@@ -93,6 +93,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 The controller changes are not tested locally with a controller, but they are verified by automated tests.
 
+- **The mouse wheel switches weapons on foot.** The game ignores the controls that were pressed for it before. Each notch now draws the next weapon through the game's own function, and bare hands are part of the round. It does nothing while you aim. (Darner, TrueKeys research by Night6767)
 - **Short presses on a controller are no longer lost when a frame takes long.** The game reads a controller once a frame, so a quick press could fall in between. A button that is still held when F10 closes does not count as a new press. (Tequila `191058d`, @recompdev)
 - **PlayStation controllers are read while vibration and lights are sent.** Before, input waited for each of these reports. A report that fails is sent again. (Tequila `dbc058a`, @recompdev)
 - **Vibration in the triggers of Xbox controllers** that have it. A stop that the controller refuses is tried again, so it does not go on vibrating. (Vodka Continued `cc2caf1` and `cfd3298`, @Ibn_batutta)

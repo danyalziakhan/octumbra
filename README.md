@@ -68,7 +68,7 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
   - **Ibn_batutta**, **zDiazG**, **hombx**, **Nikita** and **rodziggy**: controller, keyboard and mouse fixes.
 - **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **ssobii2** found with it that a clear could erase the settings of the light probes.
-- **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections.
+- **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections. The research by **Night6767** showed how to switch weapons with the mouse wheel.
 - **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections. LITH also found the cause of the dotted patches in dark corners.
 - **[VIrage](https://github.com/VIrage-bench/VIrage)** is the benchmark that the launcher downloads.
 

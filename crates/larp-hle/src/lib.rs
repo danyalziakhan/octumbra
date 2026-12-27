@@ -30,6 +30,7 @@ pub mod settings;
 // default endpoint refuses it, which otherwise leaves the game silent.
 pub mod spatial_fallback;
 pub mod vehicle;
+mod weapon_cycle;
 
 #[cfg(test)]
 #[path = "../../../scripts/tests/title_image.rs"]

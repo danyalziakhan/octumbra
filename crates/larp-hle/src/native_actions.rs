@@ -124,6 +124,8 @@ const SCAN_CADENCE: u64 = 30;
 
 const HASH_NEXT_WEAPON: u32 = 0xfd0f_0c2c;
 const HASH_PREV_WEAPON: u32 = 0xcc10_75a7;
+/// Off wherever the title does not let the player choose a weapon.
+const HASH_OPEN_WHEEL_MENU: u32 = joaat("INPUT_OPEN_WHEEL_MENU");
 const HASH_JUMP: u32 = 0xd9d0_e1c0;
 const HASH_HUD_QUICK_SELECT_NEXT_ITEM: u32 = 0x1dfc_62af;
 const HASH_HUD_QUICK_SELECT_PREV_ITEM: u32 = 0x038a_c8cf;
@@ -322,6 +324,7 @@ const EXTRA_VEHICLE_AIM_HASH: u32 = HASH_VEH_BOAT_AIM;
 
 /// PC-only controls with no console mapping: created via `MAPPING_CTOR` and kept
 /// active alongside `INPUT_JUMP`.
+/// The title does nothing with this pair on foot, see [`crate::weapon_cycle`].
 const CREATED_TARGETS: [(u32, usize, &str); 2] = [
     (HASH_NEXT_WEAPON, SLOT_WHEEL_NEXT_FOOT, "INPUT_NEXT_WEAPON"),
     (HASH_PREV_WEAPON, SLOT_WHEEL_PREV_FOOT, "INPUT_PREV_WEAPON"),
@@ -391,6 +394,11 @@ const WHEEL_DELTA: i32 = 120;
 const WHEEL_HOLD_MS: u64 = 100;
 const WHEEL_GAP_MS: u64 = 60;
 const WHEEL_QUEUE_MAX: usize = 8;
+/// How long the mouse wheel draws nothing after the weapon wheel has closed.
+const RADIAL_REST_MS: u64 = 500;
+static RADIAL_AT: AtomicU64 = AtomicU64::new(0);
+static NOTCH_HELD: AtomicBool = AtomicBool::new(false);
+static EQUIP_READY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WheelDir {
@@ -722,6 +730,12 @@ pub fn install_for(blake3_hex: &str, base: usize) {
             );
             return;
         }
+    }
+    // SAFETY: mapped image of `BUILD`.
+    if unsafe { crate::weapon_cycle::matches(base) } {
+        EQUIP_READY.store(true, Ordering::Release);
+    } else {
+        tracing::warn!("native actions: no equip function; the mouse wheel does not switch weapons on foot");
     }
     BASE.store(base, Ordering::Release);
     // SAFETY: prologue verified above; `INPUT_UPDATE` runs on the title's input-update thread.
@@ -1987,6 +2001,18 @@ fn vk_down(vk: u8) -> bool {
     }
 }
 
+/// Whether the title lets the player open the weapon wheel now.
+unsafe fn may_choose_weapon(base: u64) -> bool {
+    // SAFETY: the control table, bounded by its own count.
+    unsafe {
+        controls_header(base).is_some_and(|(count, cptr)| {
+            (0..count)
+                .find(|&ctl| control_hash(cptr, ctl) == HASH_OPEN_WHEEL_MENU)
+                .is_some_and(|ctl| control_enabled(cptr, count, ctl as u16))
+        })
+    }
+}
+
 unsafe fn feed_slots(
     base: usize, cfg: mnk::NativeActionSettings, in_world: bool, seat: Seat, vehicle_seated: bool,
 ) {
@@ -2005,6 +2031,25 @@ unsafe fn feed_slots(
         wheel_pulse().clear();
         None
     };
+
+    let now = now_ms();
+    if radial {
+        RADIAL_AT.store(now, Ordering::Relaxed);
+    }
+    let new_notch = !NOTCH_HELD.swap(wheel_dir.is_some(), Ordering::Relaxed) && wheel_dir.is_some();
+    // Aiming leaves the wheel to the scope. Notches left over from the weapon wheel are dropped.
+    if new_notch
+        && seat == Seat::None
+        && EQUIP_READY.load(Ordering::Acquire)
+        && now.saturating_sub(RADIAL_AT.load(Ordering::Relaxed)) >= RADIAL_REST_MS
+        && !mnk::aim_held(vk_down)
+        && right_stick_context(crate::vehicle::seat) != StickContext::Minigame
+        // SAFETY: the control table and the equip function of `BUILD`, on the input-update thread.
+        && unsafe { may_choose_weapon(base as u64) }
+    {
+        // SAFETY: as above.
+        unsafe { crate::weapon_cycle::step(base, wheel_dir == Some(WheelDir::Down), now) };
+    }
 
     let vehicle_aim_allowed = in_world
         && vehicle_seated

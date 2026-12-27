@@ -15,9 +15,12 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 - **Smoother ray-traced lamp shadows.** The filter never blurs wider than we measured in the game, so there is less grain and contact shadows stay sharp.
 - **Steadier light in dark corners,** as an option. Dotted patches flicker less, and light still follows a moving shadow.
 - **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list. Settings and levels that change nothing are gone from the menus.
+- **Faster startup and more map zoom.** A loaded save starts without the camera flight, and the pause menu map can zoom farther out and closer in.
+- Less work for the graphics card and the processor with the same output.
+- First-person view only in vehicles, as an option.
 - Fixes for dark squares in lamp shadows, dots in sun shadows, glowing hair, stains on the wrong object and dark specks on roads.
 - Fixes for trees that vanish, flicker with frame generation, and crashes.
-- Less work for the graphics card and the processor with the same output.
+- Fixes for keyboard and mouse.
 
 [CHANGELOG.md](CHANGELOG.md) lists all changes from VODKA 0.9.2 and where they came from.
 
@@ -43,7 +46,7 @@ Nothing has to be installed first, and no administrator rights are needed. The f
 
 The program is optimized with a profile recorded in the game, which is part of this repository. That makes the build take longer: about 16 minutes on our PC, after the downloads.
 
-The result is in `dist\octumbra-win64`. Start `octumbra-launcher.exe` there. The launcher downloads runtimes such as DLSS when you ask for them.
+The result is in `dist\octumbra-win64`. Start `octumbra-launcher.exe` there. The launcher downloads the runtimes that your graphics card and settings need, such as DLSS. You can turn this off in its settings.
 
 ## License and credits
 
@@ -58,11 +61,12 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **MaximiliumM**: lamp shadows, and light on people and hair.
   - **manupa14**: dots in sun shadows and vanishing far trees.
 - **[Jaxe](https://github.com/JaxeMaster/Jaxe)**: **Dexterzoo** fixed the dark squares in ray-traced lamp shadows, and the black decal tiles from an idea by **Pooldead**.
-- **Vodka Continued** (GPL-3.0-or-later), by **ClemEsBot1**, provided the code that the smoother lamp shadows started from. Octumbra uses its own blur width and sampling, so contact shadows stay sharp. It also provided the wider fix for dark specks on roads, first written by **rison1337**. Its authors also provided:
+- **Vodka Continued** (GPL-3.0-or-later), by **ClemEsBot1**, provided the code that the smoother lamp shadows started from. Octumbra uses its own blur width and sampling, so contact shadows stay sharp. It also provided the wider fix for dark specks on roads, first written by **rison1337**, first person in vehicles and the idea of the field for extra variables. Its authors also provided:
   - **Selene0623**, after **iTwiixZ**, and **druideirabr**: safer saves and crash reports.
   - **Ibn_batutta**, **Ibn_razzi** and **corych**: memory fixes and savings in processor time.
   - **Sanjxz**: ray tracing and reflection fixes, one of them after work by **gamingwithhomie** and **ZakME**.
   - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
+  - **zDiazG** and **rodziggy**: keyboard and mouse fixes.
 - **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, a fix for shaders that could read a neighboring pixel's data, and the fix for stains on the wrong object. **ssobii2** found with it that a clear could erase the settings of the light probes.
 - **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections.
 - **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections. LITH also found the cause of the dotted patches in dark corners.

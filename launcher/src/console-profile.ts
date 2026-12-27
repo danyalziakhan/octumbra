@@ -56,7 +56,7 @@ function savedValues(edit: Edit): Edit {
   }
 }
 
-let lastChoice: { dataDir: string; undo: Edit } | undefined
+let lastChoice: { dataDir: string; undo: Edit; chosen: Edit } | undefined
 
 export function canUndoConsole(): boolean {
   return lastChoice?.dataDir === state.config.paths.dataDir
@@ -70,14 +70,20 @@ export function applyConsoleProfile(id: string): void {
   if (!consoles.includes(id) || state.hardwarePending || !state.settingsLoaded) return
   const edit = consoleProfileEdit(id)
   keepAutoChoices(edit)
-  lastChoice = { dataDir: state.config.paths.dataDir, undo: savedValues(edit) }
+  const undo = savedValues(edit)
   applyEdit(edit, 'Console quality')
+  lastChoice = { dataDir: state.config.paths.dataDir, undo, chosen: savedValues(edit) }
   views.refreshSettingsViewPreservingFocus()
 }
 
 export function undoConsole(): void {
   if (!canUndoConsole()) return
-  applyEdit(lastChoice!.undo, 'Undo')
+  const { undo, chosen } = lastChoice!
+  // What was changed since the choice stays.
+  const now = savedValues(chosen)
+  const unchanged = (part: keyof Edit) => Object.fromEntries(Object.entries(undo[part])
+    .filter(([key]) => (now[part] as Record<string, unknown>)[key] === (chosen[part] as Record<string, unknown>)[key]))
+  applyEdit({ launch: unchanged('launch'), settings: unchanged('settings') } as Edit, 'Undo')
   lastChoice = undefined
   views.refreshSettingsViewPreservingFocus()
 }

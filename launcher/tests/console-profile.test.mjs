@@ -88,6 +88,16 @@ test('a tweak that is not in the file shows the level of the console and is neve
   }
 })
 
+test('undo keeps a tweak that was changed after the console choice', () => {
+  const app = fixture()
+  app.applyConsoleProfile('ps5-pro')
+  app.values.bvh_quality = 'low'
+  app.undoConsole()
+  assert.equal(app.values.bvh_quality, 'low')
+  assert.equal(app.config.launch.console, 'series-s')
+  assert.equal(app.settingValue('rt_directional_shadows'), levels.rt_directional_shadows[0])
+})
+
 test('a console choice keeps the player settings and the size and mode that Auto gave', () => {
   const player = { ray_reconstruction: 'off', raw_reflections: 'off', reflex: 'off',
     texture_cut_nearest: 'standard', vignette: '20%', color_filter: '70%', motion_blur: 'off', draw_scale: '92%' }

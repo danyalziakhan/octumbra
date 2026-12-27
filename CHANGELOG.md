@@ -88,6 +88,10 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - The launcher is in English only. **Game language** still sets the language of the game.
 - Removed the quality presets, settings and mod profiles, VRAM estimates, interface size, desktop shortcut, playtime and duplicate texture bias.
 
+## Controllers, keyboard and mouse
+
+- One unreadable line in `bindings.ini` no longer blocks every change made in the game. (Vodka Continued `1059d8d`, @rodziggy)
+
 ## Platform
 
 - Added `build.cmd`, which downloads the build tools and builds everything.

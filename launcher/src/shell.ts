@@ -180,7 +180,7 @@ function updateChrome(): void {
       (kind === 'play' ? state.starting && (!installing || !!state.runtimeAuto?.canceling) : state.starting || installing) ||
       !!state.setupBusy || !valid
     if (kind === 'shaders') {
-      btn.disabled ||= state.hardwarePending || btn.dataset.done === 'true'
+      btn.disabled ||= state.hardwarePending || !!state.extraVariables?.error || btn.dataset.done === 'true'
       btn.title = btn.dataset.done === 'true' ? '' : valid ? "Translate and cache the game's shaders ahead of play" : 'Finish setup to play'
     }
   }
@@ -505,7 +505,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         row?.scrollIntoView({ block: 'center' })
       } else if (state.process?.active || state.process?.failed) selectTab('Logs')
       else if (!state.firstRunPending && gameFileWarning()) selectTab('Setup', true)
-      else selectTab(state.firstRunPending ? 'Play' : 'Settings')
+      else if (!state.firstRunPending && state.extraVariables?.error) {
+        selectSettingsSection('advanced', selectTab)
+        const field = el('option-extraVariables')
+        field?.scrollIntoView({ block: 'center' })
+        field?.focus({ preventScroll: true })
+      } else selectTab(state.firstRunPending ? 'Play' : 'Settings')
       break
     case 'win-min':
       await getCurrentWindow().minimize()

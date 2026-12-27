@@ -165,6 +165,14 @@ test('finishing a PC fix unlocks imports if the player switched to Saves', async
   assert.equal(s.pane.innerHTML, 'saves')
 })
 
+test('a wrong entry in Extra variables opens its field', async () => {
+  const s = fixture()
+  s.extraVariables = { error: 'Use LARP_NAME=value' }
+  s.selectSettingsSection = section => s.calls.push(section)
+  await s.runAction('rail-status')
+  assert.ok(s.calls.includes('advanced'))
+})
+
 test('the idle game file warning opens System at its top', async () => {
   const s = fixture()
   s.tab = 'System'

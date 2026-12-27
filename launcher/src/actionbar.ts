@@ -39,6 +39,7 @@ function statusText(): [string, string] {
   if (!firstRunReady()) return [firstRunPlayHint(), '']
   const warning = gameFileWarning()
   if (warning) return [warning, 'See System']
+  if (state.extraVariables?.error) return ['Check Extra variables', '']
   return ['Ready to play', graphicsSummary()]
 }
 
@@ -89,7 +90,7 @@ function updateActionbar(): void {
     : joining ? 'Play now' : state.starting ? 'Starting…' : 'Play'
   main.innerHTML = `${active ? icons.stop : icons.play}<span>${esc(label)}</span>`
   main.classList.toggle('is-running', active)
-  main.disabled = !!state.stopping || (active ? !!state.starting : !!blocked || !firstRunReady())
+  main.disabled = !!state.stopping || (active ? !!state.starting : !!blocked || !firstRunReady() || !!state.extraVariables?.error)
   main.title = !active && !firstRunReady() ? firstRunPlayHint() : ''
 
   const prepare = el<HTMLButtonElement>('prepare-shaders')!

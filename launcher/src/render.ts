@@ -833,7 +833,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta, customControl?: string): s
         </div>
         <div class="path-input-group">
           <input class="input" id="${id}" type="text" data-option="${esc(field.key)}" spellcheck="false" autocomplete="off"
-            value="${esc(String(val ?? ''))}" placeholder="LARP_NAME=1; LARP_OTHER=2"
+            value="${esc(String(val ?? ''))}" placeholder="LARP_NAME=value; LARP_OTHER=value"
             aria-describedby="extra-variables-state" aria-invalid="${!!check?.error}">
           <p class="path-state-inline ${check?.error ? 'warn' : ''}" id="extra-variables-state" role="status">${esc(check?.error ?? check?.note ?? '')}</p>
         </div>

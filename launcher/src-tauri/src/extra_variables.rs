@@ -15,31 +15,32 @@ include!(concat!(env!("OUT_DIR"), "/variable_lists.rs"));
 /// The launcher sets these for some choices only, so they are not managed.
 const SET_FOR_SOME_CHOICES: [&str; 3] = ["LARP_DUALSENSE", "LARP_DS_SDL", "LARP_NO_MODS"];
 
+const FORM: &str = "Use LARP_NAME=value";
+
 /// The names in upper case with their values, or what is wrong with the first bad one.
 pub(crate) fn parse(text: &str) -> Result<Vec<(String, String)>> {
     let mut variables: Vec<(String, String)> = Vec::new();
     for part in text.split(';').map(str::trim).filter(|part| !part.is_empty()) {
         let (name, value) = part
             .split_once('=')
-            .with_context(|| format!("“{part}” needs a value, as in LARP_NAME=1."))?;
+            .context(FORM)?;
         let (name, value) = (name.trim().to_ascii_uppercase(), value.trim());
         ensure!(
             name.strip_prefix("LARP_").is_some_and(|rest| {
                 !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             }),
-            "“{name}” is not a name that begins with LARP_ and has only letters, digits and _."
+            FORM
         );
-        ensure!(!value.is_empty(), "{name} has no value.");
-        ensure!(!value.contains(char::is_control), "The value of {name} has a character that cannot be used.");
+        ensure!(!value.is_empty() && !value.contains(char::is_control), FORM);
         ensure!(
             !value.to_ascii_uppercase().contains("LARP_"),
-            "Put a semicolon between {name} and the next variable."
+            "Separate variables with ;"
         );
         ensure!(
             !is_managed_larp_env(&name) && !SET_FOR_SOME_CHOICES.contains(&name.as_str()),
-            "{name} cannot be set here, because the launcher sets it itself."
+            "The launcher sets {name} itself"
         );
-        ensure!(variables.iter().all(|(other, _)| *other != name), "{name} is listed twice.");
+        ensure!(variables.iter().all(|(other, _)| *other != name), "{name} is listed twice");
         variables.push((name, value.to_owned()));
     }
     Ok(variables)
@@ -119,18 +120,18 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_entry_is_named_and_never_left_out() {
+    fn a_bad_entry_is_never_left_out() {
         for (text, part) in [
-            ("LARP_CORES", "LARP_CORES"),
-            ("LARP_CORES=", "no value"),
-            ("LARP_=1", "LARP_"),
-            ("PATH=C:", "PATH"),
-            ("LARP_A B=1", "LARP_A B"),
-            ("LARP_CORES=free, LARP_HEAP_DIRECT=1", "semicolon"),
-            ("LARP_CORES=freeLARP_HEAP_DIRECT=1", "semicolon"),
-            ("LARP_CORES=a\0b", "character"),
+            ("LARP_CORES", FORM),
+            ("LARP_CORES=", FORM),
+            ("LARP_=1", FORM),
+            ("PATH=C:", FORM),
+            ("LARP_A B=1", FORM),
+            ("LARP_CORES=free, LARP_HEAP_DIRECT=1", "with ;"),
+            ("LARP_CORES=freeLARP_HEAP_DIRECT=1", "with ;"),
+            ("LARP_CORES=a\0b", FORM),
             ("LARP_CORES=free;larp_cores=all", "twice"),
-            ("LARP_CORES=free;LARP_X", "LARP_X"),
+            ("LARP_CORES=free;LARP_X", FORM),
         ] {
             let error = parse(text).unwrap_err().to_string();
             assert!(error.contains(part), "{text:?}: {error}");
@@ -143,7 +144,7 @@ mod tests {
     fn what_the_launcher_sets_itself_is_refused() {
         for name in ["LARP_LOG", "larp_hdr", "LARP_FIRST_PERSON", "LARP_CACHE_DIR"].into_iter().chain(SET_FOR_SOME_CHOICES) {
             let error = parse(&format!("{name}=1")).unwrap_err().to_string();
-            assert!(error.contains("the launcher sets it itself"), "{name}: {error}");
+            assert!(error.contains("The launcher sets"), "{name}: {error}");
         }
     }
 

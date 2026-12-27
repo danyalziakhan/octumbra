@@ -218,6 +218,9 @@ test('footer shows the current setup, can cancel with missing data, and estimate
   s.firstRunPending = true
   assert.deepEqual([...s.statusText()], ready)
   s.firstRunPending = false
+  s.extraVariables = { error: 'Use LARP_NAME=value', note: null, prepares: '' }
+  assert.deepEqual([...s.statusText()], ['Check Extra variables', ''])
+  s.extraVariables = undefined
   s.ready = false
   assert.deepEqual([...s.statusText()], ['Finish setup to play', ''])
   s.process = { kind: 'shaders', active: true }

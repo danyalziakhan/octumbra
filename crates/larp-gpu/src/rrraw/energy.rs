@@ -827,6 +827,11 @@ impl<'a> WriteView<'a> {
         })
     }
 
+    /// For the recorder, which only reads through it: a texture another program wrote.
+    pub(super) fn of_any_format(resource: &'a ID3D12Resource, format: DXGI_FORMAT) -> Self {
+        Self { resource: Some(resource), format, elements: None }
+    }
+
     pub(super) fn buffer(resource: &'a ID3D12Resource, first: u64, count: u32) -> Self {
         Self {
             resource: Some(resource),

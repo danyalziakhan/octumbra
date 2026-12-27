@@ -2919,10 +2919,15 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This, epoch: u6
                 let generated = guides.reactive.as_ref().map(Interface::as_raw);
                 let title = if combining { generated.or(reactive) } else { reactive };
                 let rr_reactive = bias_mask::for_dispatch(true, title, generated);
-                if let Some(color) = guides.color.as_ref() {
-                    let textures = [color, &guides.albedo, &guides.specular, &guides.normals];
+                let recorded = guides.color.as_ref().and_then(|color| Some((crate::rrraw::record::begin()?, color)));
+                if let Some((frame, color)) = &recorded {
+                    let textures = [*color, &guides.albedo, &guides.specular, &guides.normals];
                     let optional = [raw_hit.as_ref().or(guides.hit.as_ref()), guides.reactive.as_ref()];
-                    crate::rrraw::record::guides(list, render, textures, optional, jitter, pre_exposure);
+                    crate::rrraw::record::guides(frame, list, render, textures, optional, jitter, pre_exposure);
+                    if let (Some(vectors), Some(depth)) = (vector_res, depth_res.as_ref()) {
+                        let offsets = [mv_scale(scale), jitter];
+                        crate::rrraw::record::motion(frame, list, render, [vectors, depth], offsets, rr_reset, [wtv, vtc]);
+                    }
                 }
                 let result = {
                     let _held = lock();
@@ -2942,6 +2947,12 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This, epoch: u6
                         unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
                     })
                 };
+                if let (Some((frame, _)), Ok(_)) = (&recorded, &result) {
+                    // SAFETY: what Ray Reconstruction wrote on this list, alive through this call.
+                    if let Some(written) = unsafe { ID3D12Resource::from_raw_borrowed(&dlss_out) } {
+                        crate::rrraw::record::picture(frame, list, upscale, written);
+                    }
+                }
                 state.after_foreign(list);
                 let history = feature.history.clone();
                 list.hold(Box::new(feature));

@@ -1238,6 +1238,9 @@
   color: var(--fg);
   font: 700 16px/1.3 var(--font-sans);
 }
+.foot-status.is-error #rail-status-text {
+  color: var(--danger);
+}
 #rail-status-detail {
   color: var(--fg-muted);
   font: 500 14px/1.4 var(--font-sans);

@@ -13,7 +13,7 @@ const names = ['olderRtx', 'rrStarts', 'rrInt8Usable', 'rrInt8Active', 'int8Load
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady',
   'statusText', 'activityText', 'updateTopbarLiveChip', 'updateActionbar', 'updateShaderDrawer', 'runtimeNote', 'dlssFgStackState',
   'driver', 'loadPreparation', 'beginGame', 'noteGameStart', 'markPrepared', 'resetValue', 'cardChoice', 'vendor', 'consoleColumn']
-const variables = ['TITLE_CASE', 'activeInputs', 'prepared', 'launchAfter', 'gameInputs']
+const variables = ['CHECK_VARIABLES', 'TITLE_CASE', 'activeInputs', 'prepared', 'launchAfter', 'gameInputs']
 const parts = statements.filter(node =>
   (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) ||
   (ts.isVariableStatement(node) && variables.includes(node.declarationList.declarations[0].name.getText())))
@@ -220,7 +220,16 @@ test('footer shows the current setup, can cancel with missing data, and estimate
   s.firstRunPending = false
   s.extraVariables = { error: 'Use LARP_NAME=value', note: null, prepares: '' }
   assert.deepEqual([...s.statusText()], ['Check Extra variables', ''])
+  const marks = {}
+  s.elements['foot-status'] = { classList: { toggle: (name, on) => { marks[name] = on } } }
+  s.elements['rail-status-text'] = {}
+  s.elements['rail-status-detail'] = {}
+  s.updateTopbarLiveChip()
+  assert.equal(marks['is-error'], true)
   s.extraVariables = undefined
+  s.updateTopbarLiveChip()
+  assert.equal(marks['is-error'], false)
+  delete s.elements['foot-status']
   s.ready = false
   assert.deepEqual([...s.statusText()], ['Finish setup to play', ''])
   s.process = { kind: 'shaders', active: true }

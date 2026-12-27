@@ -32,6 +32,8 @@ function actionbar(): string {
   </footer>`
 }
 
+const CHECK_VARIABLES = 'Check Extra variables'
+
 /** What the launcher is doing, then the setup a Play click would use. */
 function statusText(): [string, string] {
   const activity = activityText()
@@ -39,7 +41,7 @@ function statusText(): [string, string] {
   if (!firstRunReady()) return [firstRunPlayHint(), '']
   const warning = gameFileWarning()
   if (warning) return [warning, 'See System']
-  if (state.extraVariables?.error) return ['Check Extra variables', '']
+  if (state.extraVariables?.error) return [CHECK_VARIABLES, '']
   return ['Ready to play', graphicsSummary()]
 }
 
@@ -72,6 +74,7 @@ function updateTopbarLiveChip(): void {
   const [title, detail] = statusText()
   status.hidden = false
   status.title = detail || title
+  status.classList.toggle('is-error', title === CHECK_VARIABLES)
   el('rail-status-text')!.textContent = title
   el('rail-status-detail')!.textContent = detail.replace(/\d+×\d+/g, size => '⁦' + size + '⁩')
 }

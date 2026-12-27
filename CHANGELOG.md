@@ -64,6 +64,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Stability and speed
 
 - **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
+- A changed setting no longer closes the game after the launcher has ended.
 - **A save is tried again for up to a second** when another program, such as a virus scanner, holds its files. Before, that save was lost. (Tequila `a6f7b60`, @recompdev)
 - Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)
 - The game keeps running when Windows refuses a new thread. (Vodka Continued `80d95ec`, @rodziggy)

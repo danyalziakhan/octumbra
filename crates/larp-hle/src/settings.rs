@@ -26,6 +26,14 @@
 //! at the launch by its environment variable and is in neither the file nor
 //! the menu (`larp_game::settings::Setting::at_launch`).
 
+/// Prints a line for the launcher. `println!` would end the game once the launcher is gone.
+macro_rules! say {
+    ($($line:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($line)*);
+    }};
+}
+
 mod file;
 mod menu;
 pub(crate) use menu::cycle_overlay;
@@ -812,7 +820,7 @@ pub fn load(path: PathBuf) {
         Ok(None) => {
             let text = file::default_text(console_level);
             match save_ini(&path, None, &text) {
-                Ok(()) => println!(
+                Ok(()) => say!(
                     "settings       {} written with its defaults",
                     path.display()
                 ),
@@ -954,7 +962,7 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
                 .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or_default()))
         })
         .collect();
-    println!(
+    say!(
         "settings       {}: {}{}",
         path.display(),
         if set.is_empty() {
@@ -978,7 +986,7 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
             Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
             None => "the title's own, its saved setting".to_owned(),
         };
-        println!("resolution     the title's output size this run: {given}");
+        say!("resolution     the title's output size this run: {given}");
     }
     *state() = Some(State {
         path,
@@ -1479,7 +1487,7 @@ pub unsafe fn applying(block: *mut u8) {
                     ));
                 }
                 if o.def.env == Some("LARP_FRAME_RATE") && o.env.is_some() && was != v {
-                    println!(
+                    say!(
                         "frame rate     the title's settings held a cap of {was} frames a second: made {v} (LARP_FRAME_RATE)"
                     );
                 }
@@ -1521,7 +1529,7 @@ pub unsafe fn applying(block: *mut u8) {
                 HDR_STEP.store(STEP_BACK, Ordering::Release);
             } else {
                 HDR_STEP.store(STEP_DONE, Ordering::Release);
-                println!(
+                say!(
                     "settings       HDR refresh left the title's changed black level ({level}) alone"
                 );
             }
@@ -1530,7 +1538,7 @@ pub unsafe fn applying(block: *mut u8) {
         }
     }
     if first {
-        println!(
+        say!(
             "settings       the title's first settings apply: {}",
             if ours.is_empty() {
                 "nothing of ours in it".to_owned()
@@ -1587,7 +1595,7 @@ unsafe fn settle_output(
             let (w, h) = run.size;
             if w != 0 && h != 0 && !larp_game::settings::title_lists(w, h) && !patched() {
                 let (lw, lh) = listed_within(w, h);
-                println!(
+                say!(
                     "ui layout      output {w}x{h} is not one of the title's sizes and no any-resolution patches are in (see the uw: lines): {lw}x{lh}"
                 );
                 run.size = (lw, lh);
@@ -1679,7 +1687,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
         settle_output(block, (width_at, height_at), first, &mut guard, any_size);
         let run = guard.size;
         if first {
-            println!(
+            say!(
                 "ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}",
                 run.0,
                 run.1,
@@ -1689,7 +1697,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
             );
             guard.ui_plane = ON_OUTPUT.get().and_then(|f| f(run.0, run.1));
             if let Some((w, h)) = guard.ui_plane {
-                println!("ui layout      dedicated map plane requested {w}x{h}");
+                say!("ui layout      dedicated map plane requested {w}x{h}");
             }
         }
         if run.0 == 0 || run.1 == 0 {
@@ -1836,7 +1844,7 @@ pub unsafe fn asking(manager: usize, world_lod: *const f32) {
     let changed = unsafe { give(manager, m, block) };
     #[cfg(feature = "diagnostics")]
     count::given(changed);
-    println!(
+    say!(
         "settings       given at once to the title's settings manager ({}): {}{}",
         thread(),
         given.join(", "),
@@ -1916,7 +1924,7 @@ fn hdr_refresh_enabled() -> bool {
     *ENABLED.get_or_init(|| {
         let enabled = std::env::var("LARP_HDR_REFRESH").map_or(true, |v| parse_hdr_refresh(&v));
         if !enabled {
-            println!("settings       startup HDR refresh disabled by LARP_HDR_REFRESH");
+            say!("settings       startup HDR refresh disabled by LARP_HDR_REFRESH");
         }
         enabled
     })
@@ -2002,7 +2010,7 @@ unsafe fn hdr_step(manager: usize) {
                 // The apply hook did not run, but the title now holds our
                 // temporary value. Restore it on the next settings pass.
                 HDR_STEP.store(STEP_BACK, Ordering::Release);
-                println!(
+                say!(
                     "settings       HDR refresh apply was observed; restoring on the next pass"
                 );
                 return;
@@ -2013,14 +2021,14 @@ unsafe fn hdr_step(manager: usize) {
             }
             PendingHdrStep::Changed(value) => {
                 HDR_STEP.store(STEP_DONE, Ordering::Release);
-                println!(
+                say!(
                     "settings       HDR refresh kept the title's changed black level ({value})"
                 );
                 return;
             }
             PendingHdrStep::NotApplied(value) => {
                 HDR_STEP.store(STEP_DONE, Ordering::Release);
-                println!("settings       HDR refresh was not applied; keeping black level {value}");
+                say!("settings       HDR refresh was not applied; keeping black level {value}");
                 return;
             }
         }
@@ -2033,7 +2041,7 @@ unsafe fn hdr_step(manager: usize) {
         // Nothing pending, so no apply comes.
         HDR_STEP.store(STEP_DONE, Ordering::Release);
     }
-    println!(
+    say!(
         "settings       the title's HDR picture: black level {level} -> {to} {}{}",
         if step == STEP_WAITING {
             "for a frame, so the picture takes its HDR settings"

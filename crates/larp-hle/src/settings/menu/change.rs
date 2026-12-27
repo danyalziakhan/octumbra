@@ -413,7 +413,7 @@ fn commit_layout(s: &mut State, next: &Layout) -> bool {
         return false;
     }
     larp_gpu::settings_applied();
-    println!("settings       menu: {} controller button choices written to {}", picks.len(), s.path.display());
+    say!("settings       menu: {} controller button choices written to {}", picks.len(), s.path.display());
     for (o, pick) in picks {
         let opt = &mut s.opts[o];
         (opt.wanted, opt.running) = (pick, pick);
@@ -575,7 +575,7 @@ pub(super) fn change(s: &mut State, o: usize, mut to: Pick) {
         }
         When::Start(why) => format!("at the next start ({why})"),
     };
-    println!(
+    say!(
         "settings       menu: {} {} -> {}, {when}; {saved}",
         def.key,
         was,

@@ -704,9 +704,11 @@ pub(crate) fn aim_settings() -> Option<AimSettings> {
     load_bindings().map(|b| b.aim)
 }
 
-/// Vehicle driving and camera auto-center settings; `None` while mouse and keyboard is off.
+/// Vehicle driving and camera auto-center settings. With mouse and keyboard
+/// off, only what [`controller_vehicle`] keeps.
 pub(crate) fn vehicle_settings() -> Option<VehicleSettings> {
     load_bindings().map(|b| b.vehicle)
+        .or_else(|| controller_bindings().and_then(controller_vehicle))
 }
 
 /// Surgical native-action bridge settings; `None` while mouse and keyboard is off.
@@ -1727,6 +1729,32 @@ fn controller_prompts(b: &Bindings) -> PromptMode {
     }
 }
 
+/// Only `off` needs the camera hook on a controller: `on` is the title's own
+/// way, and `delay` waits for mouse motion that never comes.
+// From Vodka Continued, commit f6206398 (GPL-3.0-or-later).
+fn controller_vehicle(b: &Bindings) -> Option<VehicleSettings> {
+    (b.vehicle.auto_center == AutoCenterMode::Off)
+        .then_some(VehicleSettings { keyboard_driving: false, auto_center: AutoCenterMode::Off, ..b.vehicle })
+}
+
+/// The saved file, for the settings in it that controller-only play uses.
+/// Never creates one.
+fn controller_bindings() -> Option<&'static Bindings> {
+    static SAVED: OnceLock<Option<Bindings>> = OnceLock::new();
+    SAVED.get_or_init(|| {
+        let (path, exists) = configured_path();
+        if !exists {
+            return None;
+        }
+        saved_bindings(&path)
+    }).as_ref()
+}
+
+/// As [`store`] reads it: an unreadable line does not cost the rest.
+fn saved_bindings(path: &Path) -> Option<Bindings> {
+    parse_at_startup(&std::fs::read_to_string(path).ok()?).ok()
+}
+
 static STORE: OnceLock<Option<LiveStore>> = OnceLock::new();
 
 /// Only the flight layouts cache reserved keys. Refresh an existing
@@ -2006,17 +2034,7 @@ pub fn prompt_mode() -> PromptMode {
     if let Some(b) = load_bindings() {
         return b.prompts;
     }
-    // Controller-only play still uses the saved icon preference. Never create a binding file here.
-    static PAD_PROMPTS: OnceLock<PromptMode> = OnceLock::new();
-    *PAD_PROMPTS.get_or_init(|| {
-        let (path, exists) = configured_path();
-        if !exists {
-            return PromptMode::Auto;
-        }
-        std::fs::read_to_string(path).ok()
-            .and_then(|text| parse(&text).ok())
-            .map_or(PromptMode::Auto, |b| controller_prompts(&b))
-    })
+    controller_bindings().map_or(PromptMode::Auto, controller_prompts)
 }
 
 /// The icon style and the auto-center mode this run started with.
@@ -2246,7 +2264,7 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn vehicle_auto_center_mode() -> AutoCenterMode {
-    load_bindings().map_or_else(AutoCenterMode::default, |b| b.vehicle.auto_center)
+    vehicle_settings().map_or_else(AutoCenterMode::default, |v| v.auto_center)
 }
 
 pub(crate) fn set_vehicle_auto_center_mode(mode: AutoCenterMode) -> Result<PathBuf, String> {
@@ -2758,6 +2776,18 @@ impl Mouse {
         sample
     }
 
+    /// A pushed pad stick takes over from the mouse stick, which would keep
+    /// its last angle for good and hide the pad's.
+    // From Vodka Continued, commit d136bc78 (GPL-3.0-or-later).
+    fn yield_to_stick(&mut self, active: bool, manual: bool) {
+        if active && !manual {
+            self.stick = [0.0; 2];
+            self.pos_stick = [0.0; 2];
+            self.velocity = [0.0; 2];
+            self.last_motion = None;
+        }
+    }
+
     fn update_look(&mut self, delta: [i32; 2], now: Instant, elapsed: Duration, sensitivity: f32) {
         if delta != [0, 0] {
             self.last_motion = Some(now);
@@ -3168,7 +3198,7 @@ impl Sample {
 
 /// The pad mouse and keyboard make now, `keys` the keyboard's held keys as
 /// the poll has them; `None` while off.
-pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
+pub(super) fn sample(keys: &[KeyState], taps: &mut Taps, right_stick_active: bool) -> Option<Sample> {
     let b = load_bindings()?;
     let b = b.as_ref();
     let mut m = mouse();
@@ -3361,6 +3391,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
     let walk_held = b.walk != 0 && held(b.walk);
+    m.yield_to_stick(right_stick_active, rs_mouse_held);
     let mut pad = eval_pad_at(
         b,
         held,
@@ -4551,6 +4582,29 @@ pub(crate) mod tests {
              Focus = CapsLock, Mouse4\n",
         )
         .expect("stock bindings parse")
+    }
+
+    #[test]
+    fn a_pushed_pad_stick_takes_both_axes_from_a_held_mouse_angle() {
+        let mut m = Mouse::default();
+        m.update_positional_stick([1, -1], 0.135);
+        let held = m.stick;
+        assert!(held.iter().all(|v| *v != 0.0));
+        let drift = PadState { left_x: 1.0, right_x: 0.02, buttons: RIGHT_STICK, ..Default::default() };
+        m.yield_to_stick(drift.right_stick_active(), false);
+        assert_eq!(m.stick, held);
+        let raw = PadState { right_x: -1.0, right_y: 0.1, ..drift };
+        m.yield_to_stick(raw.right_stick_active(), true);
+        assert_eq!(m.stick, held);
+
+        m.yield_to_stick(raw.right_stick_active(), false);
+        let shaped = PadState { right_x: -0.25, right_y: 0.025, ..raw };
+        let mouse = PadState { right_x: m.stick[0], right_y: m.stick[1], ..Default::default() };
+        assert_eq!(super::super::with_keys(shaped, &mouse), shaped);
+        m.update_positional_stick([0, 0], 0.135);
+        assert_eq!(m.stick, [0.0; 2]);
+        m.update_positional_stick([1, -1], 0.135);
+        assert_eq!(m.stick, held);
     }
 
     #[test]
@@ -6892,6 +6946,36 @@ pub(crate) mod tests {
             assert_eq!(controller_prompts(&b), expected);
             assert!(!b.enabled);
         }
+    }
+
+    #[test]
+    fn controller_only_play_keeps_auto_center_off() {
+        for (mode, kept) in [("off", true), ("auto", false), ("on", false)] {
+            let b = parse(&format!("Enabled = 0\nVehicleAutoCenter = {mode}")).unwrap();
+            assert!(!b.enabled);
+            let vehicle = controller_vehicle(&b);
+            assert_eq!(vehicle.is_some(), kept, "{mode}");
+            assert!(vehicle.is_none_or(|v| !v.keyboard_driving && v.auto_center == AutoCenterMode::Off));
+        }
+    }
+
+    #[test]
+    fn an_unreadable_line_does_not_cost_controller_only_play_its_settings() {
+        let path = std::env::temp_dir().join(format!("larp-pad-bindings-{}.ini", std::process::id()));
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            saved_bindings(&path)
+        };
+        let noisy = read("Enabled = 0\nVehicleAutoCenter = off\nnoise\n");
+        let enabled = read("Enabled = maybe\nVehicleAutoCenter = off\n");
+        std::fs::remove_file(&path).unwrap();
+        let noisy = noisy.expect("the readable lines are kept");
+        assert!(!noisy.enabled);
+        let vehicle = controller_vehicle(&noisy).expect("auto-center stays off");
+        assert!(!vehicle.keyboard_driving && vehicle.auto_center == AutoCenterMode::Off);
+        // As at startup, an unreadable `Enabled` keeps nothing.
+        assert!(enabled.is_none());
+        assert!(saved_bindings(&path).is_none());
     }
 
     #[test]

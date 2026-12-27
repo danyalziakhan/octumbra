@@ -20,7 +20,7 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 - First-person view only in vehicles, as an option.
 - Fixes for dark squares in lamp shadows, dots in sun shadows, glowing hair, stains on the wrong object and dark specks on roads.
 - Fixes for trees that vanish, flicker with frame generation, and crashes.
-- Fixes for keyboard and mouse.
+- Fixes for controllers, keyboard and mouse, such as short presses that were lost.
 
 [CHANGELOG.md](CHANGELOG.md) lists all changes from VODKA 0.9.2 and where they came from.
 
@@ -66,8 +66,8 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **Ibn_batutta**, **Ibn_razzi** and **corych**: memory fixes and savings in processor time.
   - **Sanjxz**: ray tracing and reflection fixes, one of them after work by **gamingwithhomie** and **ZakME**.
   - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
-  - **zDiazG** and **rodziggy**: keyboard and mouse fixes.
-- **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, and saves that wait for other programs. **ssobii2** found with it that a clear could erase the settings of the light probes.
+  - **Ibn_batutta**, **zDiazG**, **hombx**, **Nikita** and **rodziggy**: controller, keyboard and mouse fixes.
+- **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **ssobii2** found with it that a clear could erase the settings of the light probes.
 - **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections.
 - **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections. LITH also found the cause of the dotted patches in dark corners.
 - **[VIrage](https://github.com/VIrage-bench/VIrage)** is the benchmark that the launcher downloads.

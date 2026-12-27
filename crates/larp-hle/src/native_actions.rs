@@ -744,6 +744,27 @@ pub fn install_for(blake3_hex: &str, base: usize) {
 // Input-update hook (runs on the game's own input-update thread)
 // ---------------------------------------------------------------------------
 
+/// Holds the title's recursive control lock, and gives it back when a panic
+/// unwinds through the hook. Must be dropped on the thread that took it.
+struct ControlLock {
+    address: usize,
+    unlock: extern "win64" fn(usize),
+    _not_send: std::marker::PhantomData<*mut ()>,
+}
+
+impl ControlLock {
+    fn acquire(address: usize, lock: extern "win64" fn(usize), unlock: extern "win64" fn(usize)) -> Self {
+        lock(address);
+        Self { address, unlock, _not_send: std::marker::PhantomData }
+    }
+}
+
+impl Drop for ControlLock {
+    fn drop(&mut self) {
+        (self.unlock)(self.address);
+    }
+}
+
 unsafe extern "C" fn input_update(_regs: *mut Regs) {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 {
@@ -778,7 +799,8 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
         unsafe {
             let lock: extern "win64" fn(usize) = std::mem::transmute(base + LOCK_FN);
             let unlock: extern "win64" fn(usize) = std::mem::transmute(base + UNLOCK_FN);
-            lock(base + SYSTEM_LOCK);
+            // Declared before `st`, so that `st` is released first.
+            let _controls = ControlLock::acquire(base + SYSTEM_LOCK, lock, unlock);
             let mut st = engine_state();
             let header = controls_header(base as u64);
             st.observe_layout_table(world, header);
@@ -864,8 +886,6 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
             if AIRCRAFT_FIRE_READY.swap(fire_ready, Ordering::AcqRel) != fire_ready {
                 tracing::info!(active = fire_ready, "native actions: aircraft fire route changed");
             }
-            drop(st);
-            unlock(base + SYSTEM_LOCK);
         }
 
         if subscribed {
@@ -1573,6 +1593,13 @@ unsafe fn ensure_aircraft_dispatch(base: usize, mapping: u64, set: u64, slot: us
     unsafe { record_value(find_insert, base, source) }.is_some_and(registered)
 }
 
+/// The context (owner, stamp) for the PC-only mappings: that of the first active
+/// `INPUT_JUMP` mapping. While a save loads there are only inactive ones, and a
+/// mapping stays in the context it was created in, so then the next scan looks again.
+fn jump_anchor(jumps: impl IntoIterator<Item = (u64, u8, bool)>) -> Option<(u64, u8)> {
+    jumps.into_iter().find_map(|(owner, stamp, active)| active.then_some((owner, stamp)))
+}
+
 /// Patches existing mappings for our surgical PC actions and creates mappings for the
 /// two PC-only weapon-cycle controls (`INPUT_NEXT_WEAPON` / `INPUT_PREV_WEAPON`).
 unsafe fn bind_actions(
@@ -1767,22 +1794,16 @@ unsafe fn bind_actions(
     if st.created.len() < CREATED_TARGETS.len()
         && let Some(jump_ctl) = st.jump_ctl
     {
-        let mut anchor: Option<(u64, u8)> = None;
-        for &m in cands {
+        let anchor = jump_anchor(cands.iter().filter_map(|&m| {
             let ctl = unsafe { ((m + 0x18) as *const u16).read_unaligned() };
             if ctl != jump_ctl {
-                continue;
+                return None;
             }
             let owner = unsafe { ((m + 0x08) as *const u64).read_unaligned() };
             let stamp = unsafe { ((m + 0x1a) as *const u8).read() };
             let active = unsafe { ((m + 0x41) as *const u8).read() } == 1;
-            if ptr_ok(owner) && (anchor.is_none() || active) {
-                anchor = Some((owner, stamp));
-                if active {
-                    break;
-                }
-            }
-        }
+            ptr_ok(owner).then_some((owner, stamp, active))
+        }));
         if let Some((ctx, stamp)) = anchor {
             let ctor: extern "win64" fn(usize, usize, *const u8) -> usize =
                 unsafe { std::mem::transmute(base + MAPPING_CTOR) };
@@ -2052,6 +2073,42 @@ unsafe fn feed_slots(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pc_only_mappings_wait_for_an_active_jump_mapping() {
+        assert_eq!(jump_anchor([]), None);
+        assert_eq!(jump_anchor([(0x1000, 1, false), (0x2000, 2, false)]), None);
+        assert_eq!(jump_anchor([(0x1000, 1, false), (0x3000, 3, true), (0x4000, 4, true)]), Some((0x3000, 3)));
+    }
+
+    #[test]
+    fn the_control_lock_is_released_after_the_state_also_on_a_panic() {
+        static CALLS: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+        fn note(call: &'static str) {
+            CALLS.lock().unwrap().push(call);
+        }
+        extern "win64" fn lock(_: usize) {
+            note("lock");
+        }
+        extern "win64" fn unlock(_: usize) {
+            note("unlock");
+        }
+        struct State;
+        impl Drop for State {
+            fn drop(&mut self) {
+                note("state");
+            }
+        }
+        for fail in [false, true] {
+            let result = std::panic::catch_unwind(|| {
+                let _controls = ControlLock::acquire(1, lock, unlock);
+                let _state = State;
+                assert!(!fail, "interrupted scan");
+            });
+            assert_eq!(result.is_err(), fail);
+            assert_eq!(std::mem::take(&mut *CALLS.lock().unwrap()), ["lock", "state", "unlock"]);
+        }
+    }
 
     #[test]
     fn layout_scan_uses_active_single_pad_inputs_and_prefers_the_original_button() {

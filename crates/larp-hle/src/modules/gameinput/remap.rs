@@ -672,10 +672,14 @@ mod tests {
         let mut read = |buttons: u32, gameplay: fn() -> bool| {
             held.store(buttons, Ordering::Relaxed);
             hub.poll_with_gameplay(&mut auto, &mut reports, gameplay);
-            match &hub.state().slots[PAD].history.back().unwrap().value {
-                Value::Pad(pad) => pad.buttons,
+            let mut state = hub.state();
+            let pad = match &state.slots[PAD].history.back().unwrap().value {
+                Value::Pad(pad) => *pad,
                 Value::Keys(_) => unreachable!(),
-            }
+            };
+            // As the title's own read does, or the press would wait for one.
+            state.pad_taps.read(pad);
+            pad.buttons
         };
         let (play, menus): (fn() -> bool, fn() -> bool) = (|| true, || false);
         assert_eq!(read(MENU, play), A);

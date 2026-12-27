@@ -584,7 +584,7 @@ struct Told {
 #[cfg(any(windows, test))]
 impl Told {
     /// The wait before the same is told again, doubled with each failure up to
-    /// 32 times: a write to a pad that does not take it holds up its input.
+    /// 32 times, so that a pad that does not take it is not flooded.
     const AGAIN: std::time::Duration = std::time::Duration::from_millis(200);
 
     fn new(pad: Output) -> Told {
@@ -1744,8 +1744,8 @@ mod host {
         HidD_GetSerialNumberString, HidP_GetCaps,
     };
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-        INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+        CloseHandle, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE,
+        GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -1774,8 +1774,7 @@ mod host {
     /// switched off or out of range, and a read then waits for ever.
     const QUIET_MS: u32 = 500;
 
-    /// The longest a reader waits for a rumble report to go out before it
-    /// gives up on it and reads on.
+    /// The longest an output report may take to go out before it is given up.
     const WRITE_MS: u32 = 100;
 
     /// How often a DualSense on the cable is told that its haptics are on:
@@ -2023,6 +2022,89 @@ mod host {
         assert_eq!(with_create.buttons, super::VIEW | super::MENU);
     }
 
+    /// A pipe nobody reads from yet stands for a pad with a busy link.
+    #[cfg(test)]
+    #[test]
+    fn an_output_report_under_way_does_not_hold_up_the_input() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreateNamedPipeW(
+                name: *const u16,
+                open: u32,
+                mode: u32,
+                instances: u32,
+                out_size: u32,
+                in_size: u32,
+                timeout: u32,
+                security: *const std::ffi::c_void,
+            ) -> HANDLE;
+        }
+        const DUPLEX: u32 = 3;
+        let name = format!(r"\\.\pipe\octumbra-pad-output-{}", std::process::id());
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-terminated name and no security attributes. Without
+        // buffers a write lasts until the far end reads it.
+        let pad = unsafe {
+            CreateNamedPipeW(name.as_ptr(), DUPLEX | FILE_FLAG_OVERLAPPED, 0, 1, 0, 0, 0, std::ptr::null())
+        };
+        assert_ne!(pad, INVALID_HANDLE_VALUE);
+        // SAFETY: as above.
+        let far = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(far, INVALID_HANDLE_VALUE);
+        // SAFETY: unnamed manual-reset events; no security attributes.
+        let [event, wrote] =
+            [(); 2].map(|()| unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) });
+        let mut writer = Writer::new(pad, wrote);
+        assert_eq!(writer.finished(), None);
+        assert!(writer.start(vec![1; 48]));
+
+        // An input report gets through while the output one is under way.
+        // SAFETY: plain data.
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.hEvent = event;
+        let (mut input, mut count) = ([0u8; 8], 0);
+        // SAFETY: the buffers and `overlapped` outlive the calls.
+        unsafe {
+            ReadFile(pad, input.as_mut_ptr(), 8, std::ptr::null_mut(), &mut overlapped);
+            assert_ne!(WriteFile(far, [7u8; 8].as_ptr(), 8, &mut count, std::ptr::null_mut()), 0);
+            assert_ne!(GetOverlappedResultEx(pad, &overlapped, &mut count, 5_000, 0), 0);
+        }
+        assert_eq!((count, input), (8, [7; 8]));
+
+        // It is given up after a while, and the next goes out whole.
+        std::thread::sleep(Duration::from_millis(u64::from(WRITE_MS) + 20));
+        assert_eq!(writer.finished(), Some(false));
+        assert!(!writer.busy());
+        assert!(writer.start(vec![2; 48]));
+        let mut got = [0u8; 48];
+        // SAFETY: the buffer is as long as we say.
+        assert_ne!(unsafe { ReadFile(far, got.as_mut_ptr(), 48, &mut count, std::ptr::null_mut()) }, 0);
+        assert_eq!((count, got), (48, [2; 48]));
+        let asked = Instant::now();
+        let went = loop {
+            if let Some(went) = writer.finished() {
+                break went;
+            }
+            assert!(asked.elapsed() < Duration::from_secs(5));
+        };
+        assert!(went);
+        drop(writer);
+        for handle in [event, wrote, far, pad] {
+            // SAFETY: ours, and nothing uses them any more.
+            unsafe { CloseHandle(handle) };
+        }
+    }
+
     /// Windows sizes each report buffer for its top-level HID collection.
     /// The calibration and pairing reports use the same feature buffer; an
     /// output report is written as long as `output`, 0 when the pad
@@ -2134,6 +2216,98 @@ mod host {
             GetOverlappedResult(handle, &overlapped, &mut put, 1);
         }
         false
+    }
+
+    /// One output report on its way to the pad while the reader reads on.
+    // After Tequila, commit dbc058af (GPL-3.0-or-later).
+    struct Writer {
+        handle: HANDLE,
+        /// A manual-reset event that no other write uses meanwhile.
+        event: HANDLE,
+        /// Windows uses this and `report` until the write ends.
+        overlapped: Box<OVERLAPPED>,
+        report: Vec<u8>,
+        /// When the write under way was started.
+        started: Option<Instant>,
+    }
+
+    impl Writer {
+        fn new(handle: HANDLE, event: HANDLE) -> Writer {
+            // SAFETY: plain data.
+            let overlapped = Box::new(unsafe { std::mem::zeroed() });
+            Writer { handle, event, overlapped, report: Vec::new(), started: None }
+        }
+
+        fn busy(&self) -> bool {
+            self.started.is_some()
+        }
+
+        /// Starts `report`, or returns `false`. Not while [`Self::busy`].
+        fn start(&mut self, report: Vec<u8>) -> bool {
+            debug_assert!(!self.busy());
+            self.report = report;
+            // SAFETY: plain data.
+            *self.overlapped = unsafe { std::mem::zeroed() };
+            self.overlapped.hEvent = self.event;
+            // SAFETY: the report and `overlapped` are not touched until the
+            // write has ended: `finished` and `stop` see to that, and dropping
+            // this calls `stop`.
+            let started = unsafe {
+                WriteFile(
+                    self.handle,
+                    self.report.as_ptr(),
+                    self.report.len() as u32,
+                    std::ptr::null_mut(),
+                    &mut *self.overlapped,
+                )
+            };
+            // SAFETY: plain query.
+            if started == 0 && unsafe { GetLastError() } != ERROR_IO_PENDING {
+                return false;
+            }
+            self.started = Some(Instant::now());
+            true
+        }
+
+        /// Whether the report went out whole, once its write has ended.
+        /// Never waits, except to give up one older than [`WRITE_MS`].
+        fn finished(&mut self) -> Option<bool> {
+            let started = self.started?;
+            let mut put = 0;
+            // SAFETY: the write started in `start`.
+            if unsafe { GetOverlappedResult(self.handle, &*self.overlapped, &mut put, 0) } != 0 {
+                self.started = None;
+                return Some(put as usize >= self.report.len());
+            }
+            // SAFETY: plain query.
+            if unsafe { GetLastError() } != ERROR_IO_INCOMPLETE {
+                self.started = None;
+                return Some(false);
+            }
+            (started.elapsed() >= Duration::from_millis(u64::from(WRITE_MS))).then(|| self.stop())
+        }
+
+        /// Ends the write under way, if any, and says whether it still went
+        /// out whole.
+        fn stop(&mut self) -> bool {
+            if self.started.take().is_none() {
+                return false;
+            }
+            let mut put = 0;
+            // SAFETY: the write started in `start`. It has ended once the
+            // second call returns.
+            unsafe {
+                CancelIoEx(self.handle, &*self.overlapped);
+                GetOverlappedResult(self.handle, &*self.overlapped, &mut put, 1) != 0
+                    && put as usize >= self.report.len()
+            }
+        }
+    }
+
+    impl Drop for Writer {
+        fn drop(&mut self) {
+            self.stop();
+        }
     }
 
     /// The Bluetooth HID service in a device path.
@@ -2628,6 +2802,9 @@ mod host {
         // Whether the haptics carry this pad's motors.
         let mut carrying = false;
         let mut written = Instant::now();
+        let mut writer = Writer::new(handle, wrote);
+        // What the report under way tells the pad.
+        let mut on_its_way: Option<Output> = None;
         // Clear any leftover adaptive-trigger resistance from a previous
         // session before the title sets new effects (#1285).
         let nothing = PadAudio::new(speaker::Audio::Untouched, false, None);
@@ -2642,6 +2819,11 @@ mod host {
             }
             if event.is_null() {
                 break 'pad "no event";
+            }
+            if let Some(went) = writer.finished()
+                && let Some(next) = on_its_way.take()
+            {
+                told.sent(next, went, Instant::now());
             }
             let asked = request.speeds();
             // While this pad plays the haptics its motor bytes are not felt:
@@ -2674,26 +2856,31 @@ mod host {
                 ),
                 player,
             };
-            if told.due(&next, Instant::now()) && reports.output > 0 && !wrote.is_null() {
-                let went = write(handle, wrote, &told.report(kind, bluetooth, reports.output, &next));
-                written = Instant::now();
-                told.sent(next, went, written);
-                if !went && !write_failed && !RELEASING.load(Ordering::Acquire) {
-                    write_failed = true;
-                    tracing::info!(
-                        pad = kind.name(),
-                        bluetooth,
-                        "a PlayStation pad output report did not go out; it is sent again until one does"
-                    );
+            // While one is on its way the newest waits. This runs again with the
+            // pad's next input report.
+            if !writer.busy() && reports.output > 0 && !wrote.is_null() {
+                if told.due(&next, Instant::now()) {
+                    written = Instant::now();
+                    if writer.start(told.report(kind, bluetooth, reports.output, &next)) {
+                        on_its_way = Some(next);
+                    } else {
+                        told.sent(next, false, written);
+                    }
+                } else if usb_haptics
+                    && written.elapsed() >= REMIND
+                    && super::super::Feedback::current().enabled()
+                {
+                    writer.start(super::audio_haptics_report(reports.output, told.tried.motors));
+                    written = Instant::now();
                 }
-            } else if usb_haptics
-                && written.elapsed() >= REMIND
-                && super::super::Feedback::current().enabled()
-                && reports.output > 0
-                && !wrote.is_null()
-            {
-                write(handle, wrote, &super::audio_haptics_report(reports.output, told.tried.motors));
-                written = Instant::now();
+            }
+            if told.failed.is_some() && !write_failed && !RELEASING.load(Ordering::Acquire) {
+                write_failed = true;
+                tracing::info!(
+                    pad = kind.name(),
+                    bluetooth,
+                    "a PlayStation pad output report did not go out; it is sent again until one does"
+                );
             }
             // Each turn, not only with a report: another pad may have had the
             // speaker in between.
@@ -2830,6 +3017,11 @@ mod host {
                 request = asked;
             }
         };
+        // The reports below use the same event, and follow what the pad was told.
+        let went = writer.stop();
+        if let Some(next) = on_its_way {
+            told.sent(next, went, Instant::now());
+        }
         let parting = PadAudio::new(
             speaker::audio(id, told.pad.audio.speaker, true),
             false,

@@ -732,7 +732,10 @@ pub fn run(
     config.validate()?;
     let variants: Vec<_> = std::iter::once(None)
         .chain(request.variants.iter().map(Some))
-        .map(|variant| variant_config(config, variant, request.uncapped))
+        .map(|variant| {
+            let names_console = variant.is_some_and(|variant| variant.profile != "current");
+            Ok((variant_config(config, variant, request.uncapped)?, names_console))
+        })
         .collect::<Result<_>>()?;
     // Ordinary Win32 paths: a verbatim prefix would reach the game's virtual drive.
     let core = std::path::absolute(&config.paths.larp_exe)?;
@@ -758,8 +761,7 @@ pub fn run(
         .context("Invalid benchmark series directory")?
         .to_string_lossy()
         .into_owned();
-    let console = config.launch.console.clone();
-    for (variant, (config, overrides)) in variants.into_iter().enumerate() {
+    for (variant, ((config, overrides), names_console)) in variants.into_iter().enumerate() {
         if cancel.is_cancelled() {
             break;
         }
@@ -768,7 +770,8 @@ pub fn run(
         let ini = settings::path(&isolated);
         settings::atomic_write(&ini, title_settings.as_bytes())?;
         let mut values = settings::load(&isolated)?;
-        if config.launch.console != console {
+        // PS5 Pro and own engine tweaks are kept as Series X, so the console alone does not show a difference.
+        if names_console {
             values = settings::save(&isolated, &settings::engine_levels(&config.launch.console))?;
         }
         let play = crate::process::benchmark_command(config.clone())?;

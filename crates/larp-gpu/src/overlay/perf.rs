@@ -699,18 +699,17 @@ mod sampler {
         }
 
         fn view_with(&self, fg: FrameGen, diagnosis: Option<advisor::Diagnosis>) -> PerfView {
-            let full = Size::of(self.toggles) == Size::Full;
+            let full = (Size::of(self.toggles) == Size::Full).then(|| Box::new(self.full()));
             let rate = self.rate();
             PerfView {
-                version: overlay::version().into(),
                 fps: rate.map(|(fps, _)| fps as f32),
                 frame_ms: rate.map(|(_, ms)| ms),
                 frames_ms: self.times.iter().copied().collect(),
                 frame_generation: rate.and_then(|(fps, _)| self.generated(fg, fps)),
                 render: crate::dlss::dispatch_sizes().map(|[rw, rh, ow, oh]| ([rw, rh], [ow, oh])),
                 lows: super::frame_lows(self.minute.iter().copied()),
-                limiter: diagnosis.filter(|d| full || d.is_memory()).and_then(|d| d.limiter()),
-                full: full.then(|| Box::new(self.full())),
+                limiter: diagnosis.filter(|d| tells_more(d, full.as_deref())).and_then(|d| d.limiter()),
+                full,
             }
         }
 
@@ -729,6 +728,14 @@ mod sampler {
                 frame_warp: crate::framewarp::overlay_stats().map(frame_warp),
                 pipelines: pipelines(crate::pipeline::host_counts()),
             }
+        }
+    }
+
+    /// The small panel shows memory problems only. The large one has a VRAM bar, which shows a full card itself.
+    fn tells_more(diagnosis: &advisor::Diagnosis, full: Option<&Full>) -> bool {
+        match full {
+            None => diagnosis.is_memory(),
+            Some(full) => full.vram.is_none() || !matches!(diagnosis, advisor::Diagnosis::VramFull { .. }),
         }
     }
 
@@ -966,6 +973,18 @@ mod sampler {
             s.switch_session(Size::Full as u32);
             assert_eq!(s.view_with(fg, Some(cap)).limiter, cap.limiter());
             assert!(s.view_with(fg, Some(Diagnosis::Measuring)).limiter.is_none());
+        }
+
+        #[test]
+        fn a_full_card_is_named_in_the_large_panel_only_without_its_vram_bar() {
+            let full = |vram| Full { vram, ..Sampler::new(Size::Full as u32, Instant::now()).full() };
+            let vram = Diagnosis::VramFull { usage: None };
+            assert!(tells_more(&vram, None));
+            assert!(tells_more(&vram, Some(&full(None))));
+            let bar = full(Some(larp_overlay::Vram::default()));
+            assert!(!tells_more(&vram, Some(&bar)));
+            assert!(tells_more(&Diagnosis::LowMemory { left: 1 << 30, shared: false }, Some(&bar)));
+            assert!(tells_more(&Diagnosis::FrameCap { cap: 60 }, Some(&bar)));
         }
 
         #[test]

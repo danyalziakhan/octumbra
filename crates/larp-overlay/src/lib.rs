@@ -39,15 +39,13 @@ pub fn count(value: u64) -> String {
     digits
 }
 
-/// What holds the frame rate back, in words, and what helps.
+/// What holds the frame rate back, in words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limiter {
     /// "GPU is the limit".
     pub headline: String,
     /// The figure behind it: "97% busy".
     pub figure: Option<String>,
-    /// What to do: "Turn on frame generation or lower the upscaling mode".
-    pub tip: Option<String>,
     /// A problem (memory), not only the current limit.
     pub urgent: bool,
 }

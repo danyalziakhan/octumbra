@@ -9,26 +9,16 @@ impl Layout<'_> {
         for (r, block) in self.blocks {
             let y = r.center().y;
             match block {
-                Block::Header(version) => {
-                    widgets::logo(&mut canvas, Point::new(r.x, r.y), ROW);
-                    let brand = TextStyle::new(Face::Heading, 15.0);
-                    let end = left(&mut canvas, r.x + ROW + 7.0, y, "Octumbra", brand, t.fg);
-                    let version = fit(version, VALUE, r.right() - end - 10.0);
-                    right(&mut canvas, r.right(), y, &version, VALUE, t.muted);
-                }
+                Block::Logo => widgets::logo(&mut canvas, Point::new(r.x, r.y), r.height),
                 Block::Rate { displayed, real } => rate(&mut canvas, t, r, displayed, real),
                 Block::Resolution(render, fg) => resolution(&mut canvas, t, r, render, fg),
                 Block::Graph(view) => graph::draw(&mut canvas, t, r, view),
                 Block::Lows(lows) => trio(&mut canvas, t, r, lows),
-                Block::Limiter { heading, tip, urgent } => {
+                Block::Limiter { heading, urgent } => {
                     canvas.surface(r, 0.0, t.surface);
                     let mut middle = r.y + 9.0 + ROW / 2.0;
                     for line in heading {
                         left(&mut canvas, PAD, middle, &line, TITLE, if urgent { t.warn } else { t.fg });
-                        middle += ROW;
-                    }
-                    for line in tip {
-                        left(&mut canvas, PAD, middle, &line, LABEL, t.muted);
                         middle += ROW;
                     }
                 }

@@ -145,9 +145,9 @@ mod tests {
         });
         let graph = view.size();
         for (output, menu, hud, with_graph, banner) in [
-            ((1920, 1080), (1272, 756), (269, 114), (269, 173), (384, 86)),
-            ((2560, 1440), (1696, 1008), (358, 152), (358, 230), (512, 115)),
-            ((3840, 2160), (2544, 1512), (538, 228), (538, 346), (768, 173)),
+            ((1920, 1080), (1272, 756), (269, 88), (269, 147), (384, 86)),
+            ((2560, 1440), (1696, 1008), (358, 118), (358, 196), (512, 115)),
+            ((3840, 2160), (2544, 1512), (538, 177), (538, 294), (768, 173)),
         ] {
             let pixels = |size: Size, fit: Fit| {
                 ((size.width * fit.scale).round() as u32, (size.height * fit.scale).round() as u32)
@@ -233,7 +233,7 @@ mod tests {
     fn notices_avoid_f9_and_each_other_beside_then_under() {
         let alert = Notice::Warning {
             headline: "VRAM nearly full".into(),
-            detail: "Lower texture quality to leave more room for the game.".into(),
+            detail: "FPS drops, stutters and blurry textures are likely.".into(),
             keys: vec![],
         };
         let progress = Notice::Progress {

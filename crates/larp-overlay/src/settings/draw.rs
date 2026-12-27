@@ -67,20 +67,11 @@ fn lead(c: &mut Canvas, t: &Theme, view: &SettingsView) {
         width = x - EDGE - 16.0;
     }
     if let Some(limit) = &view.limiter {
-        let mut detail = String::new();
-        for s in [&limit.figure, &limit.tip].into_iter().flatten().filter(|s| !s.is_empty()) {
-            if !detail.is_empty() {
-                detail.push(' ');
-            }
-            detail.push_str(s);
-            if !s.ends_with(['.', '!', '?']) {
-                detail.push('.');
-            }
-        }
+        let detail = limit.figure.as_deref().unwrap_or_default();
         let y = if detail.is_empty() { middle } else { middle - 9.5 };
         let colour = if limit.urgent { t.warn } else { t.fg };
         text(c, EDGE, y, &fit(&limit.headline, TITLE, width), TITLE, colour);
-        text(c, EDGE, middle + 11.5, &fit(&detail, NOTE, width), NOTE, t.muted);
+        text(c, EDGE, middle + 11.5, &fit(detail, NOTE, width), NOTE, t.muted);
     }
 }
 

@@ -59,7 +59,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("progress-warning", compiling.draw(&theme, scale, 1280.0))?;
 
     let mut perf = PerfView {
-        version: "0.7.8".into(),
         fps: Some(62.0),
         frames_ms: frames(480, &[
             (68, &[41.7]), (222, &[32.4, 35.1, 38.5, 39.2, 38.0, 35.2, 32.0]), (368, &[36.6]),
@@ -96,29 +95,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         perf.full = None;
         perf.limiter = None;
         save(&format!("f9-compact{suffix}"), perf.draw(&theme, scale))?;
-        perf.limiter = Some(Limiter { tip: Some("Lower the upscaling mode or draw distance".into()), ..limiter() });
+        perf.limiter = Some(limiter());
         perf.full = Some(Box::new(full.clone()));
         save(&format!("f9-full{suffix}"), perf.draw(&theme, scale))?;
     }
     perf.full = None;
-    let textures = Some([0, 0, 1, 1, 1]);
-    save("f9-textures", PerfView { textures, ..Default::default() }.draw(&theme, scale))?;
-    save("f9-full-textures", PerfView { textures, full: Some(Box::new(full.clone())), ..perf.clone() }.draw(&theme, scale))?;
-    save("f9-compact-textures", PerfView { textures, limiter: None, ..perf.clone() }.draw(&theme, scale))?;
+    let textured = Full { textures: [0, 0, 1, 1, 1], ..full.clone() };
+    save("f9-full-textures", PerfView { full: Some(Box::new(textured)), ..perf.clone() }.draw(&theme, scale))?;
     let fast = PerfView {
         fps: Some(312.0), frame_ms: Some(3.2), frames_ms: vec![3.2; 2048], lows: None, render: None,
         frame_generation: Some(FrameGeneration { backend: String::new(), ratio: 4.0, fps: 1248.0 }),
-        version: perf.version.clone(), ..Default::default()
+        ..Default::default()
     };
     save("f9-compact-four-digits", fast.draw(&theme, scale))?;
     perf.limiter = Some(Limiter {
         headline: "VRAM nearly full".into(), figure: Some("7.1 of 7.2 GB".into()),
-        tip: None, urgent: true,
+        urgent: true,
     });
     save("f9-compact-4x-vram", perf.draw(&theme, scale))?;
     perf.frame_generation = Some(FrameGeneration { backend: "DLSS".into(), ratio: 2.0, fps: 124.0 });
     full.vram = Some(vram());
-    perf.limiter = Some(Limiter { tip: Some("Lower the upscaling mode".into()), ..limiter() });
+    perf.limiter = Some(limiter());
     full.cpu = Some(Cpu { own: 46.0, pc: 93.0, busiest_thread: Some(71.0) });
     full.copied_mb = Some(18.4);
     full.shared = Some((mb(480), mb(16_384)));
@@ -171,7 +168,6 @@ fn limiter() -> Limiter {
     Limiter {
         headline: "GPU is the limit".into(),
         figure: Some("97% busy".into()),
-        tip: Some("Turn on frame generation or lower the upscaling mode".into()),
         urgent: false,
     }
 }

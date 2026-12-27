@@ -4,6 +4,7 @@ use crate::{Pool, Rect, Size, count};
 
 pub(super) const PAD: f32 = 16.0;
 pub(super) const ROW: f32 = 19.0;
+pub(super) const LOGO: f32 = 26.0;
 pub(super) const CAPTION: f32 = 6.0 + ROW;
 pub(super) const LABEL: TextStyle = TextStyle::new(Face::Regular, 13.5);
 pub(super) const VALUE: TextStyle = TextStyle::new(Face::SemiBold, 13.5);
@@ -34,12 +35,12 @@ pub(super) struct Layout<'a> {
 }
 
 pub(super) enum Block<'a> {
-    Header(&'a str),
+    Logo,
     Rate { displayed: f32, real: Option<f32> },
     Resolution(Option<([u32; 2], [u32; 2])>, Option<&'a FrameGeneration>),
     Graph(&'a PerfView),
     Lows(Lows),
-    Limiter { heading: Vec<String>, tip: Vec<String>, urgent: bool },
+    Limiter { heading: Vec<String>, urgent: bool },
     Meter { label: &'static str, value: String, fraction: Option<f32>, warn: bool },
     Line { label: &'static str, value: String, warn: bool },
     Memory(&'a Vram),
@@ -51,11 +52,14 @@ impl<'a> Layout<'a> {
         let full = view.full.as_deref();
         let width = if full.is_some() { 316.0 } else { 280.0 };
         let mut layout = Self { size: Size::new(width, 0.0), blocks: Vec::with_capacity(20) };
-        layout.push(12.0, ROW, Block::Header(&view.version));
         let fg = view.frame_generation.as_ref();
         if let Some(displayed) = fg.map(|f| f.fps).or(view.fps) {
-            layout.push(8.0, 40.0, Block::Rate { displayed, real: fg.and(view.fps) });
+            let rect = Rect::new(PAD, 12.0, width - 2.0 * PAD - LOGO - 10.0, 40.0);
+            layout.blocks.push((rect, Block::Rate { displayed, real: fg.and(view.fps) }));
         }
+        layout.blocks.push((Rect::new(width - PAD - LOGO, 19.0, LOGO, LOGO), Block::Logo));
+        // The logo keeps the row open until the first rate is known.
+        layout.size.height = 52.0;
         if view.render.is_some() || fg.is_some() {
             layout.push(9.0, ROW, Block::Resolution(view.render, fg));
         }
@@ -73,10 +77,8 @@ impl<'a> Layout<'a> {
             let headline = limit.figure.as_ref().filter(|_| full.is_none())
                 .map(|figure| format!("{}, {figure}", limit.headline));
             let heading = text::wrap(headline.as_deref().unwrap_or(&limit.headline), TITLE, width, 2);
-            let tip = limit.tip.as_deref().filter(|s| !s.is_empty())
-                .map(|s| wrap_tip(s, width)).unwrap_or_default();
-            let height = 9.0 + ROW * (heading.len() + tip.len()) as f32 + 10.0;
-            layout.push(10.0, height, Block::Limiter { heading, tip, urgent: limit.urgent });
+            let height = 9.0 + ROW * heading.len() as f32 + 10.0;
+            layout.push(10.0, height, Block::Limiter { heading, urgent: limit.urgent });
         }
         if let Some(full) = full {
             layout.resources(full);
@@ -184,31 +186,6 @@ impl<'a> Layout<'a> {
         if p.making > 0 || p.queued > 0 {
             self.line(1.0, "In progress", format!("{} building, {} queued", count(p.making), count(p.queued)), false);
         }
-    }
-}
-
-// Balance short, two-line advice like the launcher does.
-fn wrap_tip(tip: &str, width: f32) -> Vec<String> {
-    let lines = text::wrap(tip, LABEL, width, 3);
-    if lines.len() != 2 {
-        return lines;
-    }
-    let mut best = width;
-    let mut split = None;
-    for (i, _) in tip.match_indices(' ') {
-        let left = text::measure(&tip[..i], LABEL);
-        if left > width {
-            break;
-        }
-        let longest = left.max(text::measure(&tip[i + 1..], LABEL));
-        if longest < best {
-            best = longest;
-            split = Some(i);
-        }
-    }
-    match split {
-        Some(i) => vec![tip[..i].to_owned(), tip[i + 1..].to_owned()],
-        None => lines,
     }
 }
 

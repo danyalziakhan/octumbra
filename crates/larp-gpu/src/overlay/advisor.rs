@@ -115,9 +115,6 @@ const CAP_SHARE: f32 = 0.95;
 const CAP_IMPAIRED: f32 = 0.90;
 /// Frames a second under which frames without a cap suffer.
 pub const UNCAPPED_IMPAIRED: f32 = 45.0;
-/// The highest cap F10's `Frame rate limit` offers (`larp_game` settings'
-/// `frame_rate` choices): at it, raising the cap is no advice.
-pub const HIGHEST_CAP: u32 = 120;
 
 /// `perf_alerts`: when the advisor shows anything outside F9 and F10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,9 +230,6 @@ pub struct AdvisorSample {
     pub startup: bool,
     /// The frame cap, frames a second.
     pub cap: Option<u32>,
-    pub neural_rendering: bool,
-    pub frame_generation: bool,
-    pub upscaling: bool,
 }
 
 /// Whether the frame rate suffers: under 90% of the cap, or without one
@@ -279,17 +273,6 @@ fn compiling(s: &AdvisorSample) -> bool {
     s.compiling >= HEAVY_COMPILE || (s.compiling >= SOME_COMPILE && impaired(s))
 }
 
-/// What the GPU-bound fix names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GpuFix {
-    /// Neural Rendering is on: it costs most.
-    NeuralRendering,
-    /// Frame generation is off: it multiplies what is shown.
-    FrameGeneration,
-    EnableUpscaling,
-    UpscalingMode,
-}
-
 /// What limits the frame rate now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Diagnosis {
@@ -301,8 +284,8 @@ pub enum Diagnosis {
     LowMemory { left: u64, shared: bool },
     CompilingShaders { left: u64 },
     FrameCap { cap: u32 },
-    GpuBound { busy: f32, fix: GpuFix },
-    CpuBound { busy: f32, frame_generation: bool, upscaling: bool },
+    GpuBound { busy: f32 },
+    CpuBound { busy: f32 },
 }
 
 /// Classifies `s`: the card's memory, then the PC's, then pending pipelines,
@@ -329,18 +312,9 @@ pub fn diagnose(s: &AdvisorSample) -> Diagnosis {
         return Diagnosis::Measuring;
     };
     if busy >= GPU_BOUND_BUSY {
-        let fix = if !s.upscaling {
-            GpuFix::EnableUpscaling
-        } else if s.neural_rendering {
-            GpuFix::NeuralRendering
-        } else if !s.frame_generation {
-            GpuFix::FrameGeneration
-        } else {
-            GpuFix::UpscalingMode
-        };
-        Diagnosis::GpuBound { busy, fix }
+        Diagnosis::GpuBound { busy }
     } else {
-        Diagnosis::CpuBound { busy, frame_generation: s.frame_generation, upscaling: s.upscaling }
+        Diagnosis::CpuBound { busy }
     }
 }
 
@@ -568,49 +542,23 @@ fn ready_to_stamp(world: Option<Duration>) -> bool {
 }
 
 impl Diagnosis {
-    /// The same advice in F9, F10 and the limiter bar.
+    /// The same words in F9, F10 and the limiter bar.
     pub fn limiter(&self) -> Option<Limiter> {
-        let (headline, figure, tip) = match *self {
+        let (headline, figure) = match *self {
             Self::Measuring => return None,
-            Self::VramFull { usage } => ("VRAM is full".into(), usage.map(Usage::figure), None),
+            Self::VramFull { usage } => ("VRAM is full".into(), usage.map(Usage::figure)),
             Self::LowMemory { left, shared } => {
                 let what = if shared { "Shared GPU memory is low" } else { "System memory is low" };
-                (what.into(), Some(format!("{:.1} GB left", gb(left))), Some("Close background apps"))
+                (what.into(), Some(format!("{:.1} GB left", gb(left))))
             }
-            Self::CompilingShaders { left } => (
-                "Preparing shaders".into(),
-                Some(format!("{} left", larp_overlay::count(left))),
-                Some("Stutters should ease when this finishes"),
-            ),
-            Self::FrameCap { cap } => {
-                let tip = if cap < HIGHEST_CAP {
-                    "Raise the frame rate limit in Settings"
-                } else {
-                    "Settings has no higher frame rate limit"
-                };
-                (format!("Capped at {cap} FPS"), None, Some(tip))
+            Self::CompilingShaders { left } => {
+                ("Preparing shaders".into(), Some(format!("{} left", larp_overlay::count(left))))
             }
-            Self::GpuBound { busy, fix } => {
-                let tip = match fix {
-                    GpuFix::NeuralRendering => "Turn off Neural Rendering or lower the upscaling mode",
-                    GpuFix::FrameGeneration => "Turn on frame generation or lower the upscaling mode",
-                    GpuFix::EnableUpscaling => "Turn on upscaling",
-                    GpuFix::UpscalingMode => "Lower the upscaling mode",
-                };
-                ("GPU is the limit".into(), Some(format!("{busy:.0}% busy")), Some(tip))
-            }
-            Self::CpuBound { busy, frame_generation, upscaling } => {
-                let tip = if frame_generation {
-                    "Close background apps. Lower graphics won't help"
-                } else if !upscaling {
-                    "Turn on upscaling, then frame generation"
-                } else {
-                    "Turn on frame generation. Lower graphics won't help"
-                };
-                ("CPU is the limit".into(), Some(format!("GPU {busy:.0}% busy")), Some(tip))
-            }
+            Self::FrameCap { cap } => (format!("Capped at {cap} FPS"), None),
+            Self::GpuBound { busy } => ("GPU is the limit".into(), Some(format!("{busy:.0}% busy"))),
+            Self::CpuBound { busy } => ("CPU is the limit".into(), Some(format!("GPU {busy:.0}% busy"))),
         };
-        Some(Limiter { headline, figure, tip: tip.map(str::to_owned), urgent: self.is_memory() })
+        Some(Limiter { headline, figure, urgent: self.is_memory() })
     }
 
     /// A memory problem: the performance panel shows it even when small.
@@ -820,11 +768,11 @@ impl Cause {
             }
             Self::LowCommit { left } => (
                 format!("System memory is low, {:.1} GB left", gb(left)),
-                "The game may stutter or crash. Close background apps or free up disk space.".into(),
+                "The game may stutter or crash.".into(),
             ),
             Self::SharedFull { usage } => (
                 format!("Shared GPU memory nearly full, {}", usage.figure()),
-                "The game may stutter or crash. Close background apps.".into(),
+                "The game may stutter or crash.".into(),
             ),
             Self::Shaders { left } => (
                 format!("Preparing shaders, {} left", larp_overlay::count(left)),
@@ -839,7 +787,7 @@ impl Cause {
     }
 }
 
-/// The latest diagnosis, and a number that changes with the displayed advice.
+/// The latest diagnosis, and a number that changes with the words shown.
 static LATEST: Mutex<Option<Diagnosis>> = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -1133,9 +1081,6 @@ fn gather(fps: Option<f32>) -> AdvisorSample {
         compiling: waiting,
         startup: crate::pipeline::startup_active(),
         cap: Some(FRAME_CAP.load(Ordering::Relaxed)).filter(|&c| c > 0),
-        neural_rendering: crate::dlss::nr::asked(),
-        frame_generation: crate::dlssfg::generated_each() > 0 || crate::xefg::status().is_some(),
-        upscaling: crate::dlss::on(),
     }
 }
 
@@ -1272,9 +1217,6 @@ mod tests {
             compiling: 0,
             startup: false,
             cap: None,
-            neural_rendering: false,
-            frame_generation: true,
-            upscaling: true,
         }
     }
 
@@ -1284,21 +1226,19 @@ mod tests {
     }
 
     #[test]
-    fn a_single_short_tick_at_the_real_frame_cap_does_not_flash_cpu_advice() {
-        for frame_generation in [false, true] {
-            let steady = AdvisorSample {
-                cap: Some(40), fps: Some(40.0), gpu_busy: Some(63.0), frame_generation, ..healthy()
-            };
-            let capped = Diagnosis::FrameCap { cap: 40 };
-            let mut previous = None;
-            for fps in [19.0 / 0.501, 37.0, 36.0] {
-                let dip = AdvisorSample { fps: Some(fps), ..steady };
-                assert_eq!(live_diagnosis(&steady, &mut previous), capped);
-                assert_eq!(live_diagnosis(&dip, &mut previous), capped);
-                assert_eq!(live_diagnosis(&steady, &mut previous), capped);
-                assert_eq!(live_diagnosis(&dip, &mut previous), capped);
-                assert!(matches!(live_diagnosis(&dip, &mut previous), Diagnosis::CpuBound { .. }));
-            }
+    fn a_single_short_tick_at_the_real_frame_cap_does_not_flash_the_cpu() {
+        let steady = AdvisorSample {
+            cap: Some(40), fps: Some(40.0), gpu_busy: Some(63.0), ..healthy()
+        };
+        let capped = Diagnosis::FrameCap { cap: 40 };
+        let mut previous = None;
+        for fps in [19.0 / 0.501, 37.0, 36.0] {
+            let dip = AdvisorSample { fps: Some(fps), ..steady };
+            assert_eq!(live_diagnosis(&steady, &mut previous), capped);
+            assert_eq!(live_diagnosis(&dip, &mut previous), capped);
+            assert_eq!(live_diagnosis(&steady, &mut previous), capped);
+            assert_eq!(live_diagnosis(&dip, &mut previous), capped);
+            assert!(matches!(live_diagnosis(&dip, &mut previous), Diagnosis::CpuBound { .. }));
         }
     }
 
@@ -1340,19 +1280,9 @@ mod tests {
     #[test]
     fn diagnose_names_every_limiter_in_priority_order() {
         let s = healthy();
-        assert_eq!(diagnose(&s), Diagnosis::GpuBound { busy: 97.0, fix: GpuFix::UpscalingMode });
-        let nr = AdvisorSample { neural_rendering: true, ..s };
-        assert_eq!(diagnose(&nr), Diagnosis::GpuBound { busy: 97.0, fix: GpuFix::NeuralRendering });
-        let no_fg = AdvisorSample { frame_generation: false, ..s };
-        assert_eq!(diagnose(&no_fg), Diagnosis::GpuBound { busy: 97.0, fix: GpuFix::FrameGeneration });
-        let cpu = AdvisorSample { gpu_busy: Some(54.0), frame_generation: false, ..s };
-        assert_eq!(
-            diagnose(&cpu),
-            Diagnosis::CpuBound { busy: 54.0, frame_generation: false, upscaling: true }
-        );
-        assert!(diagnose(&cpu).limiter().unwrap().tip.unwrap().contains("Turn on frame generation"));
-        let cpu_fg = AdvisorSample { gpu_busy: Some(54.0), ..s };
-        assert!(diagnose(&cpu_fg).limiter().unwrap().tip.unwrap().contains("Close background apps"));
+        assert_eq!(diagnose(&s), Diagnosis::GpuBound { busy: 97.0 });
+        let cpu = AdvisorSample { gpu_busy: Some(54.0), ..s };
+        assert_eq!(diagnose(&cpu), Diagnosis::CpuBound { busy: 54.0 });
         let capped = AdvisorSample { cap: Some(60), fps: Some(59.4), gpu_busy: Some(40.0), ..s };
         assert_eq!(diagnose(&capped), Diagnosis::FrameCap { cap: 60 });
         let under_cap = AdvisorSample { cap: Some(60), fps: Some(50.0), ..s };
@@ -1617,7 +1547,7 @@ mod tests {
             alerts.step(t0 + TICK * n, conditions(&full), Mode::Auto);
         }
         let banner = alerts.banner(Mode::Auto, &diagnose(&full)).unwrap();
-        let nr = AdvisorSample { vram: None, pressure_level: 2, neural_rendering: true, ..full };
+        let nr = AdvisorSample { vram: None, pressure_level: 2, ..full };
         alerts.step(t0 + TICK * 11, conditions(&nr), Mode::Auto);
         assert_eq!(
             alerts.tracks[AlertKind::Vram as usize].cause,
@@ -1789,34 +1719,6 @@ mod tests {
     }
 
     #[test]
-    fn full_vram_blames_no_setting() {
-        let s = AdvisorSample { pressure_level: 2, neural_rendering: true, ..healthy() };
-        assert_eq!(diagnose(&s).limiter().unwrap().tip, None);
-        let cause = conditions(&s)[AlertKind::Vram as usize].unwrap();
-        let Notice::Warning { detail, .. } = cause.warning() else { panic!("missing warning") };
-        assert_eq!(detail, "FPS drops, stutters and blurry textures are likely.");
-    }
-
-    #[test]
-    fn advice_offers_settings_the_player_can_change() {
-        let off = AdvisorSample { upscaling: false, ..healthy() };
-        for s in [
-            off,
-            AdvisorSample { frame_generation: false, ..off },
-            AdvisorSample { neural_rendering: true, ..off },
-            AdvisorSample { gpu_busy: Some(54.0), frame_generation: false, ..off },
-        ] {
-            let tip = diagnose(&s).limiter().unwrap().tip.unwrap();
-            assert!(tip.starts_with("Turn on upscaling") && !tip.contains("mode"), "{tip}");
-        }
-        let cap_tip = |cap| Diagnosis::FrameCap { cap }.limiter().unwrap().tip.unwrap();
-        assert_eq!(cap_tip(60), "Raise the frame rate limit in Settings");
-        for cap in [HIGHEST_CAP, 240] {
-            assert!(!cap_tip(cap).starts_with("Raise"));
-        }
-    }
-
-    #[test]
     fn every_diagnosis_and_warning_uses_plain_words() {
         fn plain(text: &str) {
             assert!(text.chars().any(|ch| ch.is_ascii_lowercase()), "{text:?}");
@@ -1836,11 +1738,7 @@ mod tests {
         let s = healthy();
         for sample in [
             s,
-            AdvisorSample { neural_rendering: true, ..s },
-            AdvisorSample { frame_generation: false, ..s },
-            AdvisorSample { upscaling: false, ..s },
             AdvisorSample { gpu_busy: Some(54.0), ..s },
-            AdvisorSample { gpu_busy: Some(54.0), frame_generation: false, ..s },
             capped(),
             AdvisorSample { compiling: 42, ..s },
             AdvisorSample { pressure_level: 2, ..s },
@@ -1849,9 +1747,6 @@ mod tests {
         ] {
             let limiter = diagnose(&sample).limiter().unwrap();
             plain(&limiter.headline);
-            if let Some(tip) = limiter.tip {
-                plain(&tip);
-            }
             if let Some(figure) = limiter.figure {
                 plain(&figure);
             }
@@ -1870,17 +1765,17 @@ mod tests {
     static GLOBALS: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn generation_tracks_visible_figures_and_advice_only() {
+    fn generation_tracks_visible_words_and_figures_only() {
         let _globals = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
-        let gpu = |busy, fix| Some(Diagnosis::GpuBound { busy, fix });
-        publish(gpu(97.0, GpuFix::UpscalingMode));
+        let gpu = |busy| Some(Diagnosis::GpuBound { busy });
+        publish(gpu(97.0));
         let g = generation();
-        publish(gpu(97.2, GpuFix::UpscalingMode));
+        publish(gpu(97.2));
         assert_eq!(generation(), g);
-        publish(gpu(96.0, GpuFix::UpscalingMode));
+        publish(gpu(96.0));
         assert_ne!(generation(), g);
         let g = generation();
-        publish(gpu(96.0, GpuFix::FrameGeneration));
+        publish(Some(Diagnosis::CpuBound { busy: 96.0 }));
         assert_ne!(generation(), g);
         let g = generation();
         publish(Some(Diagnosis::Measuring));

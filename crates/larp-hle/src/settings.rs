@@ -2699,13 +2699,6 @@ mod tests {
     }
 
     #[test]
-    fn the_advisor_knows_the_highest_frame_rate_cap_f10_offers() {
-        let def = SETTINGS.iter().find(|d| d.key == "frame_rate").unwrap();
-        let highest = def.choices.iter().map(|c| c.value).fold(f64::MIN, f64::max);
-        assert_eq!(highest, f64::from(larp_gpu::overlay::advisor::HIGHEST_CAP));
-    }
-
-    #[test]
     fn perf_alerts_round_trips_the_file_and_switches_live_in_f10() {
         use larp_gpu::overlay::advisor::{self, Mode};
         use std::fs;

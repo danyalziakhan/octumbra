@@ -13,8 +13,6 @@ use layout::Layout;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PerfView {
-    /// The version of the `vodka.exe` that runs.
-    pub version: String,
     /// The title's own frames a second, over the last second.
     pub fps: Option<f32>,
     pub frame_ms: Option<f32>,
@@ -135,21 +133,20 @@ mod tests {
     #[test]
     fn optional_blocks_take_space_only_when_present() {
         let mut v = PerfView {
-            version: "0.7.8-beta.4".into(),
             fps: Some(61.0),
             frame_ms: Some(16.5),
             render: Some(([1280, 720], [1920, 1080])),
             lows: Some(Lows { one_percent_ms: 19.6, tenth_percent_ms: 26.3, longest_ms: 41.7 }),
             ..PerfView::default()
         };
-        assert_eq!(v.size(), Size::new(280.0, 119.0));
+        assert_eq!(v.size(), Size::new(280.0, 92.0));
         check_size(&v, 1.23);
         v.frame_generation = Some(FrameGeneration { backend: "DLSS".into(), ratio: 2.0, fps: 124.0 });
-        assert_eq!(v.size(), Size::new(280.0, 119.0));
+        assert_eq!(v.size(), Size::new(280.0, 92.0));
         v.limiter = Some(Limiter {
-            headline: "VRAM nearly full".into(), figure: None, tip: Some("Lower texture quality".into()), urgent: true,
+            headline: "VRAM nearly full".into(), figure: None, urgent: true,
         });
-        assert!(v.size().height > 119.0);
+        assert!(v.size().height > 92.0);
         check_size(&v, 0.82);
         v.full = Some(Box::default());
         let sparse = Layout::new(&v);
@@ -183,15 +180,15 @@ mod tests {
                     backend: "DLSS".into(), ratio, fps: 62.0 * ratio,
                 });
                 let layout = Layout::new(&v);
-                assert_eq!(layout.size, Size::new(280.0, 180.0));
+                assert_eq!(layout.size, Size::new(280.0, 153.0));
                 let (r, Block::Graph(_)) = layout.blocks.last().unwrap() else { panic!() };
-                assert_eq!((r.x, r.y, r.width, r.height), (0.0, 117.0, 280.0, 63.0));
+                assert_eq!((r.x, r.y, r.width, r.height), (0.0, 90.0, 280.0, 63.0));
                 let picture = v.draw(&Theme::DARK, 1.0);
                 assert!(!picture.span(picture.height - 1).contains(&0));
             }
         }
         v.limiter = Some(Limiter {
-            headline: "VRAM nearly full".into(), figure: None, tip: None, urgent: true,
+            headline: "VRAM nearly full".into(), figure: None, urgent: true,
         });
         let layout = Layout::new(&v);
         let [.., (strip, Block::Limiter { .. }), (graph, Block::Graph(_))] = layout.blocks.as_slice() else { panic!() };
@@ -211,17 +208,17 @@ mod tests {
         };
         let layout = Layout::new(&v);
         assert!(matches!(layout.blocks.as_slice(), [
-            (_, Block::Header(_)), (_, Block::Rate { displayed: 1248.0, real: Some(312.0) }),
+            (_, Block::Rate { displayed: 1248.0, real: Some(312.0) }), (_, Block::Logo),
             (_, Block::Resolution(None, Some(_))), (_, Block::Graph(_)),
         ]));
         check_size(&v, 11.0 / 13.5);
         v.frame_generation = None;
         assert!(matches!(Layout::new(&v).blocks.as_slice(), [
-            (_, Block::Header(_)), (_, Block::Rate { displayed: 312.0, real: None }), (_, Block::Graph(_)),
+            (_, Block::Rate { displayed: 312.0, real: None }), (_, Block::Logo), (_, Block::Graph(_)),
         ]));
         v.full = Some(Box::default());
         let full = Layout::new(&v);
-        assert!(matches!(&full.blocks[2], (r, Block::Graph(_)) if r.height == 105.0 && r.y == 89.0));
+        assert!(matches!(&full.blocks[2], (r, Block::Graph(_)) if r.height == 105.0 && r.y == 62.0));
     }
 
     #[test]
@@ -247,13 +244,12 @@ mod tests {
     fn extremes_and_long_text_render() {
         let long = "A very long name × ".repeat(20);
         let v = PerfView {
-            version: long.clone(),
             fps: Some(f32::MAX),
             frame_ms: Some(f32::INFINITY),
             frame_generation: Some(FrameGeneration { backend: long.clone(), ratio: 4.0, fps: 9999.0 }),
             render: Some(([u32::MAX; 2], [u32::MAX; 2])),
             lows: Some(Lows { one_percent_ms: 0.0, tenth_percent_ms: f32::NAN, longest_ms: f32::MAX }),
-            limiter: Some(Limiter { headline: long.clone(), figure: None, tip: Some(long.clone()), urgent: true }),
+            limiter: Some(Limiter { headline: long.clone(), figure: None, urgent: true }),
             frames_ms: vec![5.0, 5.0, f32::MAX, 500.0, f32::NAN, -1.0, f32::INFINITY],
             full: Some(Box::new(Full {
                 gpu_percent: Some(f32::NAN),

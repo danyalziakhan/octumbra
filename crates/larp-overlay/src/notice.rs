@@ -154,7 +154,6 @@ fn limiter(limit: &Limiter, most: f32) -> Layout<'_> {
     for (part, style, tone) in [
         (Some(limit.headline.as_str()), TextStyle::new(Face::Bold, 14.5), title),
         (limit.figure.as_deref(), BODY, Tone::Muted),
-        (limit.tip.as_deref(), BODY, Tone::Muted),
     ] {
         let Some(part) = part.filter(|s| !s.is_empty()) else { continue };
         if !layout.lines.is_empty() {
@@ -227,7 +226,7 @@ mod tests {
     fn warning_moves_hints_below_wrapped_text() {
         let notice = Notice::Warning {
             headline: "VRAM nearly full".into(),
-            detail: "FPS drops, stutters and blurry textures are likely. Lower the texture quality.".into(),
+            detail: "FPS drops, stutters and blurry textures are likely.".into(),
             keys: vec![
                 KeyHint { keys: vec!["F10".into()], action: "Settings".into() },
                 KeyHint { keys: vec!["F11".into()], action: "Dismiss".into() },
@@ -251,19 +250,17 @@ mod tests {
     }
 
     #[test]
-    fn limiter_keeps_the_figure_and_cuts_the_tip_on_one_line() {
+    fn limiter_cuts_the_figure_on_one_line() {
         let notice = Notice::Limiter(Limiter {
             headline: "GPU is the limit".into(),
             figure: Some("97% busy".into()),
-            tip: Some("Turn on frame generation or lower the upscaling mode".into()),
             urgent: false,
         });
-        let narrow = notice.layout(300.0);
+        let narrow = notice.layout(180.0);
         assert_eq!(narrow.size.height, notice.size(1280.0).height);
-        assert_eq!(narrow.lines[1].text, "97% busy");
-        assert!(narrow.lines[2].text.ends_with('…'));
-        assert!(narrow.size.width <= 300.0);
-        check_picture(&notice, 300.0);
+        assert!(narrow.lines[1].text.ends_with('…'));
+        assert!(narrow.size.width <= 180.0);
+        check_picture(&notice, 180.0);
     }
 
     #[test]

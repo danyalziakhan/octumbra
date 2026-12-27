@@ -11,6 +11,7 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 
 - **Close textures stay sharp when video memory runs out.** VODKA 0.9.2 also blurs things right in front of you when the card is full. Octumbra takes detail from distant textures first. You can set each of five distances yourself.
 - **Cleaner reflections with Ray Reconstruction.** Reflections could be built from the ray data of an older frame. Each view now keeps its own. Bright lamps keep their light in water and glass.
+- **Fewer white specks on worn floors and seats.** A bright ray could stay in the reflections as a speck for several frames. It is now averaged with the same surface around it. Faint specks can remain.
 - **Smoother ray-traced lamp shadows.** The filter never blurs wider than we measured in the game, so there is less grain and contact shadows stay sharp.
 - **Steadier light in dark corners,** as an option. Dotted patches flicker less, and light still follows a moving shadow.
 - **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list. Settings and levels that change nothing are gone from the menus.
@@ -63,7 +64,7 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **Sanjxz**: ray tracing and reflection fixes, one of them after work by **gamingwithhomie** and **ZakME**.
   - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
 - **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, a fix for shaders that could read a neighboring pixel's data, and the fix for stains on the wrong object. **ssobii2** found with it that a clear could erase the settings of the light probes.
-- **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card.
+- **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections.
 - **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections. LITH also found the cause of the dotted patches in dark corners.
 - **[VIrage](https://github.com/VIrage-bench/VIrage)** is the benchmark that the launcher downloads.
 

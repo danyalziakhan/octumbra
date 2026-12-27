@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::host::Stage;
-use crate::rrraw::state::{Refusal, SiblingResult, Token};
+use crate::rrraw::state::{BOUNCED_LIGHT, Refusal, SiblingResult, Token};
 
 const KEEP_SLOTS: usize = 4;
 
@@ -59,14 +59,19 @@ pub(crate) fn program_of(stage: &Stage) -> Option<u64> {
 }
 
 impl RawSibling {
-    /// The raw form of the compute program `stage` runs, where it is one of the five and this boot asked for them.
+    /// The raw form of the compute program `stage` runs, where it is one of the five or the bounced light and this boot asked for them.
     pub(crate) fn of(stage: &Stage, root: &ID3D12RootSignature) -> Option<Box<Self>> {
         if !crate::rrraw::state::preparing() {
             return None;
         }
-        let program = program_of(stage).filter(|&hash| larp_shader::emit::rr_raw(hash))?;
+        let program = program_of(stage).filter(|&hash| hash == BOUNCED_LIGHT || larp_shader::emit::rr_raw(hash))?;
         let device = crate::host::host()?.device.clone().into();
         let sibling = Self { program, device, made: KeepSlots::new() };
+        if program == BOUNCED_LIGHT {
+            // Without it a raw frame still stands, so the ledger of the five hears nothing.
+            sibling.made.fill(0, || bounced_light(stage, &sibling.device, root));
+            return Some(Box::new(sibling));
+        }
         sibling.make(stage, root, crate::rrraw::state::boot_keep());
         Some(Box::new(sibling))
     }
@@ -123,6 +128,23 @@ fn abi_difference(a: &larp_shader::emit::HostShader, b: &larp_shader::emit::Host
 /// After vodka-reflection-fixes (GPL-3.0-or-later).
 fn keeps_title_code(program: Option<u64>) -> bool {
     program == Some(crate::rrraw::state::MATERIAL)
+}
+
+/// The raw form that goes with the code `shader` runs. That code is in the sheddable slot, `host.dxil` is empty by now.
+pub(super) fn bounced_light_form(shader: &super::Shader, lean: bool) -> Option<&'static [u8]> {
+    crate::shader_replace::raw_bounced_light(&shader.dxil_bytes_for(false, false, lean)?)
+}
+
+fn bounced_light(stage: &Stage, device: &ID3D12Device, root: &ID3D12RootSignature) -> Result<ID3D12PipelineState, Refusal> {
+    let hash = &stage.shader.hash;
+    let form = (!stage.fallback).then(|| bounced_light_form(&stage.shader, stage.lean)).flatten();
+    let Some(code) = form else {
+        tracing::warn!(%hash, "rr raw: old rays stay as specks, the shader folder has another file");
+        return Err(Refusal::BoundOther);
+    };
+    let pso = pipeline(device, root, hash, 0, code)?;
+    tracing::info!(%hash, "rr raw: old rays are averaged in the reflection history");
+    Ok(pso)
 }
 
 fn made(
@@ -213,5 +235,48 @@ mod tests {
             assert_eq!(keeps_title_code(Some(program)), program == MATERIAL, "{program:016x}");
         }
         assert!(!keeps_title_code(None));
+    }
+
+    #[test]
+    fn the_raw_bounced_light_is_found_from_a_shader_as_the_game_holds_it() {
+        let host = larp_shader::emit::HostShader {
+            stage: larp_shader::HwStage::Cs,
+            dxil: Vec::new(),
+            user_data: Vec::new(),
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: Vec::new(),
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            root_indexed_views: Vec::new(),
+            half_views: Vec::new(),
+            half_accesses: 0,
+            lds_meetings: [0; 2],
+            constant_reads: Vec::new(),
+            slot_views: Vec::new(),
+            promoted_cbvs: Vec::new(),
+            promoted_srvs: Vec::new(),
+            promoted_table_srvs: Vec::new(),
+            promoted_bundle: 0,
+            promoted_samplers: Vec::new(),
+            promoted_table_uavs: Vec::new(),
+            raw_uav_shift_base: 0,
+            packed_shifts: false,
+        };
+        let steady = include_bytes!("../../../../shaders/forms/34fb51b8a0312e82.compute.dxil");
+        let raw = include_bytes!("../../../../shaders/forms/34fb51b8a0312e82.raw-steady.compute.dxil");
+        for (code, form) in [(&steady[..], Some(&raw[..])), (&[0; 32][..], None)] {
+            let translated = super::super::Translated {
+                host: host.clone(), used: Vec::new(), stores: false, stores_by_address: false, stores_images: false,
+                threads: None, replaced: true, dxil: std::sync::Mutex::new(Some(code.into())), plan: OnceLock::new(),
+            };
+            let shader = super::super::Shader {
+                stage: "compute", hash: "34fb51b8a0312e82".into(), cull: false, container: vec![1],
+                builder_spilled: OnceLock::new(), translated: Some(translated).into(), compile_started: Default::default(),
+                unreplaced: OnceLock::new(), quad: OnceLock::new(),
+            };
+            assert!(shader.translated().unwrap().host.dxil.is_empty());
+            assert_eq!(bounced_light_form(&shader, false), form);
+        }
     }
 }

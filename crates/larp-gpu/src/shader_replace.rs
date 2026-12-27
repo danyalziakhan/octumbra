@@ -467,6 +467,22 @@ pub fn ask_steady_bounced_light(on: bool) {
     FORMS[1].asked.store(on, Relaxed);
 }
 
+/// The form of the bounced light for raw reflections, and the one with `steady_bounced_light`.
+static RAW_BOUNCED_LIGHT: [&[u8]; 2] = [
+    include_bytes!("../../../shaders/forms/34fb51b8a0312e82.raw.compute.dxil"),
+    include_bytes!("../../../shaders/forms/34fb51b8a0312e82.raw-steady.compute.dxil"),
+];
+
+/// What stands in for `code` in raw frames. None where `code` is a player's own file.
+pub(crate) fn raw_bounced_light(code: &[u8]) -> Option<&'static [u8]> {
+    let digest = code.get(4..20)?;
+    if digest == FORMS[1].bundled {
+        Some(RAW_BOUNCED_LIGHT[0])
+    } else {
+        (digest == &FORMS[1].bytes[4..20]).then_some(RAW_BOUNCED_LIGHT[1])
+    }
+}
+
 impl Form {
     fn wanted(&self, variable: Option<&str>) -> bool {
         match variable.map(|value| value.trim().to_ascii_lowercase()).as_deref() {
@@ -1939,6 +1955,8 @@ mod tests {
             include_str!("../../../shaders/replace/b1eb5db361c10621.compute.hlsl"),
             include_str!("../../../shaders/replace/shadow_atlas_byte.hlsli"),
             include_str!("../../../shaders/forms/34fb51b8a0312e82.compute.hlsl"),
+            include_str!("../../../shaders/forms/34fb51b8a0312e82.raw.compute.hlsl"),
+            include_str!("../../../shaders/forms/34fb51b8a0312e82.raw-steady.compute.hlsl"),
             include_str!("../../../shaders/replace/34fb51b8a0312e82.compute.hlsl"),
         ] {
             hash.update(source.replace("\r\n", "\n").as_bytes());
@@ -1946,7 +1964,23 @@ mod tests {
         for form in &super::FORMS {
             hash.update(form.bytes);
         }
-        assert_eq!(hash.finalize().to_hex().as_str(), "2e702da5bc2595a4b48ca773624935461667f7792b270410608573818f03d283");
+        for code in super::RAW_BOUNCED_LIGHT {
+            hash.update(code);
+        }
+        assert_eq!(hash.finalize().to_hex().as_str(), "a59637adc0341a7af4e272018f471d352b25d1b32d25bebad25d663d47106158");
+    }
+
+    #[test]
+    fn raw_bounced_light_follows_the_form_in_use_and_leaves_a_players_file() {
+        let mut bundled = vec![0; 32];
+        bundled[4..20].copy_from_slice(&super::FORMS[1].bundled);
+        let [plain, steady] = super::RAW_BOUNCED_LIGHT;
+        assert_ne!(plain, steady);
+        assert_eq!(super::raw_bounced_light(&bundled), Some(plain));
+        assert_eq!(super::raw_bounced_light(super::FORMS[1].bytes), Some(steady));
+        bundled[4] ^= 1;
+        assert_eq!(super::raw_bounced_light(&bundled), None);
+        assert_eq!(super::raw_bounced_light(&[]), None);
     }
 
     #[test]

@@ -10552,7 +10552,10 @@ impl State {
         use crate::rrraw::state::{self, Token};
         let Some(program) = p.raw_program().filter(|&program| state::role_of(program).is_some()) else {
             self.raw_binding = None;
-            return Token::STOCK;
+            return match p.raw_program() {
+                Some(state::BOUNCED_LIGHT) => state::boot_frame().map_or(Token::STOCK, |frame| frame.token),
+                _ => Token::STOCK,
+            };
         };
         let boot = state::boot_frame();
         let token = if state::program_bit(program) == 0 {

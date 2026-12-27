@@ -13,7 +13,7 @@ foreach ($form in Get-ChildItem "$root\shaders\forms\*.hlsl") {
     & $dxc @flags $form.FullName -Fo $to
     if ($LASTEXITCODE) { throw "$($form.Name) did not compile" }
     $base = Join-Path ([IO.Path]::GetTempPath()) "$($form.BaseName).base.dxil"
-    & $dxc @flags "$root\shaders\replace\$($form.Name)" -Fo $base
+    & $dxc @flags "$root\shaders\replace\$($form.Name -replace '\.raw(-steady)?\.', '.')" -Fo $base
     if ($LASTEXITCODE) { throw "The bundled $($form.Name) did not compile" }
     $digest = [Convert]::ToHexString([IO.File]::ReadAllBytes($base)[4..19]).ToLower()
     Remove-Item $base

@@ -62,6 +62,9 @@ pub enum Role {
     Sibling,
 }
 
+/// Accumulates the bounced light. Not one of the programs a raw frame is judged by.
+pub const BOUNCED_LIGHT: u64 = 0x34fb_51b8_a031_2e82;
+
 pub fn role_in(program: u64, stock_only: &[u64]) -> Option<Role> {
     if stock_only.contains(&program) {
         return Some(Role::StockOnly);

@@ -223,6 +223,45 @@ bool steady_history(int2 pix, int2 prevPix, int2 size, float linearZ, float2 cam
 }
 #endif
 
+#ifdef RAW_REFLECTIONS
+// The history of a pixel without a ray is last frame's picture. The title has filtered its rays by then, raw reflections have not.
+// So an old pixel that held a ray counts with the mean of the surface around it. One without a ray keeps its own value.
+// The mean uses the title's brightness weight. A plain one spreads a single ray from a bright lamp over its neighbors.
+// Darner drops the old rays here, which also loses their light.
+float3 raw_history(float2 corner, float2 texel, float4 w, bool4 ray, float4 gR, float4 gG, float4 gB,
+    float linearZ, float3 N, uint surfaceClass, float scale)
+{
+    float3 sum = 0.0f;
+    float weight = 0.0f;
+    [unroll] for (int n = 0; n < 4; n++)
+    {
+        float2 uv = corner + (float2(n % 2, n / 2) * 2.0f - 1.0f) * texel;
+        float4 depth = abs(prevDepthTex.GatherRed(s0, uv));
+        float4 ex = mad(prevNormTex.GatherRed(s0, uv), 2.0f, -1.0f);
+        float4 ey = mad(prevNormTex.GatherGreen(s0, uv), 2.0f, -1.0f);
+        uint4 meta = asuint(prevMetaTex.GatherRed(s0, uv));
+        float4 r = prevSpecTex.GatherRed(s0, uv);
+        float4 g = prevSpecTex.GatherGreen(s0, uv);
+        float4 b = prevSpecTex.GatherBlue(s0, uv);
+
+        float4 nz = 1.0f - abs(ex) - abs(ey);
+        float4 t = saturate(-nz);
+        float4 ox = ex + select(ex >= 0.0f, -t, t);
+        float4 oy = ey + select(ey >= 0.0f, -t, t);
+        float4 facing = (ox * N.x + oy * N.y + nz * N.z) * rsqrt(ox * ox + oy * oy + nz * nz);
+        float4 toned = 1.0f + scale * (r * LUMA_WEIGHTS.x + g * LUMA_WEIGHTS.y + b * LUMA_WEIGHTS.z);
+        bool4 use = and(and(and(abs(depth - linearZ) < 0.05f * linearZ, (meta >> 6u) == surfaceClass), facing > 0.9f), and(min(r, min(g, b)) >= 0.0f, isfinite(toned)));
+        float4 k = select(use, rcp(toned), 0.0f);
+        sum += float3(dot(select(use, r, 0.0f), k), dot(select(use, g, 0.0f), k), dot(select(use, b, 0.0f), k));
+        weight += dot(k, 1.0f);
+    }
+    if (weight == 0.0f)
+        return weighted_gather_rgb(w, gR, gG, gB);
+    float3 mean = sum / weight;
+    return weighted_gather_rgb(w, select(ray, mean.x, gR), select(ray, mean.y, gG), select(ray, mean.z, gB));
+}
+#endif
+
 [WaveSize(32)]
 [numthreads(8, 4, 1)]
 void main(uint3 dtid : SV_DispatchThreadID)
@@ -345,6 +384,9 @@ void main(uint3 dtid : SV_DispatchThreadID)
     int    effHistCount = 1;
     float  negMaxPrevDepth = asfloat(0x80000000u);
     float  prevExp = 0.0f;
+#ifdef RAW_REFLECTIONS
+    bool4  prevWasRay = false;
+#endif
 
     bool reprojInBounds = (enableReproj != 0u) &
         (abs(mad(prevUV.x, 2.0f, -1.0f)) < 1.0f) &
@@ -352,7 +394,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
     if (reprojInBounds)
     {
-        float4 gPrevDepth = abs(prevDepthTex.GatherRed(s0, gatherUV));
+        float4 gPrevDepth = prevDepthTex.GatherRed(s0, gatherUV);
+#ifdef RAW_REFLECTIONS
+        // Positive where the pixel held a ray.
+        prevWasRay = gPrevDepth > 0.0f;
+#endif
+        gPrevDepth = abs(gPrevDepth);
         float4 gPrevNormX = prevNormTex.GatherRed(s0, gatherUV);
         float4 gPrevNormY = prevNormTex.GatherGreen(s0, gatherUV);
         uint4  gPrevMeta  = asuint(prevMetaTex.GatherRed(s0, gatherUV));
@@ -587,7 +634,13 @@ void main(uint3 dtid : SV_DispatchThreadID)
             float4 gSpecR = prevSpecTex.GatherRed(s1, gatherUV);
             float4 gSpecG = prevSpecTex.GatherGreen(s1, gatherUV);
             float4 gSpecB = prevSpecTex.GatherBlue(s1, gatherUV);
-            float3 prevSpec = weighted_gather_rgb(reprojW, gSpecR, gSpecG, gSpecB) * prevExp;
+            float3 prevSpec = weighted_gather_rgb(reprojW, gSpecR, gSpecG, gSpecB);
+#ifdef RAW_REFLECTIONS
+            [branch] if (any(and(prevWasRay, reprojW > 0.0f)))
+                prevSpec = raw_history(gatherUV, screenParams.zw, reprojW, prevWasRay, gSpecR, gSpecG, gSpecB,
+                    linearZ, N, surfaceClass, tonemapScale * prevExp);
+#endif
+            prevSpec *= prevExp;
             float3 tmPrevSpec = tonemap_fwd(prevSpec, tonemapScale);
             tmSpec = lerp(tmSpec, tmPrevSpec, (blendFactor * specHistFactor) * viewAlign);
         }

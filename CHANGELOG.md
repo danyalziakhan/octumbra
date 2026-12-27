@@ -92,6 +92,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 - One unreadable line in `bindings.ini` no longer blocks every change made in the game. (Vodka Continued `1059d8d`, @rodziggy)
 - Text input for Chinese, Japanese or Korean no longer opens over the game. (Vodka Continued `9c23353`, @rodziggy)
+- Keys on the map act where the mouse points. (Vodka Continued `eddcb41`, @zDiazG)
 
 ## Platform
 

@@ -459,7 +459,7 @@ function renderKeybindsTab(bindingsOnly = true): string {
         <div class="setting-row" data-row-key="aimSensitivity">
           <div class="setting-info">
             <div class="setting-label-row"><label class="setting-label" id="kb-label-aimSensitivity" for="kb-range-aimSensitivity">Aim sensitivity</label></div>
-            <p class="setting-desc">Mouse aim speed when Native 1:1 Aim is on.</p>
+            <p class="setting-desc">Mouse aim speed when Raw mouse aim is on.</p>
           </div>
           <div class="setting-control-cell">
             <div class="kb-sens-control">
@@ -474,7 +474,7 @@ function renderKeybindsTab(bindingsOnly = true): string {
         <div class="setting-row" data-row-key="sensitivity">
           <div class="setting-info">
             <div class="setting-label-row"><label class="setting-label" id="kb-label-sensitivity" for="kb-range-sensitivity">Weapon wheel sensitivity</label></div>
-            <p class="setting-desc">Mouse look speed in menus, weapon wheel, or when Native Aim is off.</p>
+            <p class="setting-desc">Mouse look speed in menus, weapon wheel, or when Raw mouse aim is off.</p>
           </div>
           <div class="setting-control-cell">
             <div class="kb-sens-control">

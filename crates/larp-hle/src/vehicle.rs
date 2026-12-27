@@ -217,21 +217,26 @@ pub fn set_keyboard_driving(on: bool) {
     }
 }
 
-/// Installs vehicle seat + auto-center support when MnK (`bindings.ini`) is on
-/// and the image is build 1.0.2.1 (`blake3_hex`). Call before the title runs.
+/// Lets the seat be read when the image is build 1.0.2.1 (`blake3_hex`). Installs
+/// auto-center support when MnK (`bindings.ini`) is on, or is off with
+/// `VehicleAutoCenter = off`. Call before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
-    let Some(cfg) = crate::modules::gameinput::mnk::vehicle_settings() else {
-        return;
-    };
+    let cfg = crate::modules::gameinput::mnk::vehicle_settings();
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
-        tracing::warn!(
-            "vehicle controls: not for this build, keyboard driving and auto-center stay off"
-        );
+        if cfg.is_some() {
+            tracing::warn!(
+                "vehicle controls: not for this build, keyboard driving and auto-center stay off"
+            );
+        }
         return;
     }
-    // Always record `BASE` and install the auto-center hook when `bindings.ini` is
-    // active so `KeyboardDriving` and `VehicleAutoCenter` toggle 100% live in F10.
+    // Without a hook too: a controller's buttons for each kind of vehicle need the seat.
     BASE.store(base, Ordering::Release);
+    let Some(cfg) = cfg else {
+        return;
+    };
+    // Always install the auto-center hook when `bindings.ini` is active so
+    // `KeyboardDriving` and `VehicleAutoCenter` toggle 100% live in F10.
     AUTO_CENTER_MODE.store(cfg.auto_center as u8, Ordering::Release);
     if cfg.keyboard_driving {
         KEYBOARD_DRIVING.store(true, Ordering::Relaxed);
@@ -677,6 +682,21 @@ unsafe fn seat_in(base: usize) -> Option<(Seat, Option<u32>, bool)> {
             }
             Some(veh) => (Seat::Passenger, vehicle_model_type(veh), false),
         })
+    }
+}
+
+/// Whether the local player is in a vehicle, as driver or passenger. `None` out
+/// of play, or when that cannot be told. A wheelchair and a drone do not count.
+///
+/// # Safety
+/// `base` is 0 or the title's image of build 1.0.2.1.
+pub(crate) unsafe fn aboard(base: usize) -> Option<bool> {
+    // SAFETY: the caller's.
+    match unsafe { seat_in(base) }? {
+        (_, _, true) | (Seat::DronePilot, ..) => Some(false),
+        // SAFETY: the caller's, and `seat_in` is `None` for 0.
+        (Seat::None, ..) => unsafe { in_vehicle(base) }.ok().filter(|aboard| !aboard),
+        _ => Some(true),
     }
 }
 
@@ -1234,6 +1254,63 @@ mod tests {
     }
 
     #[test]
+    fn the_seat_is_known_with_mouse_and_keyboard_off() {
+        // The image, the settings and the hooks are process-wide.
+        const CHILD: &str = "LARP_TEST_SEAT_WITHOUT_MNK";
+        if std::env::var_os(CHILD).is_none() {
+            let missing = std::env::temp_dir().join(format!("larp-no-bindings-{}.ini", std::process::id()));
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .env("LARP_MNK", "0")
+                .env("LARP_MNK_BINDINGS", missing)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        assert!(mnk::vehicle_settings().is_none());
+
+        // The player in a vehicle, not at its wheel.
+        let mut vehicle = vec![0u64; 32];
+        vehicle[6] = u64::from(ENTITY_TYPE_VEHICLE); // +0x30
+        let mut player = vec![0u64; 32];
+        player[6] = u64::from(ENTITY_TYPE_PED);
+        player[0x98 / 8] = u64::from(0x0006_0000u32) << 32; // +0x9c
+        let mut comp = vec![0u64; 0x200];
+        comp[0x10 / 8] = u64::from(PED_IN_VEHICLE_BIT);
+        comp[0x898 / 8] = vehicle.as_ptr() as u64;
+        let stride = PED_COMP_VEHICLE + 1;
+        let mut pools = vec![0u64; stride * 2];
+        pools[PED_COMP_VEHICLE * 2] = comp.as_ptr() as u64;
+        pools[PED_COMP_VEHICLE * 2 + 1] = 0x1000;
+        let mut comp_map = vec![0xffffu16; stride];
+        comp_map[PED_COMP_VEHICLE] = 0;
+        let mut arena = vec![0u8; PED_COMP_POOLS + 16];
+        write_u64(&mut arena, LOCAL_PLAYER, player.as_ptr() as u64);
+        write_u32(&mut arena, PED_COMP_STRIDE, stride as u32);
+        write_u64(&mut arena, PED_COMP_MAP, comp_map.as_ptr() as u64);
+        write_u64(&mut arena, PED_COMP_POOLS, pools.as_ptr() as u64);
+        let base = arena.as_ptr() as usize;
+
+        install_for("0123456789abcdef", base);
+        assert_eq!(BASE.load(Ordering::Acquire), 0, "another build is never read");
+        assert_eq!(seat(), Seat::None);
+        install_for(BUILD_1_0_2_1, base);
+        assert_eq!(seat(), Seat::Passenger);
+        // Nothing the settings turn off came with it.
+        assert!(!keyboard_driving());
+        assert!(!auto_center_hook_active());
+        assert_eq!(AC_AFTER.load(Ordering::Relaxed), 0, "no hook was tried");
+        BASE.store(0, Ordering::Release);
+    }
+
+    #[test]
     fn unreadable_vehicle_data_is_not_on_foot() {
         let mut arena = vec![0u8; PED_COMP_POOLS + 16];
         let base = arena.as_ptr() as usize;
@@ -1274,14 +1351,17 @@ mod tests {
 
         // SAFETY: no player is out of play, before any vehicle data is read.
         assert!(!on_foot(0) && !on_foot(base));
+        assert_eq!(unsafe { (aboard(0), aboard(base)) }, (None, None));
         write_u64(&mut arena, LOCAL_PLAYER, player.as_ptr() as u64);
         assert_eq!(check(&arena), unknown(Check::Tables), "no tables");
+        assert_eq!(unsafe { aboard(base) }, None, "unreadable is not on foot");
         write_u32(&mut arena, PED_COMP_STRIDE, stride as u32);
         write_u64(&mut arena, PED_COMP_MAP, comp_map.as_ptr() as u64);
         assert_eq!(check(&arena), unknown(Check::Tables), "no pools");
         write_u64(&mut arena, PED_COMP_POOLS, pools.as_ptr() as u64);
         // Without the components, or with them and nothing set: on foot.
         assert_eq!(check(&arena), on_foot_now);
+        assert_eq!(unsafe { aboard(base) }, Some(false));
         comp_map[at + PED_COMP_VEHICLE] = 0;
         comp_map[at + PED_COMP_VEH_ALT] = 0;
         assert_eq!(check(&arena), on_foot_now);
@@ -1301,6 +1381,7 @@ mod tests {
             assert_eq!(check(&arena), (false, Ok(true)));
             // What keyboard driving reads stays as it was.
             assert!(unsafe { seat_in(base) }.is_some_and(|(seat, ..)| seat == Seat::Passenger));
+            assert_eq!(unsafe { aboard(base) }, Some(true));
             set(comp, at, 0);
             assert!(unsafe { seat_in(base) }.is_some_and(|(seat, ..)| seat == Seat::None));
             set(comp, flag, 0);

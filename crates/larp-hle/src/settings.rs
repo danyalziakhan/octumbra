@@ -419,7 +419,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::TextureDetail | Target::FirstPerson => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
-            "2" if s.target == Target::TextureDetail => Some(2.0),
+            "2" => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         Target::TextureSharpness => larp_gpu::parse_texture_sharpness(&text).map(f64::from),
@@ -566,7 +566,7 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::RawReflections => larp_gpu::rrraw::ask(value == Some(1.0)),
         // Read once, as the program is looked up.
         Target::SteadyBouncedLight => larp_gpu::shader_replace::ask_steady_bounced_light(value == Some(1.0)),
-        Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::FirstPerson => crate::firstperson::set(value),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
         // Read once, at the first translation.
         Target::DepthOfField => larp_gpu::shader_cache::ask_depth_of_field(value.is_none_or(|v| v >= 0.5)),

@@ -3233,6 +3233,7 @@ pub fn first_person(blake3_hex: &str, base: usize) {
     } {
         Ok(()) => {
             tracing::debug!("hook: the camera selector at title+{:#x} (first-person view, F7 or the menu)", f.rva);
+            larp_hle::firstperson::hooked(base);
             // SAFETY: same idle, hash-identified image as the selector above.
             unsafe { crate::first_person_fov::install(blake3_hex, base) };
         }

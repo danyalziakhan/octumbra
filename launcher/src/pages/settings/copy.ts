@@ -289,7 +289,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   skipIntro: { label: 'Skip intro videos' },
   first_person: {
     label: 'First-person view',
-    description: 'Plays on foot and in vehicles from first person. F7 switches views in game.',
+    description: 'Shows the character’s view everywhere, or only while you are in a vehicle. F7 turns it off and on.',
   },
   first_person_fov: { label: 'First-person field of view' },
   steadierSound: {

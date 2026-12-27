@@ -75,7 +75,7 @@ test('the camera hint advertises F7 only while it switches views', () => {
   const app = launcher(undefined, {})
   Object.assign(app, {
     config: { launch: {} }, icons: {}, esc: String, parentOf, percentageKeys,
-    displayChoice: app.settingValue, isTitleModified: () => false, renderSwitch: () => '',
+    displayChoice: app.settingValue, isTitleModified: () => false, renderSegmentedHtml: () => '',
   })
   const render = () => app.renderTitleSettingRow({ key: 'first_person', label: 'First-person view' })
   assert.match(render(), /F7/)
@@ -86,6 +86,15 @@ test('the camera hint advertises F7 only while it switches views', () => {
 })
 
 const intel = { vendorId: 0x8086 }, amd = { vendorId: 0x1002 }, nvidia = { vendorId: 0x10de }
+
+test('the field of view can be set for either first-person choice', () => {
+  const app = launcher(nvidia, {})
+  app.config = { launch: {} }
+  for (const [value, disabled] of [[undefined, true], ['off', true], ['on', false], ['vehicles', false]]) {
+    app.values = value ? { first_person: value } : {}
+    assert.equal(app.getFieldDimState('first_person_fov').disabled, disabled, String(value))
+  }
+})
 
 test('DLSS model selectors follow RR without losing the SR fallback', () => {
   const app = launcher(nvidia, { upscaler: 'dlss', ray_reconstruction: 'on' })

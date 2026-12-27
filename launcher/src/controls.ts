@@ -770,7 +770,7 @@ export const advancedOverrideFields: string[] = ['mfgUnlocker', 'ultimateEdition
 export const friendlyDescriptions: Record<string, string> = {
   perf_overlay: 'Show the performance overlay when the game starts.',
   perf_alerts: 'Only problems warns when memory or shader compilation slows the game. Always shows what limits FPS. F11 dismisses a warning.',
-  first_person: 'First-person camera on foot and in vehicles. Press F7 to toggle.',
+  first_person: 'Shows the character’s view everywhere, or only while you are in a vehicle. F7 turns it off and on.',
   faster_startup: 'Skips the camera flight between loading a save and playing.',
   map_zoom_out: 'How much farther the pause menu map zooms out. 1x is the game’s own limit.',
   map_zoom_in: 'How much closer the pause menu map zooms in. 1x is the game’s own limit.',
@@ -861,7 +861,6 @@ export interface SegmentedOption {
 
 export const titleSwitchOff: Partial<Record<string, string>> = {
   hdr: 'off',
-  first_person: 'off',
   ray_reconstruction: 'off',
   raw_reflections: 'off',
   neural_rendering: 'off',
@@ -885,6 +884,11 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   display_mode: [
     { value: 'borderless', label: 'Borderless', matches: ['default', 'borderless'] },
     { value: 'windowed', label: 'Windowed' },
+  ],
+  first_person: [
+    { value: 'off', label: 'Off', matches: ['default', 'off'] },
+    { value: 'on', label: 'Everywhere' },
+    { value: 'vehicles', label: 'In vehicles' },
   ],
   frame_rate: [
     { value: '20', label: '20' },

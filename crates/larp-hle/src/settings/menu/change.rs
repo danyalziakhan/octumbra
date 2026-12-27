@@ -485,7 +485,8 @@ fn commit(s: &mut State, item: Item, index: Pick) {
 
 pub(super) fn first_person(s: &mut State) {
     if let Some(i) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson) {
-        change(s, i, Some(usize::from(!crate::firstperson::on())));
+        let view = f64::from(crate::firstperson::toggled() as u8);
+        change(s, i, s.opts[i].def.choices.iter().position(|c| c.value == view));
     }
 }
 

@@ -79,6 +79,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - The engine tweaks are now listed directly in **Advanced**, in the same groups in the launcher and F10. The search finds them too.
 - **Ray-traced sun shadows** now says that it needs a restart.
 - **Motion blur strength** and **Motion blur limit** are now next to Motion blur.
+- Added **In vehicles** to **First-person view**. You see through the character's eyes while in a vehicle, also as a passenger, and from outside on foot. F7 turns the chosen view off and on. It does not need mouse and keyboard support, and a pause does not change the view. (Vodka Continued `abb7701`, @ClemEsBot1)
 
 ## Launcher
 

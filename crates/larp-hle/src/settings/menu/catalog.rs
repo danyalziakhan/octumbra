@@ -564,7 +564,7 @@ options! {
     }
     CAMERA("Camera") {
         "first_person" => row("First-person view",
-            "Shows your character's view on foot and in vehicles. \
+            "Shows your character's view everywhere, or only while you are in a vehicle. \
              Requires game version 1.0.2.1."),
         "first_person_fov" => row("First-person field of view",
             "How wide the view is, measured horizontally at 16:9. Zoom still works.")
@@ -728,6 +728,8 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("panel_position", "bottom-left") => "Bottom left",
         ("panel_position", "bottom-right") => "Bottom right",
         ("upscaler", "off") => "TAAU",
+        ("first_person", "on") => "Everywhere",
+        ("first_person", "vehicles") => "In vehicles",
         ("upscaler_sharpening", "1") => "1.0",
         ("texture_cut", _) => return capital(text).into(),
         (key, "standard") if key.starts_with("texture_cut_") => "Cut",
@@ -1047,6 +1049,7 @@ mod tests {
         assert_eq!(steps("texture_detail"), ["Quarter", "Half", "Full"]);
         assert_eq!(steps("texture_cut"), ["Protect near", "Cut all", "Custom"]);
         assert_eq!(steps("texture_sharpness"), ["Off", "Soft", "Sharp"]);
+        assert_eq!(steps("first_person"), ["Off", "Everywhere", "In vehicles"]);
         assert_eq!(steps("upscaler_mode"), [
             "Ultra performance", "Performance", "Balanced", "Quality", "Ultra quality", "Native",
         ]);

@@ -358,7 +358,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key.startsWith('texture_cut_') && settingValue('texture_cut') !== 'custom') {
     return { disabled: true, offHint: `Set When VRAM runs short to Custom first.` }
   }
-  if (key === 'first_person_fov' && settingValue('first_person') !== 'on') {
+  if (key === 'first_person_fov' && ['default', 'off'].includes(settingValue('first_person'))) {
     return { disabled: true, offHint: `Turn on First-person view first.` }
   }
   if (!state.config.launch.dsTriggers && ownTriggers.includes(key)) {
@@ -695,7 +695,7 @@ function renderTitleSettingRow(def: Definition): string {
   // An enabled row can carry a hint too, such as a saved preference that is paused.
   const desc = dim.offHint ? dim.offHint
     : def.key === 'first_person' && (settingValue('first_person_key') === 'off' || settingValue('panel_key') === 'f7')
-      ? 'Switches between first-person and third-person camera views.'
+      ? 'Shows the character’s view everywhere, or only while you are in a vehicle.'
     : def.key === 'upscaler_mode' && isSeriesS() && !nativeAvailable()
       ? 'Series S DLAA requires DLSS and a resolution up to 2560×1440.'
       : friendlyDescriptions[def.key] ?? (def.advanced && !def.key.startsWith('tex_lod_') ? '' : def.description)

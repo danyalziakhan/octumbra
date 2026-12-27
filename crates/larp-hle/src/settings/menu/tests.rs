@@ -677,6 +677,16 @@ fn pad_settings_and_f7_still_work_without_mouse_and_keyboard() {
         assert_eq!(crate::firstperson::on(), on);
         assert!(!poll(&mut s, 0, false, &[]));
     }
+    // F7 brings back the view that was chosen, also when a menu chose it.
+    let first_person = |s: &State| option(s, "first_person").unwrap().written();
+    let i = s.opts.iter().position(|o| o.def.key == "first_person").unwrap();
+    change(&mut s, i, Some(2));
+    for value in [0.0, 2.0] {
+        assert!(!poll(&mut s, FIRST_PERSON, true, &[]));
+        assert_eq!(first_person(&s), Some(value));
+        assert!(!poll(&mut s, 0, false, &[]));
+    }
+    assert!(std::fs::read_to_string(&s.path).unwrap().contains("first_person = vehicles"));
     assert!(std::fs::read_to_string(&s.path).unwrap().contains("; keep"));
     std::fs::remove_file(s.path).unwrap();
 }
@@ -1304,7 +1314,7 @@ fn a_setting_that_only_appeared_is_not_edited_when_the_change_before_it_is_not_s
     s.path = parent.join("settings.ini"); // A file as its parent: no save succeeds.
     let (switch, fov) = (Item::Option("first_person"), Item::Option("first_person_fov"));
     select(&mut s, Tab::Game, switch);
-    press(&mut s, CONFIRM);
+    press(&mut s, RIGHT);
     let i = s.menu.items.iter().position(|&i| i == Some(fov)).unwrap();
     let view = s.menu.shown.as_ref().unwrap();
     let at = (0..640).map(|y| Point::new(560.0, y as f32))

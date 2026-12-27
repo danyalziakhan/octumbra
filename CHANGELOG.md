@@ -88,7 +88,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Controllers, keyboard and mouse
 
 - Keys on the map act where the mouse points. (Vodka Continued `eddcb41`, @zDiazG)
-- One unreadable line in `bindings.ini` no longer blocks every change made in the game. (Vodka Continued `1059d8d`, @rodziggy)
+- One unreadable line in `bindings.ini` no longer blocks every change made in the game. If you break a line while playing, F10 names it. (Vodka Continued `1059d8d`, @rodziggy)
 - Text input for Chinese, Japanese or Korean no longer opens over the game. (Vodka Continued `9c23353`, @rodziggy)
 
 ## Platform

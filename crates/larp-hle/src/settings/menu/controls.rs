@@ -351,7 +351,10 @@ fn save(id: Id, edit: impl FnOnce() -> Save) -> Result<(), String> {
     }
     edit().map(|_| ()).map_err(|error| {
         tracing::warn!(?id, %error, file = ?mnk::bindings_path(), "could not save mouse and keyboard controls");
-        "Could not save the change to bindings.ini.".to_owned()
+        match mnk::unreadable_line() {
+            Some(line) => format!("Not saved. Line {line} of bindings.ini cannot be read."),
+            None => "Could not save the change to bindings.ini.".to_owned(),
+        }
     })
 }
 

@@ -1968,6 +1968,17 @@ fn save_edit(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<PathBu
     Ok(live.path.clone())
 }
 
+/// The first line that does not read in a file that was edited while the game runs.
+/// The strict reading stays, as an editor may be halfway through a save.
+pub(crate) fn unreadable_line() -> Option<usize> {
+    let live = store()?;
+    let file = std::fs::read_to_string(&live.path).ok()?;
+    if file == *live.raw_text.lock().unwrap_or_else(|e| e.into_inner()) {
+        return None;
+    }
+    file.trim_start_matches('\u{FEFF}').lines().position(|line| decode_bindings(line).is_err()).map(|i| i + 1)
+}
+
 #[cfg(test)]
 pub(crate) fn block_binding_save(path: &Path) -> std::fs::File {
     use std::os::windows::fs::OpenOptionsExt;
@@ -4318,8 +4329,10 @@ pub(crate) mod tests {
         assert_eq!(forward(), vec![b'W']);
         let saved = "MoveUp = W\n# A = F13\nAimSensitivity = 0.0013\n";
         assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
-        std::fs::write(&path, "MoveUp = bogus\n").unwrap();
+        assert_eq!(unreadable_line(), None);
+        std::fs::write(&path, "Sprint = Shift\nMoveUp = bogus\n").unwrap();
         std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(unreadable_line(), Some(2));
         assert_eq!(forward(), vec![b'W']);
         let initial = crate::mouselook::sensitivity();
         assert!(set_aim_sensitivity(0.0014).is_err());

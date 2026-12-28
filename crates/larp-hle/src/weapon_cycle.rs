@@ -1,6 +1,5 @@
 //! Switches weapons on foot with the mouse wheel. The title takes `INPUT_NEXT_WEAPON` and
 //! `INPUT_SELECT_NEXT_WEAPON` in and does nothing with them there, so this calls its own equip function.
-//! The function and the layout are from TrueKeys in Darner, research by Night6767 (GPL-3.0-or-later).
 
 use std::sync::{Mutex, Once};
 

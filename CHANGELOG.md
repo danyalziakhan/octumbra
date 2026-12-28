@@ -55,6 +55,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 ## Trees and ground
 
+- **The area drawn in full detail stays in place while the camera stands still.** The game calculates its far corners too roughly. In our test with the game's own code they jumped by hundreds of units from frame to frame. We now solve them exactly. Plants at its edge could come and go because of this, but we have not confirmed that in the game.
 - **Fixed stains and markings of one object that could appear on the object below it,** in tiles of 8 by 8 pixels. Our version compares the whole tile at once. In our test on the graphics card it sorted 852,421 made-up tiles without an error and took no longer than before. (Tequila `54a1893c`, @recompdev; original in Darner `637c992`, @TrustNo1)
 - **Trees** on High or Ultra now keep their branches farther out. Before, trees could vanish between their last model and the flat stand-in. (larp-more-better [`8e44352`](https://github.com/larp-more-better/larp-more-better/commit/8e4435261e))
 - Fixed far trees and plants that vanished for a single frame. (larp-more-better [#571](https://github.com/larp-more-better/larp-more-better/pull/571), @manupa14)
@@ -66,6 +67,9 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
 - A changed setting no longer closes the game after the launcher has ended.
 - **A save is tried again for up to a second** when another program, such as a virus scanner, holds its files. Before, that save was lost. (Tequila `a6f7b60`, @recompdev)
+- **Five places where the game closed itself no longer do so.** It stopped when a list of objects was full, when memory was asked for too early during startup, when a mission script lacked a list, and after a few very slow frames in a row. An object that finds no place is now left out. We made all five happen with the game's own code, and it goes on with each fix.
+- **Two threads can no longer wait on the same signal.** The game keeps 40 signals and 16 locks for its threads. With more than 31 signals in use it could hand one out twice. It now marks the right one, and waits when none is free.
+- The warning about low memory now names what runs out: the Windows limit for RAM and page file together.
 - Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)
 - The game keeps running when Windows refuses a new thread. (Vodka Continued `80d95ec`, @rodziggy)
 - A save in progress is finished before a graphics failure closes the game. (Vodka Continued #208, @Selene0623; original by @iTwiixZ)
@@ -93,7 +97,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 The controller changes are not tested locally with a controller, but they are verified by automated tests.
 
-- **The mouse wheel switches weapons on foot.** The game ignores the controls that were pressed for it before. Each notch now draws the next weapon through the game's own function, and bare hands are part of the round. It does nothing while you aim. (Darner, TrueKeys research by Night6767)
+- **The mouse wheel switches weapons on foot.** The game ignores the controls that were pressed for it before. Each notch now draws the next weapon through the game's own function, and bare hands are part of the round. It does nothing while you aim.
 - **Short presses on a controller are no longer lost when a frame takes long.** The game reads a controller once a frame, so a quick press could fall in between. A button that is still held when F10 closes does not count as a new press. (Tequila `191058d`, @recompdev)
 - **PlayStation controllers are read while vibration and lights are sent.** Before, input waited for each of these reports. A report that fails is sent again. (Tequila `dbc058a`, @recompdev)
 - **Vibration in the triggers of Xbox controllers** that have it. A stop that the controller refuses is tried again, so it does not go on vibrating. (Vodka Continued `cc2caf1` and `cfd3298`, @Ibn_batutta)

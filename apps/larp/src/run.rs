@@ -347,14 +347,24 @@ pub fn run(
         tracing::info!("kind lookup guard enabled (LARP_KIND_LOOKUP_GUARD=0 turns it off)");
     }
     // On unless 0. The handler only counts; the stall observer's thread asks for what to log.
-    if std::env::var("LARP_SCRIPT_GUARD").is_ok_and(|value| value.trim() == "0") {
+    let script_guard = !std::env::var("LARP_SCRIPT_GUARD").is_ok_and(|value| value.trim() == "0");
+    if !script_guard {
         tracing::info!("script guard off");
     } else if larp_loader::enable_script_guard(&hash, image.base()) {
-        larp_hle::modules::d3d12x::notices_from(larp_loader::script_guard_notice);
         tracing::info!("script guard on");
     } else {
         tracing::info!("script guard off: not the title image it knows");
     }
+    // SAFETY: the mapped image for this hash, before any title thread starts.
+    let [objects, stall, memory, lists, placed, items, waits] =
+        unsafe { larp_loader::enable_title_stops(&hash, image.base(), script_guard) };
+    tracing::info!(objects, stall, memory, lists, placed, items, waits, "title stops answered");
+    // SAFETY: as above.
+    let corners = unsafe { larp_loader::exact_view_corners(&hash, image.base()) };
+    tracing::info!(corners, "far corners of the detail area solved in f64");
+    larp_hle::modules::d3d12x::notices_from(|| {
+        larp_loader::script_guard_notice().or_else(larp_loader::title_stops_notice)
+    });
     larp_loader::report_script_faults(&hash, image.base(), larp_gpu::list::dstorage_backlog);
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();
@@ -788,7 +798,7 @@ mod tests {
             use std::sync::atomic::{AtomicUsize, Ordering};
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!("vodka-title-{}-{nonce}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("octumbra-title-{}-{nonce}", std::process::id()));
             fs::create_dir(&dir).unwrap();
             Self(dir)
         }

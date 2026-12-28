@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -714,10 +714,29 @@ pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
     Ok(import(source, data_dir, None, None)?.message)
 }
 
+/// How long a move of the saves waits for another program that has one of them open, such as a virus scanner.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// Without the way back there would be no active saves, so it waits longer.
+const PATIENCE_BACK: Duration = Duration::from_secs(15);
+
+fn move_folder(from: &Path, to: &Path, patience: Duration) -> std::io::Result<()> {
+    // Access denied, sharing violation, lock violation.
+    const OPEN_ELSEWHERE: [i32; 3] = [5, 32, 33];
+    let start = Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.raw_os_error().is_some_and(|code| OPEN_ELSEWHERE.contains(&code)) && start.elapsed() < patience => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+}
+
 fn install_or_restore(staged: &Path, to: &Path, backup: Option<&Path>, action: &str) -> Result<()> {
-    if let Err(error) = fs::rename(staged, to) {
+    if let Err(error) = move_folder(staged, to, PATIENCE) {
         if let Some(backup) = backup {
-            fs::rename(backup, to).with_context(|| {
+            move_folder(backup, to, PATIENCE_BACK).with_context(|| {
                 format!(
                     "{action} failed ({error}). Restore your previous saves from {}",
                     backup.display()
@@ -741,6 +760,33 @@ mod tests {
     fn write(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    /// Opens a file as a virus scanner does, which keeps its folder from being moved.
+    fn hold(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap()
+    }
+
+    #[test]
+    fn a_folder_with_a_save_open_elsewhere_is_moved_once_it_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("saves"), dir.path().join("backup"));
+        write(&from.join("save"), b"original");
+        let held = hold(&from.join("save"));
+        assert!(move_folder(&from, &to, Duration::ZERO).is_err());
+        assert_eq!(fs::read(from.join("save")).unwrap(), b"original");
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        move_folder(&from, &to, PATIENCE).unwrap();
+        closer.join().unwrap();
+        assert_eq!(fs::read(to.join("save")).unwrap(), b"original");
+        // Nothing to wait for: the error comes at once.
+        let start = Instant::now();
+        assert!(move_folder(&from, &to, PATIENCE).is_err());
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     fn assert_unchanged(title: &Path) {

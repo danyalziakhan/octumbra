@@ -20,7 +20,7 @@
 //! title's `output` (`UAV`) with zero full-frame copy.
 
 use std::ffi::c_void;
-use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::sync::{Mutex, OnceLock};
 
@@ -71,7 +71,8 @@ impl Mode {
 
 /// The strength asked for, 0 (off) to 1, as an `f32`'s bits.
 static ASKED: AtomicU32 = AtomicU32::new(0);
-static TRIM_DISABLED: AtomicBool = AtomicBool::new(false);
+/// Whether the scratch texture exists. Changed only under its lock.
+static HELD: AtomicBool = AtomicBool::new(false);
 
 /// Which sharpening filter is selected (`Mode::Rcas` by default).
 static MODE: AtomicU32 = AtomicU32::new(Mode::Rcas as u32);
@@ -80,26 +81,34 @@ static MODE: AtomicU32 = AtomicU32::new(Mode::Rcas as u32);
 pub fn ask(strength: f64) {
     // Off always has zero bits, including for negative zero and values that round to zero.
     let s = if strength.is_finite() && strength > 0.0 { strength.min(1.0) as f32 } else { 0.0 };
-    if ASKED.swap(s.to_bits(), AcqRel) != 0 && s == 0.0 {
-        TRIM_DISABLED.store(true, Release);
-    }
+    ASKED.store(s.to_bits(), Release);
 }
 
 /// Retire the cache owner on present, keeping driver work out of settings
 /// callbacks. Recorded lists hold their own references (@NebulaeTUT, PR #3741).
 pub(crate) fn trim_disabled() {
-    if TRIM_DISABLED.load(Relaxed)
-        && TRIM_DISABLED.swap(false, AcqRel)
-        && let Some(Some(pass)) = PASS.get()
-    {
-        drop(take_disabled_copy(&ASKED, &pass.copy));
+    if let Some(Some(pass)) = PASS.get() {
+        let unused = || unused(f32::from_bits(ASKED.load(Acquire)), mode(), crate::dlss::upscaler());
+        drop(take_unused_copy(&HELD, &pass.copy, unused));
     }
 }
 
-fn take_disabled_copy<T>(asked: &AtomicU32, copy: &Mutex<Option<T>>) -> Option<T> {
+/// Whether nothing records into the scratch texture: FSR sharpens by itself with every filter but NIS.
+fn unused(strength: f32, mode: Mode, upscaler: u32) -> bool {
+    strength == 0.0 || (mode != Mode::Nis && upscaler == crate::dlss::FSR)
+}
+
+fn take_unused_copy<T>(held: &AtomicBool, copy: &Mutex<Option<T>>, unused: impl Fn() -> bool) -> Option<T> {
+    if !held.load(Relaxed) || !unused() {
+        return None;
+    }
     let mut copy = copy.lock().unwrap_or_else(|e| e.into_inner());
-    // Sharpening may have been re-enabled while the request was pending.
-    if asked.load(Acquire) == 0 { copy.take() } else { None }
+    // It may be wanted again by now.
+    if !unused() {
+        return None;
+    }
+    held.store(false, Relaxed);
+    copy.take()
 }
 
 /// The strength asked for, 0 (off) to 1.
@@ -876,6 +885,7 @@ impl Pass {
             mode.label(),
         );
         *copy = Some((made.clone(), mode));
+        HELD.store(true, Relaxed);
         Some(made)
     }
 }
@@ -1213,11 +1223,6 @@ mod tests {
             ask(0.35);
             ask(off);
             assert_eq!(strength().to_bits(), 0);
-            assert!(TRIM_DISABLED.load(Acquire));
-            trim_disabled();
-            assert!(!TRIM_DISABLED.load(Relaxed));
-            ask(off);
-            assert!(!TRIM_DISABLED.load(Relaxed));
         }
 
         ask_mode(1);
@@ -1229,32 +1234,49 @@ mod tests {
     }
 
     #[test]
-    fn disabling_drops_only_the_cached_scratch_owner() {
+    fn the_scratch_is_kept_only_where_something_records_into_it() {
+        use crate::dlss::{DLSS, FSR};
+        for mode in [Mode::Rcas, Mode::Cas, Mode::Nis] {
+            assert!(!unused(0.2, mode, DLSS));
+            assert_eq!(unused(0.2, mode, FSR), mode != Mode::Nis);
+            assert!(unused(0.0, mode, DLSS) && unused(0.0, mode, FSR));
+        }
+    }
+
+    #[test]
+    fn dropping_the_scratch_leaves_a_recorded_list_its_own_reference() {
         use std::sync::Arc;
 
-        let asked = AtomicU32::new(0.2f32.to_bits());
+        let held = AtomicBool::new(true);
         let recorded = Arc::new(1);
         let weak = Arc::downgrade(&recorded);
-        let cache = Mutex::new(Some((recorded.clone(), Mode::Nis)));
-        assert!(take_disabled_copy(&asked, &cache).is_none());
-        asked.store(0, Release);
-        drop(take_disabled_copy(&asked, &cache));
-        assert!(cache.lock().unwrap().is_none());
+        let cache = Mutex::new(Some(recorded.clone()));
+        assert!(take_unused_copy(&held, &cache, || false).is_none());
+        assert!(held.load(Relaxed) && cache.lock().unwrap().is_some());
+        drop(take_unused_copy(&held, &cache, || true));
+        assert!(!held.load(Relaxed) && cache.lock().unwrap().is_none());
         assert!(weak.upgrade().is_some());
         drop(recorded);
         assert!(weak.upgrade().is_none());
     }
 
     #[test]
-    fn rapid_off_on_keeps_the_validated_scratch_until_the_next_off() {
-        let asked = AtomicU32::new(0.2f32.to_bits());
-        let cache = Mutex::new(Some((42, Mode::Cas)));
-        asked.store(0, Release);
-        asked.store(0.7f32.to_bits(), Release);
-        assert!(take_disabled_copy(&asked, &cache).is_none());
-        asked.store(0, Release);
-        assert_eq!(take_disabled_copy(&asked, &cache), Some((42, Mode::Cas)));
-        assert!(take_disabled_copy(&asked, &cache).is_none());
+    fn a_scratch_wanted_again_or_made_late_is_looked_at_again() {
+        let held = AtomicBool::new(true);
+        let cache = Mutex::new(Some(42));
+        let looks = std::cell::Cell::new(0);
+        // Unused at the first look, wanted at the one under the lock.
+        let wanted_again = || {
+            looks.set(looks.get() + 1);
+            looks.get() == 1
+        };
+        assert_eq!(take_unused_copy(&held, &cache, wanted_again), None);
+        assert_eq!(looks.get(), 2);
+        assert_eq!(take_unused_copy(&held, &cache, || true), Some(42));
+        // A list that was still being prepared makes it once more.
+        *cache.lock().unwrap() = Some(43);
+        held.store(true, Relaxed);
+        assert_eq!(take_unused_copy(&held, &cache, || true), Some(43));
     }
 
     #[test]

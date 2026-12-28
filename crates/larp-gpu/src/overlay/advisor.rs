@@ -548,7 +548,7 @@ impl Diagnosis {
             Self::Measuring => return None,
             Self::VramFull { usage } => ("VRAM is full".into(), usage.map(Usage::figure)),
             Self::LowMemory { left, shared } => {
-                let what = if shared { "Shared GPU memory is low" } else { "System memory is low" };
+                let what = if shared { "Shared GPU memory is low" } else { "Windows memory limit" };
                 (what.into(), Some(format!("{:.1} GB left", gb(left))))
             }
             Self::CompilingShaders { left } => {
@@ -767,8 +767,8 @@ impl Cause {
                 (headline, "FPS drops, stutters and blurry textures are likely.".into())
             }
             Self::LowCommit { left } => (
-                format!("System memory is low, {:.1} GB left", gb(left)),
-                "The game may stutter or crash.".into(),
+                format!("Windows memory limit nearly reached, {:.1} GB left", gb(left)),
+                "Memory and page file together are nearly used up, even if some memory looks free. The game may stutter or crash.".into(),
             ),
             Self::SharedFull { usage } => (
                 format!("Shared GPU memory nearly full, {}", usage.figure()),

@@ -39,6 +39,8 @@ mod replay;
 pub mod resolve;
 mod stacks;
 mod threads;
+mod title_stops;
+mod view_corners;
 mod thunks;
 mod tls;
 #[cfg(feature = "diagnostics")]
@@ -63,6 +65,8 @@ pub use hooks::watchdog_heartbeat;
 pub use resolve::{ImportResolver, Provenance, Resolution};
 pub use stacks::{dump_stacks, dump_stacks_on_schedule};
 pub use threads::disable_thread_calls;
+pub use title_stops::{enable_title_stops, title_stops_notice};
+pub use view_corners::exact_view_corners;
 pub use thunks::UnimplementedPolicy;
 pub use tls::title_tls_index;
 #[cfg(feature = "diagnostics")]

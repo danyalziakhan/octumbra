@@ -448,7 +448,27 @@ pub(crate) struct Hold {
 pub(super) struct Margin {
     pass: Option<Arc<Pass>>,
     targets: [Option<Arc<Targets>>; 2],
+    /// The target set in use, and for how many frames in a row.
+    settled: (usize, u32),
     failed: bool,
+}
+
+/// Frames in a row with one layout after which the other set is given back. Two layouts that take turns keep both.
+const SETTLED: u32 = 120;
+
+fn settle(settled: &mut (usize, u32), index: usize) -> bool {
+    let frames = if settled.0 == index { settled.1.saturating_add(1) } else { 1 };
+    *settled = (index, frames);
+    frames >= SETTLED
+}
+
+/// Gives back the sets beside `index` that no list holds.
+fn release_others<T>(targets: &mut [Option<Arc<T>>], index: usize) {
+    for (i, entry) in targets.iter_mut().enumerate() {
+        if i != index && entry.as_ref().is_some_and(|t| Arc::strong_count(t) == 1) {
+            *entry = None;
+        }
+    }
 }
 
 fn free_slot<T>(slots: &[Arc<T>]) -> Option<usize> {
@@ -541,6 +561,9 @@ impl Margin {
         // barriers order each use of the shared textures. Never reconfigure
         // an NGX handle for a different size while it can still be in use.
         let index = target_slot(&self.targets, |t| t.layout == layout)?;
+        if settle(&mut self.settled, index) {
+            release_others(&mut self.targets, index);
+        }
         let entry = &mut self.targets[index];
         if entry.as_ref().is_none_or(|t| t.layout != layout) {
             *entry = None;
@@ -590,6 +613,33 @@ impl Margin {
 #[cfg(test)]
 mod idle_target_tests {
     use super::*;
+
+    #[test]
+    fn a_set_left_after_a_resize_goes_once_the_new_one_settled_and_no_list_holds_it() {
+        let held = Arc::new(1);
+        let old = Arc::downgrade(&held);
+        let mut targets = [Some(held.clone()), Some(Arc::new(2))];
+        let mut settled = (0, SETTLED);
+        let mut frame = |targets: &mut [Option<Arc<i32>>; 2], index| {
+            if settle(&mut settled, index) {
+                release_others(targets, index);
+            }
+        };
+        for _ in 0..SETTLED + 5 {
+            frame(&mut targets, 1);
+        }
+        assert!(old.upgrade().is_some(), "a list still holds it");
+        drop(held);
+        frame(&mut targets, 1);
+        assert!(old.upgrade().is_none() && targets[1].is_some());
+
+        // Two layouts in turn are not made anew each frame.
+        targets[0] = Some(Arc::new(3));
+        for i in 0..4 * SETTLED as usize {
+            frame(&mut targets, i % 2);
+        }
+        assert!(targets.iter().all(Option::is_some));
+    }
 
     #[test]
     fn off_releases_idle_targets_and_retries_until_all_holds_retire() {

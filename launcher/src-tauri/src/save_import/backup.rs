@@ -163,7 +163,7 @@ pub(super) fn install(staged: &Path, title: &Path, reason: Reason) -> Result<Opt
             _ => Ok(()),
         };
         if let Err(error) = empty.and_then(|()| {
-            fs::rename(&active, &backup.path)
+            move_folder(&active, &backup.path, PATIENCE)
                 .with_context(|| format!("Backing up {}", active.display()))
         }) {
             discard_empty(title, &backup);

@@ -23,8 +23,8 @@ use larp_formats::gfx;
 use larp_loader::{LoadedImage, SlotError};
 
 use super::{
-    Exported, HookOffsets, ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Refusal, Style,
-    font::Fonts, icon_class, icon_number, with_alternates,
+    Exported, HookOffsets, ICON_CLASS, KEY_ICONS, KeyCaps, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Refusal, Style,
+    every_key_cap, font::Fonts, icon_class, icon_number, with_alternates,
 };
 
 /// The size of the buffer a string's text is read into: text of 511 bytes
@@ -536,6 +536,7 @@ fn combined(
     base_movie: &'static [u8],
     looks: &[(Option<Style>, &[u8])],
     driving: &OnceCell<Option<Vec<u8>>>,
+    key_caps: &OnceCell<Vec<KeyCaps>>,
     fonts: &OnceCell<Fonts>,
 ) -> &'static [u8] {
     let made_before = |kept: &Kept| {
@@ -565,7 +566,17 @@ fn combined(
             super::labels_for(Some(bound), controls)
         }).ok()
     });
-    let (movie, exported) = match with_alternates(base_movie, looks, driving.as_deref()) {
+    let key_caps = key_caps.get_or_init(|| {
+        if super::BOUND_KEYS.get().is_none() || !looks.iter().any(|(style, _)| *style == Some(Style::KeyCaps)) {
+            return Vec::new();
+        }
+        let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
+        every_key_cap(original, &glyph).unwrap_or_else(|refusal| {
+            tracing::warn!(?refusal, "prompts: no caps for keys of their own; those prompts keep the title's picture");
+            Vec::new()
+        })
+    });
+    let (movie, exported) = match with_alternates(base_movie, looks, driving.as_deref(), key_caps) {
         Ok(made) => made,
         Err(_) => {
             warn_once(Warning::NoAlternates);
@@ -584,6 +595,9 @@ fn combined(
     });
     drop(kept);
     note_exported(&exported);
+    for &(_, key) in key_caps.iter().flat_map(|caps| &caps.drawn) {
+        KEYS[usize::from(key >> 6)].fetch_or(1 << (key & 63), Ordering::Relaxed);
+    }
     tracing::info!(
         bytes = movie.len(),
         live_icons = super::live_symbol_count(),
@@ -619,8 +633,9 @@ unsafe fn keep(memory: &InMemory) {
             let mut looks: Vec<(Option<Style>, &'static [u8])> = vec![(None, own)];
             looks.extend(redrawn.iter().map(|&(style, movie)| (Some(style), movie)));
             let driving = OnceCell::new();
+            let key_caps = OnceCell::new();
             for &(base, base_movie) in &looks {
-                served.push((base, combined(original, base, base_movie, &looks, &driving, &fonts)));
+                served.push((base, combined(original, base, base_movie, &looks, &driving, &key_caps, &fonts)));
             }
         }
     }
@@ -734,6 +749,16 @@ extern "system" fn movie_address(this: *mut c_void, out: *mut UiString, location
 /// Which icon numbers each look ([`look_index`]) is exported under in every
 /// icon movie served, as bits; none until one is made.
 static EXPORTED: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
+/// The keys with a cap of their own in the icon movies served, a bit for each.
+static KEYS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// The number of the icon that shows `key`, to give the title in place of an
+/// icon of its own. `None` while prompts show a controller's buttons.
+pub fn key_icon(key: u8) -> Option<u32> {
+    let has_cap = KEYS[usize::from(key >> 6)].load(Ordering::Relaxed) & (1 << (key & 63)) != 0;
+    (has_cap && pick() == Some(Style::KeyCaps)).then_some(KEY_ICONS + u32::from(key))
+}
 
 fn look_index(style: Option<Style>) -> usize {
     match style {

@@ -16,6 +16,7 @@
 //!    - `WheelDown` / `WheelUp` on foot -> `INPUT_NEXT_WEAPON` / `INPUT_PREV_WEAPON`
 //!      (PC-only created mappings via `0x1405630`, anchored to `INPUT_JUMP`)
 //!    - `WheelDown` / `WheelUp` in Weapon Wheel -> `INPUT_HUD_QUICK_SELECT_NEXT/PREV_ITEM`
+//!    - `WheelDown` / `WheelUp` in the radio menu -> also `INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT/PREV`
 //!    - `Headlights` (`H`) -> `INPUT_VEH_HEADLIGHT_NEXT` (tap without ducking)
 //!    - `QuickThrow` (`G`) -> `INPUT_QUICK_THROW_AIM`, `INPUT_DETONATE`, `INPUT_SCOPED_DETONATE`
 //!    - `SwitchShoulder` (`X`) -> `INPUT_SWITCH_SHOULDER`
@@ -110,7 +111,7 @@ const HASH_SCRIPT_RT: u32 = joaat("INPUT_SCRIPT_RT");
 // Drill-specific controls identified by @Strykus in PR #1084.
 const DEFAULT_DRILL_SIGNATURE: [u32; 3] = [0x296A_FCEA, 0xB291_5FE0, 0x597C_337F];
 
-/// Button copy sources (`0x1020..=0x102b`) and analog combo sources (`0x2200..=0x220b`).
+/// Button copy sources (`0x1020..=0x102e`) and analog combo sources (`0x2200..=0x220e`).
 /// Never overlaps `0x1040`/`0x1041` (cursor buttons).
 const BUTTON_SRC_BASE: u32 = 0x1020;
 const COMBO_SRC_BASE: u32 = 0x2200;
@@ -298,10 +299,14 @@ const SLOT_VEHICLE_AIM: usize = 8;
 const SLOT_AIRCRAFT_YAW_LEFT: usize = 9;
 const SLOT_AIRCRAFT_YAW_RIGHT: usize = 10;
 const SLOT_AIRCRAFT_FIRE: usize = 11;
-const SLOT_COUNT: usize = 12;
+const SLOT_STATION_NEXT: usize = 12;
+const SLOT_STATION_PREV: usize = 13;
+/// The title's own melee, on foot and from a motorcycle.
+const SLOT_MELEE: usize = 14;
+const SLOT_COUNT: usize = 15;
 
 /// Existing-mapping actions to patch: `(control_hash, slot, label)`.
-const PATCH_TARGETS: [(u32, usize, &str); 15] = [
+const PATCH_TARGETS: [(u32, usize, &str); 22] = [
     (HASH_HUD_QUICK_SELECT_NEXT_ITEM, SLOT_WHEEL_NEXT_HUD, "INPUT_HUD_QUICK_SELECT_NEXT_ITEM"),
     (HASH_HUD_QUICK_SELECT_PREV_ITEM, SLOT_WHEEL_PREV_HUD, "INPUT_HUD_QUICK_SELECT_PREV_ITEM"),
     (HASH_VEH_HEADLIGHT_NEXT, SLOT_HEADLIGHTS, "INPUT_VEH_HEADLIGHT_NEXT"),
@@ -317,6 +322,13 @@ const PATCH_TARGETS: [(u32, usize, &str); 15] = [
     (joaat("INPUT_VEH_PLANE_YAW_RIGHT"), SLOT_AIRCRAFT_YAW_RIGHT, "INPUT_VEH_PLANE_YAW_RIGHT"),
     (joaat("INPUT_VEH_FLY_ATTACK"), SLOT_AIRCRAFT_FIRE, "INPUT_VEH_FLY_ATTACK"),
     (joaat("INPUT_VEH_PLANE_ATTACK"), SLOT_AIRCRAFT_FIRE, "INPUT_VEH_PLANE_ATTACK"),
+    (joaat("INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT"), SLOT_STATION_NEXT, "INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT"),
+    (joaat("INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_PREV"), SLOT_STATION_PREV, "INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_PREV"),
+    (joaat("INPUT_MELEE_ATTACK"), SLOT_MELEE, "INPUT_MELEE_ATTACK"),
+    (joaat("INPUT_MELEE_ATTACK_LIGHT"), SLOT_MELEE, "INPUT_MELEE_ATTACK_LIGHT"),
+    (joaat("INPUT_MELEE_ATTACK_HEAVY"), SLOT_MELEE, "INPUT_MELEE_ATTACK_HEAVY"),
+    (joaat("INPUT_MELEE_ATTACK_HOLD_ON"), SLOT_MELEE, "INPUT_MELEE_ATTACK_HOLD_ON"),
+    (joaat("INPUT_VEHICLE_MELEE"), SLOT_MELEE, "INPUT_VEHICLE_MELEE"),
 ];
 
 /// Boat aim shares `SLOT_VEHICLE_AIM` with car aim.
@@ -710,6 +722,10 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     // SAFETY: mapped image of `BUILD` before any title thread runs.
     unsafe { crate::nitro::install(base) };
     // SAFETY: as above.
+    unsafe { crate::radio::install(base) };
+    // SAFETY: as above.
+    unsafe { crate::prompt_keys::install(base) };
+    // SAFETY: as above.
     let checks: &[(&str, usize, &[u8])] = &[
         ("INPUT_UPDATE", INPUT_UPDATE, &INPUT_UPDATE_PROLOGUE),
         ("SUBSCRIBE", SUBSCRIBE, &SUBSCRIBE_PROLOGUE),
@@ -875,7 +891,7 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
                         }
                     }
                     if patch_native {
-                        bind_actions(base, &mut st, count, cptr, &candidates, cfg.aircraft_bumper_yaw);
+                        bind_actions(base, &mut st, count, cptr, &candidates, cfg);
                     }
                 } else if layout_seat == Some(Seat::None) {
                     // A temporarily unavailable control table is also an incomplete scan.
@@ -964,6 +980,19 @@ unsafe fn controls_header(base: u64) -> Option<(usize, u64)> {
         return None;
     }
     Some((count, cptr))
+}
+
+/// The hash of the control with this number.
+///
+/// # Safety
+/// `base` is the title's image.
+pub(crate) unsafe fn hash_of(base: usize, control: u16) -> Option<u32> {
+    // SAFETY: the caller's image. The control table is bounded by its own count.
+    unsafe {
+        let (count, controls) = controls_header(base as u64)?;
+        let control = usize::from(control);
+        (control < count).then(|| control_hash(controls, control))
+    }
 }
 
 unsafe fn control_hash(cptr: u64, idx: usize) -> u32 {
@@ -1616,10 +1645,19 @@ fn jump_anchor(jumps: impl IntoIterator<Item = (u64, u8, bool)>) -> Option<(u64,
     jumps.into_iter().find_map(|(owner, stamp, active)| active.then_some((owner, stamp)))
 }
 
+/// Whether the title's mappings for `slot` are changed at all.
+fn patches(slot: usize, cfg: mnk::NativeActionSettings) -> bool {
+    match slot {
+        SLOT_AIRCRAFT_FIRE => cfg.aircraft_bumper_yaw,
+        SLOT_MELEE => cfg.melee != 0,
+        _ => true,
+    }
+}
+
 /// Patches existing mappings for our surgical PC actions and creates mappings for the
 /// two PC-only weapon-cycle controls (`INPUT_NEXT_WEAPON` / `INPUT_PREV_WEAPON`).
 unsafe fn bind_actions(
-    base: usize, st: &mut EngineState, count: usize, cptr: u64, cands: &[u64], aircraft_weapons: bool,
+    base: usize, st: &mut EngineState, count: usize, cptr: u64, cands: &[u64], cfg: mnk::NativeActionSettings,
 ) {
     let alloc: extern "win64" fn(usize, usize) -> usize = unsafe { std::mem::transmute(base + GAME_ALLOC) };
     let find_insert: extern "win64" fn(usize, *mut u8, *const u32) -> usize =
@@ -1648,7 +1686,7 @@ unsafe fn bind_actions(
         let Some(slot) = slot_for_hash(hash) else {
             continue;
         };
-        if !aircraft_weapons && slot == SLOT_AIRCRAFT_FIRE {
+        if !patches(slot, cfg) {
             continue;
         }
         let cur_set = unsafe { ((m + 0x10) as *const u64).read_unaligned() };
@@ -1741,6 +1779,7 @@ unsafe fn bind_actions(
                     tracing::info!(
                         action = label_for_hash(hash),
                         source = format_args!("{bsrc:#x}"),
+                        pad = format_args!("{:#x}", entries[0].0),
                         kind = "plain",
                         active,
                         "native actions: bound action"
@@ -1795,6 +1834,7 @@ unsafe fn bind_actions(
                     tracing::info!(
                         action = label_for_hash(hash),
                         source = format_args!("{csrc:#x}"),
+                        pad = format_args!("{:#x}", entries[0].0),
                         kind = if vt == CLASS_STEPS { "steps" } else { "threshold" },
                         active,
                         "native actions: bound action"
@@ -2015,6 +2055,58 @@ unsafe fn may_choose_weapon(base: u64) -> bool {
     }
 }
 
+/// Whether a notch asks for the next or the previous station.
+fn station_step(dir: Option<WheelDir>, radial: bool, context: impl FnOnce() -> StickContext) -> [bool; 2] {
+    let radio = dir.is_some() && radial && context() == StickContext::Radio;
+    [WheelDir::Down, WheelDir::Up].map(|wanted| radio && dir == Some(wanted))
+}
+
+/// The weapon key that went down since the last call. One held where it does nothing has to be let go first.
+fn new_weapon_key(keys: [u8; 6], active: bool, held: impl Fn(u8) -> bool, before: &AtomicU8) -> Option<usize> {
+    if !active {
+        before.store(u8::MAX, Ordering::Relaxed);
+        return None;
+    }
+    let now = (0..keys.len()).filter(|&n| held(keys[n])).fold(0, |mask, n| mask | 1 << n);
+    let new = now & !before.swap(now, Ordering::Relaxed);
+    (0..keys.len()).find(|n| new & 1 << n != 0)
+}
+
+/// Left click strikes with what was in the hand when it was pressed.
+#[derive(Default)]
+struct Click {
+    held: bool,
+    /// The weapon it strikes with, `None` for the bare hands.
+    with: Option<Option<crate::weapon_cycle::Guid>>,
+}
+
+impl Click {
+    /// `strikes` is asked once for each press. A new weapon, aiming or a menu ends the strike until the next one.
+    fn poll(
+        &mut self, held: bool, active: bool, hand: Option<Option<crate::weapon_cycle::Guid>>,
+        strikes: impl FnOnce(Option<crate::weapon_cycle::Guid>) -> bool,
+    ) -> bool {
+        let pressed = held && !self.held;
+        self.held = held;
+        if !held || !active || (self.with.is_some() && self.with != hand) {
+            self.with = None;
+        } else if pressed {
+            self.with = hand.filter(|&guid| strikes(guid));
+        }
+        self.with.is_some()
+    }
+}
+
+/// A key held where it does nothing, as in a menu, has to be let go before it counts.
+fn fresh(held: bool, active: bool, rest: &AtomicBool) -> bool {
+    if !active {
+        rest.store(true, Ordering::Relaxed);
+    } else if !held {
+        rest.store(false, Ordering::Relaxed);
+    }
+    active && held && !rest.load(Ordering::Relaxed)
+}
+
 unsafe fn feed_slots(
     base: usize, cfg: mnk::NativeActionSettings, in_world: bool, seat: Seat, vehicle_seated: bool,
 ) {
@@ -2053,6 +2145,18 @@ unsafe fn feed_slots(
         unsafe { crate::weapon_cycle::step(base, wheel_dir == Some(WheelDir::Down), now) };
     }
 
+    static WEAPON_KEYS: AtomicU8 = AtomicU8::new(u8::MAX);
+    let choosing = in_world && seat == Seat::None && !radial && !unlocked && !cinematic;
+    if let Some(kind) = new_weapon_key(cfg.weapons, choosing, vk_down, &WEAPON_KEYS)
+        && EQUIP_READY.load(Ordering::Acquire)
+        && right_stick_context(crate::vehicle::seat) != StickContext::Minigame
+        // SAFETY: the control table and the equip function of `BUILD`, on the input-update thread.
+        && unsafe { may_choose_weapon(base as u64) }
+    {
+        // SAFETY: as above.
+        unsafe { crate::weapon_cycle::choose(base, kind, now) };
+    }
+
     let vehicle_aim_allowed = in_world
         && vehicle_seated
         && !unlocked
@@ -2076,6 +2180,24 @@ unsafe fn feed_slots(
         Default::default()
     };
     let yaw_enabled = in_world && aircraft_yaw_bound();
+    let [station_next, station_prev] =
+        station_step(wheel_dir, radial, || right_stick_context(crate::vehicle::seat));
+    static MELEE_REST: AtomicBool = AtomicBool::new(true);
+    let melee_active = in_world && !radial && matches!(seat, Seat::None | Seat::Driver);
+    static CLICK: Mutex<Click> = Mutex::new(Click { held: false, with: None });
+    let click_held = in_world && cfg.melee != 0 && seat == Seat::None && mnk::click_held();
+    let click_active = !radial && !unlocked && !cinematic && !mnk::aim_held(vk_down)
+        && trigger_context() == TriggerContext::Idle
+        && right_stick_context(|| seat) != StickContext::Minigame;
+    // SAFETY: the title's image of `BUILD`, on its input-update thread.
+    let hand = if click_held && click_active { unsafe { crate::weapon_cycle::hand(base) } } else { None };
+    let click = CLICK.lock().unwrap_or_else(|e| e.into_inner()).poll(click_held, click_active, hand, |guid| {
+        use crate::weapon_cycle::Kind;
+        // SAFETY: as above.
+        matches!(unsafe { crate::weapon_cycle::hand_kind(base, guid) }, Kind::BareHands | Kind::Melee)
+    });
+    // The reload key already presses the button that the title gives to both.
+    let melee_key = if mnk::reloads(cfg.melee) { 0 } else { cfg.melee };
     let desired: [bool; SLOT_COUNT] = [
         wheel_dir == Some(WheelDir::Down) && !radial, // SLOT_WHEEL_NEXT_FOOT
         wheel_dir == Some(WheelDir::Up) && !radial,   // SLOT_WHEEL_PREV_FOOT
@@ -2089,6 +2211,9 @@ unsafe fn feed_slots(
         yaw_enabled && (aircraft_pad.yaw_left || vk_down(cfg.aircraft_yaw_left)), // SLOT_AIRCRAFT_YAW_LEFT
         yaw_enabled && (aircraft_pad.yaw_right || vk_down(cfg.aircraft_yaw_right)), // SLOT_AIRCRAFT_YAW_RIGHT
         aircraft_pad.fire && aircraft_fire_ready(), // SLOT_AIRCRAFT_FIRE
+        station_next,                                // SLOT_STATION_NEXT
+        station_prev,                                // SLOT_STATION_PREV
+        fresh(vk_down(melee_key), melee_active, &MELEE_REST) || click, // SLOT_MELEE
     ];
 
     // SAFETY: verified `KBM_SET_SOURCE` prologue and `KBM_DEVICE` address.
@@ -2550,6 +2675,87 @@ mod tests {
             ((address + 0x41) as *mut u8).write(1);
             ((address + 0x10) as *mut u64).write_unaligned(0x5678);
             assert!(!active_aircraft_mapping(cptr, 1, &st, SLOT_AIRCRAFT_FIRE, |_, _| true));
+        }
+    }
+
+    #[test]
+    fn the_melee_key_reaches_only_the_titles_melee_and_only_once_bound() {
+        for hash in [0xb2f3_77e8, 0x215b_d5f2, 0x72c2_88e6, 0xc70b_fbb8, 0x3e99_917e] {
+            assert_eq!(slot_for_hash(hash), Some(SLOT_MELEE), "{hash:#x}");
+        }
+        for other in ["INPUT_ATTACK", "INPUT_RELOAD", "INPUT_JUMP", "INPUT_VEH_HORN", "INPUT_VEH_ATTACK"] {
+            assert_eq!(slot_for_hash(joaat(other)), None, "{other}");
+        }
+        let unset = mnk::NativeActionSettings::default();
+        assert_eq!(unset.melee, 0);
+        assert!(!patches(SLOT_MELEE, unset));
+        assert!(patches(SLOT_MELEE, mnk::NativeActionSettings { melee: b'T', ..unset }));
+        assert!((0..SLOT_COUNT).all(|slot| patches(slot, unset) == !matches!(slot, SLOT_MELEE | SLOT_AIRCRAFT_FIRE)));
+        assert!(!vk_down(0));
+    }
+
+    #[test]
+    fn a_weapon_key_acts_once_and_not_when_held_from_a_menu() {
+        let before = AtomicU8::new(u8::MAX);
+        let keys = *b"12345\0";
+        let poll = |active, down: &[u8]| new_weapon_key(keys, active, |vk| vk != 0 && down.contains(&vk), &before);
+        assert_eq!(poll(true, b"3"), None, "held since the start");
+        assert_eq!(poll(true, b""), None);
+        assert_eq!(poll(true, b"3"), Some(2));
+        assert_eq!(poll(true, b"3"), None, "still held");
+        assert_eq!(poll(true, b"35"), Some(4), "the last one pressed");
+        assert_eq!(poll(false, b"35"), None, "a menu, a vehicle or the weapon wheel");
+        assert_eq!(poll(true, b"35"), None);
+        assert_eq!(poll(true, b"5"), None);
+        assert_eq!(poll(true, b"35"), Some(2));
+        assert_eq!(poll(true, b"6\0"), None, "no key set");
+    }
+
+    #[test]
+    fn left_click_strikes_only_with_the_weapon_it_was_pressed_with() {
+        const BAT: Option<crate::weapon_cycle::Guid> = Some([1, 1]);
+        const GUN: Option<crate::weapon_cycle::Guid> = Some([2, 2]);
+        let mut click = Click::default();
+        let mut poll = |held, active, hand| click.poll(held, active, hand, |guid| guid != GUN);
+        assert!(poll(true, true, Some(None)), "bare hands");
+        assert!(poll(true, true, Some(None)), "held");
+        assert!(!poll(true, true, Some(BAT)), "another weapon while held");
+        assert!(!poll(true, true, Some(BAT)));
+        assert!(!poll(false, true, None));
+        assert!(poll(true, true, Some(BAT)), "pressed again");
+        assert!(!poll(true, false, None), "aiming ends it");
+        assert!(!poll(true, true, Some(BAT)), "and it needs a new press");
+        assert!(!poll(false, true, None));
+        assert!(!poll(true, true, Some(GUN)), "a gun only shoots");
+        assert!(!poll(true, true, Some(BAT)), "also when it is put away meanwhile");
+        assert!(!poll(false, true, None));
+        assert!(!poll(true, true, None), "a hand that cannot be read");
+    }
+
+    #[test]
+    fn a_melee_key_held_across_a_menu_waits_for_a_new_press() {
+        let rest = AtomicBool::new(true);
+        let polls = [
+            (false, true, false), (true, true, true), (true, true, true), // pressed and held
+            (true, false, false), (true, true, false), (true, true, false), // held through a menu
+            (false, true, false), (true, true, true),
+        ];
+        for (n, (held, active, down)) in polls.into_iter().enumerate() {
+            assert_eq!(fresh(held, active, &rest), down, "poll {n}");
+        }
+    }
+
+    #[test]
+    fn a_notch_changes_the_station_only_in_the_radio_menu() {
+        assert_eq!(slot_for_hash(0x4649_3f28), Some(SLOT_STATION_NEXT));
+        assert_eq!(slot_for_hash(0xb8cf_12de), Some(SLOT_STATION_PREV));
+        let step = |dir, radial, context| station_step(dir, radial, || context);
+        assert_eq!(step(Some(WheelDir::Down), true, StickContext::Radio), [true, false]);
+        assert_eq!(step(Some(WheelDir::Up), true, StickContext::Radio), [false, true]);
+        assert_eq!(step(None, true, StickContext::Radio), [false; 2]);
+        assert_eq!(step(Some(WheelDir::Down), false, StickContext::Radio), [false; 2], "menu closed");
+        for other in [StickContext::Idle, StickContext::Inferred, StickContext::Minigame] {
+            assert_eq!(step(Some(WheelDir::Down), true, other), [false; 2], "weapon wheel");
         }
     }
 

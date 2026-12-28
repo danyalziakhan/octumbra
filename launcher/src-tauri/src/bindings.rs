@@ -37,7 +37,18 @@ pub const ACTION_KEYS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Melee",
+    "WeaponBareHands",
+    "WeaponMelee",
+    "WeaponPistol",
+    "WeaponGadget",
+    "WeaponLong",
+    "WeaponOther",
     "Nitro",
+    "RadioNext",
+    "RadioPrevious",
+    "LeanForward",
+    "LeanBack",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -63,7 +74,18 @@ pub const SINGLE_KEY_ACTIONS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Melee",
+    "WeaponBareHands",
+    "WeaponMelee",
+    "WeaponPistol",
+    "WeaponGadget",
+    "WeaponLong",
+    "WeaponOther",
     "Nitro",
+    "RadioNext",
+    "RadioPrevious",
+    "LeanForward",
+    "LeanBack",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -71,6 +93,12 @@ pub const SINGLE_KEY_ACTIONS: &[&str] = &[
     "AircraftFire",
     "AircraftGear",
     "RightStickMouse",
+];
+
+/// Of these, the ones that get their default key only while nothing else uses it.
+const LATER_ACTIONS: &[&str] = &[
+    "Horn", "Nitro", "RadioNext", "RadioPrevious", "Melee",
+    "WeaponBareHands", "WeaponMelee", "WeaponPistol", "WeaponGadget", "WeaponLong", "WeaponOther",
 ];
 
 /// Newer native/vehicle/minigame action keys whose defaults are filled in when
@@ -81,7 +109,18 @@ const BACKFILL_ACTIONS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
+    "Melee",
+    "WeaponBareHands",
+    "WeaponMelee",
+    "WeaponPistol",
+    "WeaponGadget",
+    "WeaponLong",
+    "WeaponOther",
     "Nitro",
+    "RadioNext",
+    "RadioPrevious",
+    "LeanForward",
+    "LeanBack",
     "Horn",
     "Handbrake",
     "AircraftYawLeft",
@@ -166,8 +205,19 @@ impl Default for Bindings {
             ("SwitchShoulder", &["X"][..]),
             ("Dive", &["Ctrl"][..]),
             ("VehicleAim", &["Mouse2"][..]),
-            ("Nitro", &[][..]),
-            ("Horn", &["N"][..]),
+            ("Melee", &["R"][..]),
+            ("WeaponBareHands", &["1"][..]),
+            ("WeaponMelee", &["2"][..]),
+            ("WeaponPistol", &["3"][..]),
+            ("WeaponGadget", &["4"][..]),
+            ("WeaponLong", &["5"][..]),
+            ("WeaponOther", &["6"][..]),
+            ("Nitro", &["N"][..]),
+            ("RadioNext", &["0xBE"][..]),
+            ("RadioPrevious", &["0xBC"][..]),
+            ("LeanForward", &["Shift"][..]),
+            ("LeanBack", &["Ctrl"][..]),
+            ("Horn", &["B"][..]),
             ("Handbrake", &["Space"][..]),
             ("AircraftYawLeft", &["Q"][..]),
             ("AircraftYawRight", &["E"][..]),
@@ -678,12 +728,20 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
     }
     // Backfill newly added native/vehicle/minigame action defaults when reading
     // an older bindings.ini that never specified them.
-    // Existing files can already use N for a different action. Keep that
-    // key and serialize Horn = none instead of masking it on the next save.
+    // Existing files can already use a default key, such as N, for a different
+    // action. Keep it there and write none, not a masked key, on the next save.
     let active = |action: &str| b.aircraft_bumper_yaw
         || !matches!(action, "AircraftRollLeft" | "AircraftRollRight" | "AircraftFire");
     let mut active_keys = b.keys.iter().filter(|(action, _)| active(action)).flat_map(|(_, keys)| keys);
-    let horn_key_taken = active_keys.clone().any(|key| key == "N" || key == "0x4E");
+    let reload = b.keys.get("B").cloned().unwrap_or_default();
+    let later_taken: Vec<&str> = LATER_ACTIONS.iter().copied()
+        .filter(|action| {
+            let used = active_keys.clone().filter(|key| defaults.keys[*action].contains(&stock_key_name(key))).count();
+            // Melee shares its key with reload, but with nothing else.
+            let shared = if *action == "Melee" { reload.iter().filter(|key| stock_key_name(key) == "R").count() } else { 0 };
+            used > shared
+        })
+        .collect();
     // The game reads a missing Focus line as CapsLock alone. Never add the
     // default file's Mouse4 to Focus when the file gives it to another action.
     let focus_mouse_taken = active_keys.any(|key| key == "Mouse4" || key == "0x05");
@@ -692,7 +750,7 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
         if pitch_explicit && matches!(action, "AircraftPitchForward" | "AircraftPitchBack") {
             continue;
         }
-        if action == "Horn" && horn_key_taken {
+        if later_taken.contains(&action) {
             continue;
         }
         if !seen_actions.contains(action)
@@ -709,8 +767,8 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
     // an implicit choice. A missing Focus line is CapsLock alone in game.
     if !explicit_layout && !seen_actions.is_empty() {
         b.auto_pad_layout = seen_actions.contains("Focus") && defaults.keys.iter().all(|(action, stock)| {
-            // As in the game: a nitro key changes nothing on foot.
-            if !active(action) || action == "Nitro" {
+            // As in the game: these keys do not change the button layout on foot.
+            if !active(action) || action.starts_with("Weapon") || matches!(action.as_str(), "Melee" | "Nitro" | "RadioNext" | "RadioPrevious" | "LeanForward" | "LeanBack") {
                 return true;
             }
             let mut effective = Vec::new();
@@ -829,7 +887,18 @@ pub fn format_ini(b: &Bindings) -> String {
         "SwitchShoulder",
         "Dive",
         "VehicleAim",
+        "Melee",
+        "WeaponBareHands",
+        "WeaponMelee",
+        "WeaponPistol",
+        "WeaponGadget",
+        "WeaponLong",
+        "WeaponOther",
         "Nitro",
+        "RadioNext",
+        "RadioPrevious",
+        "LeanForward",
+        "LeanBack",
         "Horn",
         "Handbrake",
         "AircraftYawLeft",
@@ -1161,10 +1230,10 @@ mod tests {
         let stock = legacy.replace("Shift, Enter", "0x10, Return").replace("Ctrl", "Control")
             .replace("MoveUp = W", "MoveUp = 0x57").replace("0.135", "0.2");
         assert!(parse(&stock).unwrap().auto_pad_layout);
-        assert!(parse(&stock.replace("Nitro = none", "Nitro = T")).unwrap().auto_pad_layout);
-        let dormant = parse(&format!("{stock}\nAircraftRollLeft = N\nAircraftRollRight = U\nAircraftFire = O")).unwrap();
+        assert!(parse(&stock.replace("Nitro = N", "Nitro = T")).unwrap().auto_pad_layout);
+        let dormant = parse(&format!("{stock}\nAircraftRollLeft = B\nAircraftRollRight = U\nAircraftFire = O")).unwrap();
         assert!(dormant.auto_pad_layout);
-        assert_eq!(dormant.keys["Horn"], ["N"]);
+        assert_eq!(dormant.keys["Horn"], ["B"]);
         assert!(!parse(&format!("{stock}\nAutoPadLayout = 0")).unwrap().auto_pad_layout);
         for custom in [
             legacy.replace("B = R, Backspace", "B = C, Backspace"),
@@ -1419,7 +1488,7 @@ mod tests {
 
     #[test]
     fn legacy_horn_does_not_take_an_existing_key() {
-        for action in ["Y = n", "Y = 0x4e", "A = Shift, N", "Headlights = N"] {
+        for action in ["Y = b", "Y = 0x42", "A = Shift, B", "Headlights = B"] {
             let parsed = parse(action).unwrap();
             assert!(parsed.keys["Horn"].is_empty());
             let saved = format_ini(&parsed);
@@ -1428,6 +1497,29 @@ mod tests {
         }
         assert_eq!(parse("Y = N\nHorn = P").unwrap().keys["Horn"], ["P"]);
         assert_eq!(parse("Y = N\nHorn = N").unwrap().keys["Horn"], ["N"]);
+    }
+
+    #[test]
+    fn leaning_keeps_shift_and_ctrl_beside_their_use_on_foot() {
+        let old = parse("A = Shift, Enter\nLS = Ctrl").unwrap();
+        assert_eq!((&old.keys["LeanForward"][..], &old.keys["LeanBack"][..]), (&["Shift".to_owned()][..], &["Ctrl".to_owned()][..]));
+        assert!(parse("LeanForward = none").unwrap().keys["LeanForward"].is_empty());
+    }
+
+    #[test]
+    fn later_actions_get_their_default_unless_the_file_names_them_or_uses_the_key() {
+        let defaults = Bindings::default().keys;
+        for &action in LATER_ACTIONS {
+            let default = &defaults[action];
+            assert_eq!(&parse("A = Space").unwrap().keys[action], default, "{action}");
+            for user in ["Y", "Focus", "Headlights"] {
+                let taken = parse(&format!("{user} = {}", default[0])).unwrap();
+                assert!(taken.keys[action].is_empty(), "{action}, taken by {user}");
+                assert!(format_ini(&taken).contains(&format!("\n{action} = none\n")));
+            }
+            assert!(parse(&format!("A = Space\n{action} = none")).unwrap().keys[action].is_empty());
+            assert_eq!(parse(&format!("A = Space\n{action} = 0xDC")).unwrap().keys[action], ["0xDC"]);
+        }
     }
 
     #[test]
@@ -1459,7 +1551,7 @@ mod tests {
         assert!(parsed.native_actions);
         assert!(parsed.keyboard_driving);
         assert_eq!(parsed.keys["Headlights"], vec!["H"]);
-        assert_eq!(parsed.keys["Horn"], vec!["N"]);
+        assert_eq!(parsed.keys["Horn"], vec!["B"]);
         assert_eq!(parsed.keys["Focus"], vec!["CapsLock", "Mouse4"]);
     }
 

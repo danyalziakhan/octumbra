@@ -13,8 +13,11 @@ export const defaultKeys: Bindings['keys'] = {
   RT: ['Mouse1'], LT: ['Mouse2'], A: ['Shift', 'Enter'], B: ['R', 'Backspace'],
   X: ['Space', 'X'], Y: ['F'], LB: ['Tab'], RB: ['Q', 'Mouse5'], LS: ['Ctrl'], RS: ['C', 'Mouse3'],
   Menu: ['Esc'], View: ['V'], DpadUp: ['Up'], DpadDown: ['Down'], DpadLeft: ['Left'], DpadRight: ['E', 'Right'],
-  Headlights: ['H'], QuickThrow: ['G'], SwitchShoulder: ['X'], Dive: ['Ctrl'], VehicleAim: ['Mouse2'], Nitro: [],
-  Horn: ['N'], Handbrake: ['Space'], AircraftYawLeft: ['Q'], AircraftYawRight: ['E'],
+  Headlights: ['H'], QuickThrow: ['G'], SwitchShoulder: ['X'], Dive: ['Ctrl'], VehicleAim: ['Mouse2'], Melee: ['R'],
+  WeaponBareHands: ['1'], WeaponMelee: ['2'], WeaponPistol: ['3'], WeaponGadget: ['4'], WeaponLong: ['5'], WeaponOther: ['6'],
+  Nitro: ['N'],
+  RadioNext: ['0xBE'], RadioPrevious: ['0xBC'], LeanForward: ['Shift'], LeanBack: ['Ctrl'],
+  Horn: ['B'], Handbrake: ['Space'], AircraftYawLeft: ['Q'], AircraftYawRight: ['E'],
   AircraftRollLeft: [], AircraftRollRight: [], AircraftFire: [],
   AircraftPitchForward: ['Shift'], AircraftPitchBack: ['Ctrl'], AircraftGear: ['G'], Focus: ['CapsLock', 'Mouse4'],
   RightStickMouse: ['Alt'], LookUp: ['I'], LookDown: ['K'], LookLeft: ['J'], LookRight: ['L'],
@@ -39,6 +42,7 @@ export function resetBinding(b: Bindings, key: string): void {
 const onFoot = ['foot', 'aim']
 const movement = [...onFoot, 'swim', 'vehicle', 'boat', 'aircraft']
 const driving = ['vehicle', 'boat']
+const inVehicle = [...driving, 'aircraft']
 const gameplay = [...onFoot, ...driving]
 const navigation = [...gameplay, 'menu']
 export const actionContexts: Record<string, string[]> = {
@@ -48,6 +52,9 @@ export const actionContexts: Record<string, string[]> = {
   Menu: [...movement, 'menu'], View: movement, DpadUp: navigation, DpadDown: navigation,
   DpadLeft: navigation, DpadRight: navigation,
   Headlights: driving, QuickThrow: onFoot, SwitchShoulder: ['aim'], Dive: ['swim'], VehicleAim: driving, Nitro: driving,
+  Melee: [...onFoot, 'vehicle'],
+  WeaponBareHands: onFoot, WeaponMelee: onFoot, WeaponPistol: onFoot, WeaponGadget: onFoot, WeaponLong: onFoot, WeaponOther: onFoot,
+  RadioNext: inVehicle, RadioPrevious: inVehicle, LeanForward: driving, LeanBack: driving,
   Horn: driving, Handbrake: ['vehicle'], AircraftYawLeft: ['aircraft'], AircraftYawRight: ['aircraft'],
   AircraftRollLeft: ['aircraft'], AircraftRollRight: ['aircraft'], AircraftFire: ['aircraft'],
   AircraftPitchForward: ['aircraft'], AircraftPitchBack: ['aircraft'], AircraftGear: ['aircraft'],
@@ -87,6 +94,9 @@ function codes(token: string): (number | string)[] {
   return [vk]
 }
 
+// Reload and melee are one key by default, as on the controller.
+const sharesReload = (a: string, b: string) => (a === 'B' && b === 'Melee') || (a === 'Melee' && b === 'B')
+
 export type BindingConflict = { index: number; others: string[] }
 
 export function bindingConflicts(keys: Bindings['keys'], single: string[]): Map<string, BindingConflict[]> {
@@ -96,7 +106,7 @@ export function bindingConflicts(keys: Bindings['keys'], single: string[]): Map<
       action, index, keys: codes(token), contexts: actionContexts[action] ?? [],
     })))
   for (const slot of slots) {
-    const others = slots.filter(other => other.action !== slot.action &&
+    const others = slots.filter(other => other.action !== slot.action && !sharesReload(slot.action, other.action) &&
       slot.keys.some(code => other.keys.includes(code)) &&
       slot.contexts.some(ctx => other.contexts.includes(ctx)))
     if (!others.length) continue

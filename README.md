@@ -15,6 +15,7 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 - **Smoother ray-traced lamp shadows.** The filter never blurs wider than we measured in the game, so there is less grain and contact shadows stay sharp.
 - **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list. Settings and levels that change nothing are gone from the menus.
 - **Faster startup and more map zoom.** A loaded save starts without the camera flight, and the pause menu map can zoom farther out and closer in.
+- **Keys you expect on a PC.** Nitro, horn, radio stations and melee have keys of their own, 1 to 6 choose weapons on foot, and hints show the key you set.
 - Less work for the graphics card and the processor with the same output.
 - First-person view only in vehicles, as an option.
 - Fixes for dark squares in lamp shadows, dots in sun shadows, glowing hair, stains on the wrong object and dark specks on roads.
@@ -64,8 +65,8 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **nakedirony** and **Bionov**: bright sky in raw reflections.
   - **MaximiliumM**: lamp shadows, and light on people and hair.
   - **manupa14**: dots in sun shadows and vanishing far trees.
-- **[Jaxe](https://github.com/JaxeMaster/Jaxe)**: **Dexterzoo** fixed the dark squares in ray-traced lamp shadows, and the black decal tiles from an idea by **Pooldead**.
   - **brunofgmag**: four samples for contact shading.
+- **[Jaxe](https://github.com/JaxeMaster/Jaxe)**: **Dexterzoo** fixed the dark squares in ray-traced lamp shadows, and the black decal tiles from an idea by **Pooldead**.
 - **Vodka Continued** (GPL-3.0-or-later), by **ClemEsBot1**, provided the code that the smoother lamp shadows started from. Octumbra uses its own blur width and sampling, so contact shadows stay sharp. It also provided the wider fix for dark specks on roads, first written by **rison1337**, first person in vehicles, the nitro key and the idea of the field for extra variables. Its authors also provided:
   - **Selene0623**, after **iTwiixZ**, and **druideirabr**: safer saves and crash reports.
   - **Ibn_batutta**, **Ibn_razzi** and **corych**: memory fixes and savings in processor time.

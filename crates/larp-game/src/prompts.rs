@@ -7,7 +7,8 @@
 //! gamepad binds to the icon's control. [`playstation`] redraws the letters
 //! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
 //! movie to the title. The movie is recognised by its structure, and nothing
-//! of it is kept here. Prompts do not follow rebinding; they follow a device
+//! of it is kept here. Prompts do not follow rebinding, except those of the
+//! actions with a key of their own ([`hook::key_icon`]); they follow a device
 //! change only from the next load of the icon movie (`hook::Pick`), and the
 //! title's animated prompts keep their own pictures.
 
@@ -544,6 +545,51 @@ fn still_shapes(sprite: &Sprite) -> Option<Vec<u16>> {
     Some(placed.into_iter().map(|(_, shape)| shape).collect())
 }
 
+/// The icon number of the cap of virtual key 0. The title's own numbers end at 59.
+const KEY_ICONS: u32 = 1000;
+
+/// A copy of the icon movie that shows the caps of some keys in place of its icons.
+pub(crate) struct KeyCaps {
+    movie: Vec<u8>,
+    /// The icon number each key's cap was drawn over.
+    drawn: Vec<(u32, u8)>,
+}
+
+/// Caps for every key with a label, each on its own. An action that no
+/// gamepad button stands for can then show any key, also after a rebind.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows hook draws key caps")
+)]
+pub(crate) fn every_key_cap(
+    movie: &[u8],
+    glyph: &dyn Fn(char) -> Option<Glyph>,
+) -> Result<Vec<KeyCaps>, Refusal> {
+    let original = read_icons(movie)?;
+    let single = |number| controls(number).filter(|controls| controls.len() == 1);
+    let slots: Vec<(u32, &Vec<u16>)> = original.icons.iter()
+        .filter(|(number, shapes)| single(*number).is_some() && shapes.len() >= 2)
+        .map(|(number, shapes)| (*number, shapes))
+        .collect();
+    if slots.is_empty() {
+        return Err(Refusal::NothingDrawn);
+    }
+    let keys: Vec<u8> = (1..=u8::MAX).filter(|&key| key_label(key).is_some()).collect();
+    keys.chunks(slots.len()).map(|keys| {
+        let caps = draw_key_caps(movie, glyph, &|wanted| {
+            let slot = slots.iter().position(|&(number, _)| single(number) == Some(wanted))?;
+            Some(vec![key_label(*keys.get(slot)?)?])
+        })?;
+        let read = Movie::parse(&caps).ok_or(Refusal::Unreadable)?;
+        let drawn = slots.iter().zip(keys)
+            // Without a glyph the title's picture is still there.
+            .filter(|((_, shapes), _)| shapes.iter().any(|&id| read.shape_look(id) != original.movie.shape_look(id)))
+            .map(|(&(number, _), &key)| (number, key))
+            .collect();
+        Ok(KeyCaps { movie: caps, drawn })
+    }).collect()
+}
+
 /// The controls an icon number pictures.
 fn controls(number: u32) -> Option<&'static [PadControl]> {
     ICONS
@@ -1026,6 +1072,7 @@ pub(crate) fn with_alternates(
     base: &[u8],
     looks: &[(Option<Style>, &[u8])],
     driving: Option<&[u8]>,
+    key_caps: &[KeyCaps],
 ) -> Result<(Vec<u8>, Vec<Exported>), Refusal> {
     let movie = Movie::parse(base).ok_or(Refusal::NotIconMovie)?;
     let read: Vec<(Option<Style>, Icons)> = looks
@@ -1086,6 +1133,19 @@ pub(crate) fn with_alternates(
             let class = icon_class(DRIVE_PLATFORM, number);
             copies.push(gfx::SpriteCopy { from: &icons.movie, sprite, class });
             driving_icons |= 1 << number;
+        }
+    }
+    let cap_movies: Vec<Movie> = key_caps.iter()
+        .map(|caps| Movie::parse(&caps.movie))
+        .collect::<Option<_>>()
+        .ok_or(Refusal::Unreadable)?;
+    for (caps, from) in key_caps.iter().zip(&cap_movies) {
+        let classes = from.classes().ok_or(Refusal::Unreadable)?;
+        for &(number, key) in &caps.drawn {
+            let name = icon_class(TITLE_PLATFORM, number);
+            let &(sprite, _) = classes.iter().find(|(_, class)| *class == name.as_slice()).ok_or(Refusal::Unreadable)?;
+            // Under a name of the title's own kind, so that it is found with or without the lookup.
+            copies.push(gfx::SpriteCopy { from, sprite, class: icon_class(TITLE_PLATFORM, KEY_ICONS + u32::from(key)) });
         }
     }
     let mut abc = Abc::new();
@@ -1386,7 +1446,7 @@ mod tests {
         let bound = [(PadControl::LeftStick, vec![0x11]), (PadControl::B, vec![b'R'])];
         let keys = super::draw_key_caps(&own, &square, &|c| super::labels_for(Some(&bound), c)).unwrap();
         let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
-        let (_, exported) = super::with_alternates(&keys, &looks, None).unwrap();
+        let (_, exported) = super::with_alternates(&keys, &looks, None, &[]).unwrap();
         let available = exported[1].numbers;
         assert_eq!(available & (1 << 16), 0);
         assert_eq!(selected(standard, 5, available), icon_class(alternate_platform(None), 31));
@@ -1873,7 +1933,7 @@ mod tests {
         let bound = [(PadControl::A, vec![1]), (PadControl::B, vec![2]), (PadControl::X, vec![4])];
         let keys = draw_key_caps(&own, &|_| None, &|c| labels_for(Some(&bound), c)).unwrap();
         let style = Some(Style::KeyCaps);
-        let (combined, _) = with_alternates(&own, &[(None, &own), (style, &keys)], None).unwrap();
+        let (combined, _) = with_alternates(&own, &[(None, &own), (style, &keys)], None, &[]).unwrap();
         let movie = Movie::parse(&combined).unwrap();
         let classes = movie.classes().unwrap();
         let sprites = movie.sprites().unwrap();
@@ -2079,7 +2139,7 @@ mod tests {
                 (LITERAL_A_SLOT, vec![literal_key]),
             ];
             let driving = draw_key_caps(&own, glyph, &|c| labels_for(Some(&bindings), c)).unwrap();
-            super::with_alternates(&keys, &looks, Some(&driving)).unwrap().0
+            super::with_alternates(&keys, &looks, Some(&driving), &[]).unwrap().0
         };
         let combined = draw(VK_RETURN, &square);
         let movie = Movie::parse(&combined).unwrap();
@@ -2169,7 +2229,7 @@ mod tests {
         let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
         let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
 
-        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys)).unwrap();
+        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys), &[]).unwrap();
 
         let movie = Movie::parse(&combined).expect("a whole movie, its length in its header");
         let classes = movie.classes().unwrap();
@@ -2220,6 +2280,49 @@ mod tests {
     }
 
     #[test]
+    fn a_served_movie_has_a_cap_of_its_own_for_every_key_with_a_label() {
+        use larp_formats::gfx::Movie;
+
+        use super::playstation::tests::title_like;
+        use super::{KEY_ICONS, Style, TITLE_PLATFORM, every_key_cap, icon_class, key_label, with_alternates};
+
+        let own = title_like();
+        let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
+        let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
+        let caps = every_key_cap(&own, &square).unwrap();
+        let (plain, plain_looks) = with_alternates(&keys, &looks, None, &[]).unwrap();
+        let (combined, looks) = with_alternates(&keys, &looks, None, &caps).unwrap();
+        assert_eq!(looks, plain_looks, "the looks of the title's icons stay as they were");
+        assert!(combined.len() < plain.len() + (256 << 10), "{} from {}", combined.len(), plain.len());
+        let movie = Movie::parse(&combined).unwrap();
+        let classes = movie.classes().unwrap();
+        for (id, class) in Movie::parse(&plain).unwrap().classes().unwrap() {
+            assert!(classes.contains(&(id, class)), "every other class keeps its sprite");
+        }
+        let sprites = movie.sprites().unwrap();
+        let cap = |key: u8| {
+            let name = icon_class(TITLE_PLATFORM, KEY_ICONS + u32::from(key));
+            let &(id, _) = classes.iter().find(|(_, class)| *class == name.as_slice())?;
+            let sprite = sprites.iter().find(|sprite| sprite.id == id).unwrap();
+            Some(drawing(&combined, super::still_shapes(sprite).unwrap()[1]))
+        };
+        for key in 1..=u8::MAX {
+            assert_eq!(cap(key).is_some(), key_label(key).is_some(), "key {key:#x}");
+        }
+        assert_ne!(cap(b'T'), cap(0x74), "one letter and two");
+        assert_eq!(cap(0xA2), cap(0x11), "both are Ctrl");
+    }
+
+    #[test]
+    fn a_key_without_a_glyph_gets_no_cap() {
+        let own = super::playstation::tests::title_like();
+        let no_t = |c| (c != 'T').then(|| square(c)).flatten();
+        let drawn: Vec<u8> = super::every_key_cap(&own, &no_t).unwrap().iter()
+            .flat_map(|caps| caps.drawn.iter().map(|&(_, key)| key)).collect();
+        assert!(!drawn.contains(&b'T') && drawn.contains(&b'U'));
+    }
+
+    #[test]
     fn the_title_keeps_its_own_classes_unless_live_symbols_are_asked_for() {
         use larp_formats::gfx::Movie;
 
@@ -2232,7 +2335,7 @@ mod tests {
         if !with_live_symbols(None) {
             return;
         }
-        let (combined, _) = with_alternates(&keys, &looks, None).unwrap();
+        let (combined, _) = with_alternates(&keys, &looks, None, &[]).unwrap();
         let classes = Movie::parse(&combined).unwrap().classes().unwrap();
         for (id, class) in Movie::parse(&keys).unwrap().classes().unwrap() {
             assert!(classes.contains(&(id, class)));

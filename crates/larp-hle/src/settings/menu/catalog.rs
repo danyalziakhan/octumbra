@@ -175,10 +175,13 @@ const BINDINGS: &[Group] = &[
     ]),
     group("Combat", &[
         bind("RT"), bind("LT"), bind("B"), bind("LB"), bind("RB"),
-        bind("QuickThrow"), bind("SwitchShoulder"), bind("Focus"),
+        bind("Melee"), bind("QuickThrow"), bind("SwitchShoulder"), bind("Focus"),
+        bind("WeaponBareHands"), bind("WeaponMelee"), bind("WeaponPistol"),
+        bind("WeaponGadget"), bind("WeaponLong"), bind("WeaponOther"),
     ]),
     group("Vehicles", &[
         bind("Y"), bind("Handbrake"), bind("Horn"), bind("Nitro"), bind("Headlights"), bind("VehicleAim"),
+        bind("RadioNext"), bind("RadioPrevious"), bind("LeanForward"), bind("LeanBack"),
     ]),
     group("Aircraft", &[
         bind("AircraftYawLeft"), bind("AircraftYawRight"), bind("AircraftPitchForward"),

@@ -22,6 +22,8 @@ pub mod modules;
 pub mod mouselook;
 pub mod native_actions;
 mod nitro;
+mod prompt_keys;
+mod radio;
 pub mod population;
 mod registry;
 pub mod rainrange;

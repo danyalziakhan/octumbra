@@ -112,7 +112,7 @@ struct SlabCharge<'a>(&'a AtomicU64);
 
 impl<'a> SlabCharge<'a> {
     fn reserve(bytes: &'a AtomicU64, live: u64, budget: u64) -> Option<Self> {
-        bytes.fetch_update(Relaxed, Relaxed, |current| {
+        bytes.try_update(Relaxed, Relaxed, |current| {
             may_grow_slab(live, current, budget).then(|| current + SLAB_SIZE)
         }).ok()?;
         Some(Self(bytes))

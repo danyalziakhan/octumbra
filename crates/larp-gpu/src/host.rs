@@ -7346,7 +7346,7 @@ impl ReleaseQueue {
         }
         let most = self.most;
         let room = |pending: u64| pending.checked_add(bytes).filter(|&sum| pending == 0 || sum <= most);
-        if self.pending.fetch_update(Ordering::AcqRel, Ordering::Acquire, room).is_err() {
+        if self.pending.try_update(Ordering::AcqRel, Ordering::Acquire, room).is_err() {
             return Some(gone);
         }
         use std::sync::mpsc::TrySendError::{Disconnected, Full};
@@ -18730,7 +18730,7 @@ impl HostList {
         carriers_on()
             && self.can_carry()
             && PENDING_CLOSES
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MOST_PENDING_CLOSES).then_some(n + 1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MOST_PENDING_CLOSES).then_some(n + 1))
                 .is_ok()
     }
 
@@ -18850,7 +18850,7 @@ impl HostList {
         let can_park = can_park && crate::capture::folder().is_none() && !crate::passrec::on();
         can_park
             && PENDING_CLOSES
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MOST_PENDING_CLOSES).then_some(n + 1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MOST_PENDING_CLOSES).then_some(n + 1))
                 .is_ok()
     }
 

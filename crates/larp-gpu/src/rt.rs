@@ -2599,7 +2599,7 @@ impl Outside {
         }
         let now = crate::host::now_us().max(1);
         let due = |said: u64| (said == 0 || now.saturating_sub(said) >= EVERY_US).then_some(now);
-        if SAID.fetch_update(Ordering::Relaxed, Ordering::Relaxed, due).is_ok() {
+        if SAID.try_update(Ordering::Relaxed, Ordering::Relaxed, due).is_ok() {
             tracing::warn!(
                 "host ray tracing: {} of {entries} bottom levels for top levels start outside the buffer that holds \
                  them, the first at {:#x}",
@@ -6873,7 +6873,7 @@ fn build_log_take() -> Option<u64> {
 
 /// Counts one build off `left`; false, without a write, once it is zero.
 fn take_one(left: &AtomicU64) -> bool {
-    left.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
+    left.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
 }
 
 /// As [`take_one`], numbering each build taken from `next` (no number is

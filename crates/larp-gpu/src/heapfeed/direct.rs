@@ -187,7 +187,7 @@ impl Stripe {
     /// Take `taken` carried a copy into the stripe for submission `number`.
     /// A copy queued since then waits for a later take and keeps its mark.
     fn sent(&self, number: u64, taken: usize) {
-        let _ = self.copy.fetch_update(AcqRel, Acquire, |mark| {
+        let _ = self.copy.try_update(AcqRel, Acquire, |mark| {
             (mark & PENDING != 0 && mark <= pending(taken)).then_some(number)
         });
     }
@@ -195,7 +195,7 @@ impl Stripe {
     /// Take `taken` carried a copy into the stripe that had no upload memory:
     /// its mark waits on, for the next take, which carries it again.
     fn lost(&self, taken: usize) {
-        let _ = self.copy.fetch_update(AcqRel, Acquire, |mark| {
+        let _ = self.copy.try_update(AcqRel, Acquire, |mark| {
             (mark & PENDING != 0 && mark <= pending(taken)).then_some(pending(taken + 1))
         });
     }

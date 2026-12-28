@@ -1996,7 +1996,7 @@ impl Drop for WorkerLifetime {
 }
 
 fn claim_excess(count: &AtomicUsize, limit: usize) -> bool {
-    count.fetch_update(AcqRel, Acquire, |n| (n > limit).then(|| n - 1)).is_ok()
+    count.try_update(AcqRel, Acquire, |n| (n > limit).then(|| n - 1)).is_ok()
 }
 
 // One admission spans any number of handoffs. A pressure yield returns
@@ -2324,7 +2324,7 @@ fn boost_limit(pressure: Pressure, blocked: bool) -> usize {
 }
 
 fn reserve_boost(count: &AtomicUsize, limit: usize, apply: impl FnOnce() -> bool) -> bool {
-    if count.fetch_update(AcqRel, Acquire, |n| (n < limit).then_some(n + 1)).is_err() {
+    if count.try_update(AcqRel, Acquire, |n| (n < limit).then_some(n + 1)).is_err() {
         return false;
     }
     if apply() {

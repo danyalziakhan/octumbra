@@ -22,13 +22,15 @@ foreach ($tool in $curl, $tar) {
 if (-not $Destination) { $Destination = Join-Path $PSScriptRoot '..\.toolchain' }
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $Destination = (Get-Item -LiteralPath $Destination).FullName
+# build-local.ps1 has its screen output set up already.
+$ownUi = -not $Ui
+if ($ownUi) {
+    . (Join-Path $PSScriptRoot 'build-ui.ps1')
+    $Ui = New-Ui -LogPath (Join-Path $Destination 'setup.log') -Steps 1
+    Start-Step 'Build tools'
+}
 $groups = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'toolchain.json') | ConvertFrom-Json).groups
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-function Invoke-Tool([string]$Path, [string[]]$Arguments) {
-    & $Path @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "$(Split-Path -Leaf $Path) failed with exit code $LASTEXITCODE." }
-}
 
 function Get-Sha256([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
@@ -43,20 +45,59 @@ function Test-Download($File, [string]$Path) {
 
 function Receive-Group($Group, [string]$Folder) {
     New-Item -ItemType Directory -Force -Path $Folder | Out-Null
-    $missing = @($Group.files | Where-Object { -not (Test-Download $_ (Join-Path $Folder $_.name)) })
-    if ($missing.Count) {
-        $size = [math]::Ceiling(($missing | Measure-Object -Property size -Sum).Sum / 1MB)
-        Write-Host "Downloading $($Group.label) ($size MB)..."
+    $rounds = 8
+    $wrong = 0
+    $sizes = New-Object Collections.Generic.Queue[object]
+    $showSize = {
+        $have = 0
+        foreach ($path in $paths) {
+            $info = New-Object IO.FileInfo($path)
+            if ($info.Exists) { $have += $info.Length }
+        }
+        # The speed of the last five seconds.
+        $now = $Ui.Clock.Elapsed.TotalSeconds
+        $sizes.Enqueue(@($now, $have))
+        while ($now - $sizes.Peek()[0] -gt 5) { [void]$sizes.Dequeue() }
+        $first = $sizes.Peek()
+        $speed = if ($now - $first[0] -ge 1) { '{0:N1} MB/s' -f ([math]::Max(0, $have - $first[1]) / 1MB / ($now - $first[0])) }
+        Update-Line $have $size ('{0,3}%' -f [math]::Min(99, [math]::Floor(100 * $have / $size))) $speed
+    }
+    $paths = $Group.files | ForEach-Object { Join-Path $Folder $_.name }
+    $size = ($Group.files | Measure-Object -Property size -Sum).Sum
+    for ($round = 1; ; $round++) {
+        $missing = @($Group.files | Where-Object { -not (Test-Download $_ (Join-Path $Folder $_.name)) })
+        if (-not $missing.Count) { return }
+        if ($round -gt $rounds) { throw "The download '$($missing[0].name)' could not be completed." }
         $config = foreach ($file in $missing) {
             "url = `"$($file.url)`""
             "output = `"$((Join-Path $Folder $file.name).Replace('\', '/'))`""
         }
         $list = Join-Path $Folder 'curl.txt'
         [IO.File]::WriteAllLines($list, [string[]]$config)
-        Invoke-Tool $curl @('--fail', '--location', '--silent', '--show-error', '--retry', '8', '--retry-all-errors', '--connect-timeout', '20', '--speed-limit', '10000', '--speed-time', '20', '--parallel', '--parallel-max', '6', '--config', $list)
-    }
-    foreach ($file in $missing) {
-        if (-not (Test-Download $file (Join-Path $Folder $file.name))) { throw "The download '$($file.name)' does not match its checksum." }
+        # A new connection is often faster than one that has become slow. Files continue where they stopped.
+        # After three rounds, a line that is just slow may take its time.
+        $slowest = if ($round -le 3) { '200000' } else { '10000' }
+        $report = '%{filename_effective}: %{size_download} bytes in %{time_total} s, HTTP %{http_code} from %{remote_ip} %{errormsg}\n'
+        try {
+            Invoke-Logged $curl @('--fail', '--location', '--silent', '--show-error', '--continue-at', '-', '--connect-timeout', '20', '--speed-limit', $slowest, '--speed-time', '20', '--write-out', $report, '--parallel', '--parallel-max', '6', '--config', $list) -OnTick $showSize
+            $failure = $null
+        } catch {
+            $failure = $_
+            Write-Log "Round $round of ${rounds}: $($_.Exception.Message)"
+        }
+        foreach ($file in $missing) {
+            $path = Join-Path $Folder $file.name
+            if (-not (Test-Path -LiteralPath $path) -or (Test-Download $file $path)) { continue }
+            $refused = $Ui.Output | Where-Object { $_.Contains("$($file.name): ") -and $_ -match 'HTTP 416|byte ranges' }
+            if ($failure -and -not $refused) { continue }
+            # Complete but wrong, or not possible to continue: start over with this file.
+            Remove-Item -LiteralPath $path -Force
+            if (-not $failure -and ++$wrong -ge 3) { throw "The download '$($file.name)' does not match its checksum." }
+        }
+        if ($failure) {
+            if ($round -eq $rounds) { throw $failure }
+            if ($failure.Exception.Message -notmatch 'exit code 28\.') { Start-Sleep -Seconds ([math]::Min(10, 2 * $round)) }
+        }
     }
 }
 
@@ -97,16 +138,16 @@ $install = @{
         $exe = Get-ChildItem -LiteralPath $files -Recurse -Filter zstd.exe | Select-Object -First 1
         # Windows 10's tar cannot read zstd, so it is unpacked in two steps.
         $plain = Join-Path $files 'clang.tar'
-        Invoke-Tool $exe.FullName @('-d', '-q', '-f', '--long=31', (Join-Path $files $archive.name), '-o', $plain)
+        Invoke-Logged $exe.FullName @('-d', '-q', '-f', '--long=31', (Join-Path $files $archive.name), '-o', $plain)
         $top = $archive.name -replace '\.tar\.zst$'
-        Invoke-Tool $tar @('-xf', $plain, '-C', $target, '--strip-components=1', "$top/bin/clang-cl.exe", "$top/bin/clang.exe", "$top/lib/clang/*/include")
+        Invoke-Logged $tar @('-xf', $plain, '-C', $target, '--strip-components=1', "$top/bin/clang-cl.exe", "$top/bin/clang.exe", "$top/lib/clang/*/include")
     }
     node = {
         param($group, $files, $target)
         $node = $group.files | Where-Object name -Like 'node*'
         Expand-Zip (Join-Path $files $node.name) $target (($node.name -replace '\.zip$') + '/')
         $pnpm = New-Item -ItemType Directory -Force -Path (Join-Path $target 'pnpm')
-        Invoke-Tool $tar @('-xf', (Join-Path $files ($group.files | Where-Object name -Like 'pnpm*').name), '-C', $pnpm.FullName, '--strip-components=1')
+        Invoke-Logged $tar @('-xf', (Join-Path $files ($group.files | Where-Object name -Like 'pnpm*').name), '-C', $pnpm.FullName, '--strip-components=1')
     }
     rust = {
         param($group, $files, $target)
@@ -115,23 +156,35 @@ $install = @{
             $env:RUSTUP_HOME = Join-Path $target 'rustup'
             $env:CARGO_HOME = Join-Path $target 'cargo'
             $env:RUSTUP_INIT_SKIP_PATH_CHECK = 'yes'
-            Invoke-Tool (Join-Path $files $group.files[0].name) @('-y', '-q', '--no-modify-path', '--profile', 'minimal', '--default-host', 'x86_64-pc-windows-msvc', '--default-toolchain', $group.version)
+            Invoke-Logged (Join-Path $files $group.files[0].name) @('-y', '-q', '--no-modify-path', '--profile', 'minimal', '--default-host', 'x86_64-pc-windows-msvc', '--default-toolchain', $group.version) -OnTick { Update-Line -Note 'downloading and installing' }
         } finally { $env:RUSTUP_HOME, $env:CARGO_HOME, $env:RUSTUP_INIT_SKIP_PATH_CHECK = $saved }
     }
 }
 
-foreach ($group in $groups) {
+$todo = @($groups | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Destination "$($_.name)\$($_.version)\.complete")) })
+if ($todo.Count) { Open-List }
+foreach ($group in $todo) {
     $target = Join-Path $Destination "$($group.name)\$($group.version)"
     $done = Join-Path $target '.complete'
-    if (Test-Path -LiteralPath $done) { continue }
+    Start-Line "        $($group.label)"
     $files = Join-Path $Destination "download\$($group.name)"
+    # Before the download, so a file in use shows up at once.
+    if (Test-Path -LiteralPath $target) {
+        Stop-Helper $target
+        Remove-Item -LiteralPath $target -Recurse -Force
+    }
     Receive-Group $group $files
-    Write-Host "Unpacking $($group.label)..."
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    $Ui.Drawn = $null
+    Update-Line -Note 'unpacking'
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     & $install[$group.name] $group $files $target
     New-Item -ItemType File -Path $done | Out-Null
     Remove-Item -LiteralPath $files -Recurse -Force
+    Stop-Line "$([math]::Ceiling(($group.files | Measure-Object -Property size -Sum).Sum / 1MB)) MB"
 }
 $downloads = Join-Path $Destination 'download'
 if (Test-Path -LiteralPath $downloads) { Remove-Item -LiteralPath $downloads -Recurse -Force }
+if ($ownUi) {
+    Stop-Line
+    $Ui.Log.Dispose()
+}

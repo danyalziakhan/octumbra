@@ -2890,7 +2890,7 @@ fn streamline_frame(
         // Alt-Tab recovery does not flicker to 1x, but never fabricate generated
         // frames when DLSS-G has genuinely stopped (#157) or when the preceding
         // swap-chain Present was not accepted (e.g. DXGI_STATUS_OCCLUDED).
-        let grace = REARM_GRACE.fetch_update(Relaxed, Relaxed, |n| Some(n.saturating_sub(1))).unwrap_or(0);
+        let grace = REARM_GRACE.try_update(Relaxed, Relaxed, |n| Some(n.saturating_sub(1))).unwrap_or(0);
         if presented >= 2 {
             REARM_GRACE.store(0, Relaxed);
         }

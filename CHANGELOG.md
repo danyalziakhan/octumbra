@@ -108,7 +108,7 @@ The controller changes are not tested locally with a controller, but they are ve
 
 ## Platform
 
-- Added `build.cmd`, which downloads the build tools and builds everything.
+- Added `build.cmd`, which downloads the build tools and builds everything. It shows the progress of each step and saves the full output to a log. `build.cmd -Help` lists its options, such as `-Clean`.
 - Removed Linux, Wine and Proton support.
 
 ## Objects

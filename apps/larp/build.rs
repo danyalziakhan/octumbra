@@ -127,7 +127,7 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Result<(), String> {
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str, date: SystemTime) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let run = Command::new(dxc)
         .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt, "-Qstrip_reflect"])
@@ -139,6 +139,11 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Resu
     if !run.status.success() {
         return Err(format!("{}:\n{}", from.display(), String::from_utf8_lossy(&run.stderr)));
     }
+    // Dated like its newest source. With the current time, Cargo would see a change made after this script
+    // started, and compile the whole program again in the next build.
+    std::fs::File::options().write(true).open(&part)
+        .and_then(|file| file.set_modified(date))
+        .map_err(|e| format!("{}: {e}", part.display()))?;
     std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
 }
 
@@ -175,7 +180,7 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
 // The output directory is locked across builds. Within a build every job
 // owns a distinct destination (and staging file). Limit parallel DXC memory
 // use even on large machines, and keep cargo -j1 serial.
-fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<String>) {
+fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, include: Option<SystemTime>, failed: &mut Vec<String>) {
     if jobs.is_empty() {
         return;
     }
@@ -189,7 +194,10 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
     let queue = std::sync::Mutex::new(jobs.into_iter());
     let worker = || {
         std::iter::from_fn(|| queue.lock().unwrap().next())
-            .filter_map(|(from, to, profile, opt)| compile(&compiler, from, &to, profile, opt).err())
+            .filter_map(|(from, to, profile, opt)| {
+                let date = modified(from).max(include).unwrap_or_else(SystemTime::now);
+                compile(&compiler, from, &to, profile, opt, date).err()
+            })
             .collect::<Vec<_>>()
     };
     std::thread::scope(|scope| {
@@ -208,7 +216,6 @@ fn replacements() {
     let sources = shaders.join("replace");
     let out = repo.join("target").join("shader-replace");
     println!("cargo:rerun-if-changed={}", shaders.display());
-    println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
     let Ok(entries) = std::fs::read_dir(&sources) else {
         return;
@@ -244,6 +251,7 @@ fn replacements() {
         let from = modified(path);
         let extension = if kind == "hlsl" { "dxil" } else { kind };
         let to = out.join(format!("{name}.{extension}"));
+        println!("cargo:rerun-if-changed={}", to.display());
         built.push(to.clone());
         if kind != "hlsl" {
             if modified(&to) < from
@@ -260,14 +268,14 @@ fn replacements() {
         if name == "191ecaed66eea3b1.compute" {
             let dir = out.join("nvidia-od");
             std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-            println!("cargo:rerun-if-changed={}", dir.display());
             let od = dir.join(format!("{name}.dxil"));
+            println!("cargo:rerun-if-changed={}", od.display());
             if !fresh(&od) {
                 jobs.push((path.as_path(), od, profile, "-Od"));
             }
         }
     }
-    compile_pending(jobs, &mut failed);
+    compile_pending(jobs, include, &mut failed);
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
     stage_replacements(&out, &built);
 }

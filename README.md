@@ -41,12 +41,17 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 
 1. Download or clone this repository into a short path, such as `C:\octumbra`.
 2. Double-click `build.cmd`.
+3. Start `octumbra-launcher.exe` in `dist\octumbra-win64`.
 
-Nothing has to be installed first, and no administrator rights are needed. The first run downloads the pinned compilers, the Windows SDK, Rust and Node.js from their publishers. It checks every download and keeps it all in `.toolchain`. By building, you accept the license terms of these tools.
+You don't have to install anything first or have administrator rights. The first run downloads the build tools from their publishers, including Microsoft's compiler and Windows SDK, Rust and Node.js. They stay in the `.toolchain` folder. By building, you accept their license terms.
 
-The program is optimized with a profile recorded in the game, which is part of this repository. That makes the build take longer: about 16 minutes on our PC, after the downloads.
+After the downloads, a full build takes about 20 to 30 minutes. Most of that goes into optimizing Octumbra with a profile we recorded in the game.
 
-The result is in `dist\octumbra-win64`. Start `octumbra-launcher.exe` there. The launcher downloads the runtimes that your graphics card and settings need, such as DLSS. You can turn this off in its settings.
+If the build stops with an error, fix the cause and run `build.cmd` again. It continues where it left off. The logs are in `target\logs`.
+
+To start over, open a terminal in the folder and run `build.cmd -Clean`. It asks before it deletes anything and leaves `dist` alone. `build.cmd -Help` lists the other options, such as building only the launcher.
+
+The launcher downloads what your graphics card and settings need, such as DLSS. You can turn this off in its settings.
 
 ## License and credits
 

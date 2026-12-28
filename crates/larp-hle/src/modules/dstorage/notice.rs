@@ -89,7 +89,7 @@ impl Slot {
         COUNTS.published(done, result);
         self.done.store(done, Relaxed);
         self.published.store(now(), Relaxed);
-        let _ = self.state.fetch_update(Release, Relaxed, |s| {
+        let _ = self.state.try_update(Release, Relaxed, |s| {
             (s & MASK == generation).then_some(s | PUBLISHED)
         });
     }
@@ -99,7 +99,7 @@ impl Slot {
     pub(super) fn poll(&self, generation: u64, result: HRESULT, now: impl FnOnce() -> u64) -> Option<(bool, [u64; 2])> {
         if generation == 0 { return None; }
         if result == E_PENDING {
-            let _ = self.state.fetch_update(Relaxed, Relaxed, |s| {
+            let _ = self.state.try_update(Relaxed, Relaxed, |s| {
                 (s & MASK == generation && s & POLLED == 0).then_some(s | POLLED)
             });
             return None;
@@ -107,7 +107,7 @@ impl Slot {
         let observed = now();
         let done = self.done.load(Relaxed);
         let published = self.published.load(Relaxed);
-        let state = self.state.fetch_update(AcqRel, Acquire, |s| {
+        let state = self.state.try_update(AcqRel, Acquire, |s| {
             (s & MASK == generation && s & PUBLISHED != 0).then_some(0)
         }).ok()?;
         if result != S_OK || done == 0 { return None; }

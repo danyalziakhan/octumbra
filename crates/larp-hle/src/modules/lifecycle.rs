@@ -547,7 +547,7 @@ mod close_tests {
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
-    const CHILD: &str = "VODKA_TEST_WINDOW_LOST";
+    const CHILD: &str = "OCTUMBRA_TEST_WINDOW_LOST";
 
     #[test]
     fn a_refused_thread_is_reported_and_does_not_panic() {

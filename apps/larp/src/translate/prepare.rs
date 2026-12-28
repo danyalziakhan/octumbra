@@ -1039,12 +1039,12 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Set `VODKA_TEST_GAME` to the game folder. Reads its archives up to `MAX_FILE`, but no other folder:
+    /// Set `OCTUMBRA_TEST_GAME` to the game folder. Reads its archives up to `MAX_FILE`, but no other folder:
     /// builds and mods kept there hold shaders of their own.
     #[test]
     #[ignore = "requires the game folder"]
     fn the_shader_files_hold_every_container_of_the_game_folder() {
-        let root = PathBuf::from(std::env::var_os("VODKA_TEST_GAME").unwrap());
+        let root = PathBuf::from(std::env::var_os("OCTUMBRA_TEST_GAME").unwrap());
         let containers = |paths: &[PathBuf]| {
             let start = Instant::now();
             let mut found = std::collections::BTreeSet::new();
@@ -1612,7 +1612,7 @@ mod tests {
     #[test]
     fn preparation_resolves_the_game_profile_without_creating_it() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("vodka-prep-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("octumbra-prep-{}-{nonce}", std::process::id()));
         std::fs::create_dir(&dir)?;
         let cfg = larp_core::Config {
             game_dir: Some(dir.clone()),
@@ -1728,7 +1728,7 @@ mod tests {
     #[test]
     fn scan_stops_at_the_first_rejected_job_for_small_and_windowed_files() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("vodka-stop-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("octumbra-stop-{}-{nonce}", std::process::id()));
         for offset in [0, (1 << 20) - 2] {
             let mut data = vec![0; offset];
             for id in 1..=2 {
@@ -1759,7 +1759,7 @@ mod tests {
     #[test]
     fn scan_submits_each_distinct_container_once() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("vodka-scan-{}-{nonce}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("octumbra-scan-{}-{nonce}", std::process::id()));
         std::fs::create_dir(&root)?;
         let mut shader = [0u8; 32];
         shader[..4].copy_from_slice(b"DXBC");
@@ -1795,7 +1795,7 @@ mod tests {
     fn scan_finds_packed_shaders_in_nested_files() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let root =
-            std::env::temp_dir().join(format!("vodka-packed-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("octumbra-packed-{}-{nonce}", std::process::id()));
         let dir = root.join("nested");
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("archive");
@@ -2079,7 +2079,7 @@ mod tests {
 
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let path =
-            std::env::temp_dir().join(format!("vodka-progress-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("octumbra-progress-{}-{nonce}", std::process::id()));
         let mut data = Vec::new();
         for id in 1..=4 {
             data.extend_from_slice(&dxbc_fixture(id));
@@ -2224,7 +2224,7 @@ mod tests {
 
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let path =
-            std::env::temp_dir().join(format!("vodka-abort-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("octumbra-abort-{}-{nonce}", std::process::id()));
         let mut data = Vec::new();
         for id in 1..=3 {
             data.extend_from_slice(&dxbc_fixture(id));

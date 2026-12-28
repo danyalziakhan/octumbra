@@ -101,7 +101,7 @@ class Contract(unittest.TestCase):
         doc = dict(artifacts=[ref], payload=dict(bundleSha256="c" * 64, decision="defect"))
         path = self.root / "decision.json"
         proof.atomic(path, doc)
-        with patch.dict(os.environ, VODKA_EVIDENCE_FIXTURE="0"), patch("subprocess.run") as call:
+        with patch.dict(os.environ, OCTUMBRA_EVIDENCE_FIXTURE="0"), patch("subprocess.run") as call:
             proof.review_outcome(doc, path)
             event = proof.loads(call.call_args.kwargs["input"])
             self.assertEqual(call.call_args.args[0][-1], "--terminal")

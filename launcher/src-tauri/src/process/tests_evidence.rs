@@ -498,16 +498,16 @@ fn shader_pack_preflight_skips_dev_and_custom_packs() {
     assert!(shader_pack_warning(&config, root, "release").is_none());
     config.paths.shader_replace = dir.clone();
     assert_eq!(shader_pack_warning(&config, root, "release"), Some(warning));
-    fs::create_dir(dir.join(".vodka-build")).unwrap();
+    fs::create_dir(dir.join(".octumbra-build")).unwrap();
     assert!(shader_pack_warning(&config, root, "release").is_none());
 }
 
 #[cfg(windows)]
 #[test]
-#[ignore = "set VODKA_SHADER_REPLACE_DIR to the unpacked v0.9.0 release pack"]
+#[ignore = "set OCTUMBRA_SHADER_REPLACE_DIR to the unpacked v0.9.0 release pack"]
 fn release_preflight_pairs_the_actual_pack_with_the_selected_core() {
     use crate::pcsetup::shader_pack_warning;
-    let dir = PathBuf::from(std::env::var_os("VODKA_SHADER_REPLACE_DIR").unwrap());
+    let dir = PathBuf::from(std::env::var_os("OCTUMBRA_SHADER_REPLACE_DIR").unwrap());
     let root = dir.parent().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let launcher = "123456789abc-20261220123456";

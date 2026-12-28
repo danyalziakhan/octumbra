@@ -83,7 +83,7 @@ fn tune_allocator() {
 /// The build's identity (`build.rs` `build_id`), kept in the executable as
 /// `OCTUMBRA-BUILD-ID:<id>;` for the release script to check and logged at start.
 #[used]
-static BUILD_ID: &str = concat!("OCTUMBRA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("OCTUMBRA-BUILD-ID:", env!("OCTUMBRA_BUILD_ID"), ";");
 
 /// Octumbra's own version. The package version stays at 0.9.2 because it is part of the function
 /// names, and the PGO profile is matched by those.

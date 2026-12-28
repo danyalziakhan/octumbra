@@ -1,5 +1,5 @@
 //! Release guard for v0.7.2 (eeb86ae). Run after building larp with the release DXC.
-//! Set VODKA_SHADER_REPLACE_DIR to check a staged package instead of the build tree.
+//! Set OCTUMBRA_SHADER_REPLACE_DIR to check a staged package instead of the build tree.
 //! Before building, use `-- --skip shipped_replacements` to check just the source invariants.
 //! A new executable still changes the manifest identity. These checks guard the
 //! formats and key inputs, not actual driver acceptance or a warm launch.
@@ -253,7 +253,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "b72e597a4c6bf6a9983466450feddae51b714c954c888a6f0854ac9f55088bc2",
+        "2183b36af6e3bfb901ea43261cd64b04054edd82f65cfbcab812ff5d0adb0e6f",
     );
 }
 
@@ -268,11 +268,11 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-NonInteractive",
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
+            foreach ($name in $env:OCTUMBRA_HASH_FILES.Split('|')) {
                 (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
             }"#,
         ])
-        .env("VODKA_HASH_FILES", names.join("|"))
+        .env("OCTUMBRA_HASH_FILES", names.join("|"))
         .output()
         .unwrap();
     assert!(
@@ -291,14 +291,14 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
 
 #[test]
 fn shipped_replacements() {
-    let package = std::env::var_os("VODKA_SHADER_REPLACE_DIR");
+    let package = std::env::var_os("OCTUMBRA_SHADER_REPLACE_DIR");
     let dir = package
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| repo().join("target/shader-replace"));
     assert!(
         dir.is_dir(),
-        "missing {}: build larp first or set VODKA_SHADER_REPLACE_DIR to a staged shader-replace folder",
+        "missing {}: build larp first or set OCTUMBRA_SHADER_REPLACE_DIR to a staged shader-replace folder",
         dir.display()
     );
     let expected: BTreeMap<_, _> = SHA256SUMS

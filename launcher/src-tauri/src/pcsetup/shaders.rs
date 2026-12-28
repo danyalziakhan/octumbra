@@ -2,7 +2,7 @@ use super::*;
 /// Summary of files inside `shader-replace/` compared against VODKA's own shipped list.
 #[derive(Debug, Default)]
 pub struct ShaderPackAudit {
-    pub vodka_files: usize,
+    pub octumbra_files: usize,
     missing: std::collections::BTreeSet<&'static str>,
     /// Shader files and pack markers that are not VODKA's (see [`release_shader_name`]).
     pub foreign_files: Vec<PathBuf>,
@@ -184,7 +184,7 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
             .is_some_and(|e| e.eq_ignore_ascii_case("hlsl"))
     }) {
         audit.is_source_tree = true;
-        audit.vodka_files = files.len();
+        audit.octumbra_files = files.len();
         return audit;
     }
     audit.missing.extend(RELEASE_SHADERS.iter().copied());
@@ -194,7 +194,7 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
         };
         let lower = name.to_ascii_lowercase();
         if RELEASE_SHADERS.binary_search(&lower.as_str()).is_ok() {
-            audit.vodka_files += 1;
+            audit.octumbra_files += 1;
             audit.missing.remove(name);
         } else if SHIPPED_SHADERS.binary_search(&lower.as_str()).is_ok() {
             // The renderer skips retired files. Neither count nor remove them.
@@ -251,7 +251,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             false,
         );
     }
-    if audit.vodka_files == 0 && !audit.is_source_tree {
+    if audit.octumbra_files == 0 && !audit.is_source_tree {
         return Check::new(
             "shaders",
             title,
@@ -283,7 +283,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         Status::Ok,
         format!(
             "Clean ({} Octumbra shader files, no foreign shader packs).",
-            audit.vodka_files
+            audit.octumbra_files
         ),
     )
 }
@@ -545,7 +545,7 @@ mod tests {
         let audit = audit_shader_replace(&dir);
         assert_eq!(audit.foreign_files, foreign);
         assert_eq!(audit.foreign_dxil, 1);
-        assert_eq!(audit.vodka_files, RELEASE_SHADERS.len() - 1);
+        assert_eq!(audit.octumbra_files, RELEASE_SHADERS.len() - 1);
 
         clean_shaders(&config, temp.path()).unwrap();
         assert!(foreign.iter().all(|file| !file.exists()));
@@ -584,7 +584,7 @@ mod tests {
             check_shader_replace(&config, temp.path()).status,
             Status::Ok
         );
-        assert_eq!(audit_shader_replace(&dir).vodka_files, 1);
+        assert_eq!(audit_shader_replace(&dir).octumbra_files, 1);
     }
 
     #[test]

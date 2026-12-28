@@ -760,7 +760,7 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
 
 #[cfg(any(windows,test))]
 pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
-    migrate_core_for_build(paths, beside, env!("VODKA_BUILD_ID"))
+    migrate_core_for_build(paths, beside, env!("OCTUMBRA_BUILD_ID"))
 }
 
 #[cfg(any(windows,test))]
@@ -1080,7 +1080,7 @@ mod tests {
             let legacy = dir.path().join(old);
             let ours = dir.path().join("octumbra.exe");
             fs::write(&legacy, b"old").unwrap();
-            fs::write(&ours, format!("MZ\0OCTUMBRA-BUILD-ID:{};", env!("VODKA_BUILD_ID"))).unwrap();
+            fs::write(&ours, format!("MZ\0OCTUMBRA-BUILD-ID:{};", env!("OCTUMBRA_BUILD_ID"))).unwrap();
             let mut paths = Paths {
                 larp_exe: legacy,
                 ..Paths::default()

@@ -39,7 +39,7 @@ pub(super) fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Ou
 }
 
 fn warn_shader_pack_mismatch(config: &Config, root: &Path, output: &mut Output) {
-    if let Some(detail) = crate::pcsetup::shader_pack_warning(config, root, env!("VODKA_BUILD_ID")) {
+    if let Some(detail) = crate::pcsetup::shader_pack_warning(config, root, env!("OCTUMBRA_BUILD_ID")) {
         output.note(format!("Warning: {detail}"));
     }
 }

@@ -8,7 +8,7 @@ use std::{env, process::Command};
 // Config discovery reads current_exe, cwd and environment. Run just this test
 // beside fixture files so parallel tests never see a modified environment.
 pub(crate) fn isolated(setup: impl FnOnce(&mut Command, &Path), check: impl FnOnce(&Path)) {
-    const FIXTURE: &str = "VODKA_LAUNCHER_CONTRACT_FIXTURE";
+    const FIXTURE: &str = "OCTUMBRA_LAUNCHER_CONTRACT_FIXTURE";
     if let Some(root) = env::var_os(FIXTURE) {
         let root = PathBuf::from(root);
         assert_eq!(
@@ -190,7 +190,7 @@ fn migration_prefers_legacy_sibling_and_persists_repairs() {
     let file = root.join("launcher-config.json");
     let old = root.join("old");
     fs::create_dir(&old).unwrap();
-    let stamp = format!("MZ\0OCTUMBRA-BUILD-ID:{};", env!("VODKA_BUILD_ID"));
+    let stamp = format!("MZ\0OCTUMBRA-BUILD-ID:{};", env!("OCTUMBRA_BUILD_ID"));
     fs::write(old.join("octumbra.exe"), &stamp).unwrap();
     fs::write(root.join("octumbra.exe"), &stamp).unwrap();
     let mut paths = Paths {

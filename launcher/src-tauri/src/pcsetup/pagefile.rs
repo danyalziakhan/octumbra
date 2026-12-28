@@ -1421,7 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_refuses_values_changed_outside_vodka() {
+    fn restore_refuses_values_changed_outside_octumbra() {
         let (mut store, facts, expected) = example();
         assert_eq!(apply_transaction(&mut store, &facts, &expected, "op", 1, 1), HelperCode::Done);
         let backup = store.backup.clone().unwrap();

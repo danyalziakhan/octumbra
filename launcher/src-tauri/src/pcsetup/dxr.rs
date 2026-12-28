@@ -851,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_refuses_a_profile_changed_outside_vodka() {
+    fn restore_refuses_a_profile_changed_outside_octumbra() {
         let mut store = Mock::new(Some(0), 1);
         let expected = token(&mut store);
         assert_eq!(apply_transaction(&mut store, EXE, &expected, "op"), HelperCode::Done);

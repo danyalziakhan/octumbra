@@ -2188,9 +2188,9 @@ mod tests {
     // Real release fixtures stay outside the source tree. Check every
     // reader independently so a working writer check cannot mask a gap.
     #[test]
-    #[ignore = "set VODKA_LEGACY_SHADER_REPLACE_DIR to the v0.8.1 shader-replace folder"]
+    #[ignore = "set OCTUMBRA_LEGACY_SHADER_REPLACE_DIR to the v0.8.1 shader-replace folder"]
     fn legacy_tile_pack_is_rejected_even_for_an_explicit_override() {
-        let dir = std::path::PathBuf::from(std::env::var_os("VODKA_LEGACY_SHADER_REPLACE_DIR").unwrap());
+        let dir = std::path::PathBuf::from(std::env::var_os("OCTUMBRA_LEGACY_SHADER_REPLACE_DIR").unwrap());
         for bundled in [true, false] {
             let error = super::read(&dir, bundled).err().expect("legacy pack accepted");
             assert!(error.contains(&dir.display().to_string()));

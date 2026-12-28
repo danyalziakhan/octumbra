@@ -15,7 +15,7 @@ Needs no git checkout. The settings come from vodka/scripts/build-release.ps1 an
   fat LTO, 1 codegen unit     octumbra.exe only. The launcher uses Cargo's release defaults.
   F:\DevCaches\Cargo          Cargo home. Its path is embedded in panic messages.
 
-octumbra.exe is optimized with the profile pgo\vodka.profdata, recorded by scripts\pgo-virage.ps1.
+octumbra.exe is optimized with the profile pgo\octumbra.profdata, recorded by scripts\pgo-virage.ps1.
 Cargo still calls the program "vodka" because the PGO profile finds its functions by name.
 It gets its real name when it is staged.
 .PARAMETER Only
@@ -25,7 +25,7 @@ Text embedded as the build ID, <12 hex>-<14 digits>. By default it comes from th
 of their names, sizes and dates, and the date of the newest one. Without a change it stays the same,
 so nothing is compiled again.
 .PARAMETER PgoProfdata
-Another merged LLVM profile in place of pgo\vodka.profdata, trained with rustc 1.100.1.
+Another merged LLVM profile in place of pgo\octumbra.profdata, trained with rustc 1.100.1.
 .PARAMETER NoPgo
 Builds without a profile in target\quick. Faster to build, for work on the code.
 .PARAMETER PgoGenerate
@@ -287,7 +287,7 @@ try {
     foreach ($path in "$vc\bin\Hostx64\x64\link.exe", "$clang\clang-cl.exe", $dxc, "$node\node.exe", $pnpm, $cargo) {
         if (-not (Test-Path -LiteralPath $path)) { throw "Missing build tool '$path'." }
     }
-    if (-not $PgoGenerate -and -not $PgoProfdata -and -not $NoPgo) { $PgoProfdata = "$repo\pgo\vodka.profdata" }
+    if (-not $PgoGenerate -and -not $PgoProfdata -and -not $NoPgo) { $PgoProfdata = "$repo\pgo\octumbra.profdata" }
     if ($PgoProfdata) { $PgoProfdata = (Resolve-Path -LiteralPath $PgoProfdata).ProviderPath.Replace('\', '/') }
 
     Stop-Line
@@ -322,7 +322,7 @@ try {
             RUSTUP_TOOLCHAIN = $rust
             CARGO_ENCODED_RUSTFLAGS = $null
             CARGO_INCREMENTAL = $null
-            VODKA_BUILD_ID = $BuildId
+            OCTUMBRA_BUILD_ID = $BuildId
             CI = 'true'
         }
 

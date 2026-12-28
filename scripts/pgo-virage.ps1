@@ -246,11 +246,11 @@ if ($Check) { return }
 
 $sysroot = & "$env:USERPROFILE\.cargo\bin\rustc.exe" "+$rust" --print sysroot
 $profdata = "$sysroot\lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-profdata.exe"
-$out = "$repo\pgo\vodka.profdata"
+$out = "$repo\pgo\octumbra.profdata"
 & $profdata merge --failure-mode=any -o $out (Get-ChildItem -LiteralPath $raw -Filter *.profraw).FullName
 if ($LASTEXITCODE -ne 0) { throw 'Could not merge the profiles.' }
 $version = [regex]::Match((Get-Content -Raw -LiteralPath "$repo\apps\larp\Cargo.toml"), '(?m)^version = "([^"]+)"').Groups[1].Value
 @{ rustcVersion = (& "$env:USERPROFILE\.cargo\bin\rustc.exe" "+$rust" --version); larpVersion = $version } |
-    ConvertTo-Json | Set-Content -LiteralPath "$work\vodka.profdata.meta.json"
+    ConvertTo-Json | Set-Content -LiteralPath "$work\octumbra.profdata.meta.json"
 & $profdata show $out
 Write-Host "Wrote $out. Next: .\build.cmd"

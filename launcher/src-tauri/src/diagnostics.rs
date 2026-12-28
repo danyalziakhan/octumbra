@@ -554,7 +554,7 @@ fn report(
     let exe = &config.paths.larp_exe;
     let root = process::runtime_dir(exe).ok();
     let build = root.as_ref().and_then(|_| version::installed_build_id(exe));
-    let launcher_build = env!("VODKA_BUILD_ID");
+    let launcher_build = env!("OCTUMBRA_BUILD_ID");
     let version = version::CURRENT_VERSION;
     let runtime = runtime_version(build.as_deref(), launcher_build, version);
     let mut devices = gpu_lines(hw, Some(&scrub));

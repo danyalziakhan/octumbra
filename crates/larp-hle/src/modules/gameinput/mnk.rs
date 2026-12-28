@@ -4318,7 +4318,7 @@ pub(crate) mod tests {
 
     #[test]
     fn startup_keeps_existing_fallback_bindings() {
-        const CHILD: &str = "VODKA_TEST_FALLBACK_BINDINGS";
+        const CHILD: &str = "OCTUMBRA_TEST_FALLBACK_BINDINGS";
         if let Some(base) = std::env::var_os(CHILD) {
             let base = PathBuf::from(base);
             assert_eq!(base.parent(), Some(std::env::temp_dir().as_path()));
@@ -4329,7 +4329,7 @@ pub(crate) mod tests {
             return;
         }
 
-        let root = std::env::temp_dir().join(format!("vodka-fallback-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("octumbra-fallback-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let fallback = root.join("larp").join("bindings.ini");
         std::fs::create_dir(root.join("larp")).unwrap();
@@ -4364,13 +4364,13 @@ pub(crate) mod tests {
     // Run in a child so the process-wide store and watcher use a private file.
     #[test]
     fn watch_external_saves() {
-        if std::env::var_os("VODKA_TEST_BINDINGS_CHILD").is_none() {
-            let path = std::env::temp_dir().join(format!("vodka-bindings-{}.ini", std::process::id()));
+        if std::env::var_os("OCTUMBRA_TEST_BINDINGS_CHILD").is_none() {
+            let path = std::env::temp_dir().join(format!("octumbra-bindings-{}.ini", std::process::id()));
             // Older versions turned keyboard and mouse off over the second line.
             save_atomic(&path, "MoveUp = W\nA = F13\n").unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "modules::gameinput::mnk::tests::watch_external_saves"])
-                .env("VODKA_TEST_BINDINGS_CHILD", &path)
+                .env("OCTUMBRA_TEST_BINDINGS_CHILD", &path)
                 .env("LARP_MNK", "1")
                 .env("LARP_MNK_BINDINGS", &path)
                 .status()
@@ -4379,7 +4379,7 @@ pub(crate) mod tests {
             assert!(status.success());
             return;
         }
-        let path = PathBuf::from(std::env::var_os("VODKA_TEST_BINDINGS_CHILD").unwrap());
+        let path = PathBuf::from(std::env::var_os("OCTUMBRA_TEST_BINDINGS_CHILD").unwrap());
         assert_eq!(path, PathBuf::from(std::env::var_os("LARP_MNK_BINDINGS").unwrap()));
         assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
         let forward = || load_bindings().unwrap().axes[5].clone();
@@ -4581,7 +4581,7 @@ pub(crate) mod tests {
         let current = std::thread::current();
         let test = current.name().unwrap();
         let name = test.rsplit("::").next().unwrap();
-        let dir = std::env::temp_dir().join(format!("vodka-hotkeys-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("octumbra-hotkeys-{}-{name}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test, "--nocapture"])

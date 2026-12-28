@@ -187,10 +187,11 @@ pub fn stock_source(name: &str, content: &[u8]) -> Option<Vec<u8>> {
     Some(kept)
 }
 
-/// The sources with one link taken out of a comment, and the digest they had before.
+/// The sources with one link taken out of a comment and a newer minimum Rust version,
+/// and the digest they had before.
 /// The code is the same, so the saved shaders stay valid.
 const SAME_CODE: [&str; 2] = [
-    "b7bd18c052fc7464671cdbeca990074c1b2ed61bb6315d2e85892d1ffeb9e6d4",
+    "73e04a76b9ab27ebb90fea438df2eae26774ee58bdc253a51a84a71405cf7ce5",
     "50b0c247e2849ec4712d51ed10e848a0504199662cc5ace9613d046e4b164a21",
 ];
 

@@ -137,11 +137,11 @@ pub(crate) struct CoreMismatch {
 }
 
 pub(crate) fn core_mismatch(selected: &Path) -> Option<CoreMismatch> {
-    if env!("VODKA_BUILD_ID") == "dev" {
+    if env!("OCTUMBRA_BUILD_ID") == "dev" {
         return None;
     }
     let launcher = std::env::current_exe().ok()?;
-    compare_cores(selected, &launcher.with_file_name("octumbra.exe"), env!("VODKA_BUILD_ID"))
+    compare_cores(selected, &launcher.with_file_name("octumbra.exe"), env!("OCTUMBRA_BUILD_ID"))
 }
 
 fn compare_cores(selected: &Path, sibling: &Path, launcher_build: &'static str) -> Option<CoreMismatch> {
@@ -190,12 +190,12 @@ impl SelectedRuntime {
     }
 
     fn selected(config: &Config) -> Self {
-        Self::of(crate::version::installed_build_id(&config.paths.larp_exe), env!("VODKA_BUILD_ID"))
+        Self::of(crate::version::installed_build_id(&config.paths.larp_exe), env!("OCTUMBRA_BUILD_ID"))
     }
 
     fn describe(&self) -> String {
         match self {
-            Self::Paired => format!("build {}", env!("VODKA_BUILD_ID")),
+            Self::Paired => format!("build {}", env!("OCTUMBRA_BUILD_ID")),
             Self::Unpaired(None) => "a runtime without a readable build ID".to_owned(),
             Self::Unpaired(Some(id)) => match KNOWN_OLD_RUNTIMES.iter().find(|(known, _)| known == id) {
                 Some((_, version)) => format!("Octumbra {version} (build {id})"),
@@ -227,7 +227,7 @@ impl SidecarRepair {
                 ". Missing declarations were not restored because the selected octumbra.exe is {} and this launcher is build {}. \
                  Select octumbra.exe and shader-replace from the same release as this launcher.",
                 runtime.describe(),
-                env!("VODKA_BUILD_ID"),
+                env!("OCTUMBRA_BUILD_ID"),
             )),
             Self::OtherPack => Some(
                 ". Missing declarations were not restored because the shader-replace folder does not match this \
@@ -400,7 +400,7 @@ pub(crate) fn shader_pack_warning(config: &Config, root: &Path, launcher_build: 
     if launcher_build == "dev"
         || (!config.paths.shader_replace.as_os_str().is_empty() && config.paths.shader_replace != dir)
         || !dir.is_dir()
-        || dir.join(".vodka-build").exists()
+        || dir.join(".octumbra-build").exists()
     {
         return None;
     }
@@ -411,7 +411,7 @@ pub(crate) fn shader_pack_warning(config: &Config, root: &Path, launcher_build: 
 // need to be restored, never offered to the user as safe to delete.
 pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
     let dir = root.join("shader-replace");
-    let launcher_build = env!("VODKA_BUILD_ID");
+    let launcher_build = env!("OCTUMBRA_BUILD_ID");
     if let Some(check) = old_custom_shaders(config, root, launcher_build) {
         return check;
     }
@@ -422,7 +422,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
     }
     let repair = restore_promoted_sidecars(config, &dir);
     let mut check = shaders::check_shader_replace(config, root);
-    if !dir.is_dir() || check.fix.is_some() || dir.join(".vodka-build").exists() {
+    if !dir.is_dir() || check.fix.is_some() || dir.join(".octumbra-build").exists() {
         return check;
     }
     if check.status != Status::Ok {
@@ -1252,7 +1252,7 @@ mod shared_tests {
         config.paths.shader_replace = dir.clone();
         // Naming the bundled directory explicitly must not bypass a release
         // check. A genuinely separate override still belongs to the user.
-        let status = if env!("VODKA_BUILD_ID") == "dev" { Status::Ok } else { Status::Bad };
+        let status = if env!("OCTUMBRA_BUILD_ID") == "dev" { Status::Ok } else { Status::Bad };
         assert_eq!(check_shader_replace(&config, temp.path()).status, status);
         config.paths.shader_replace = temp.path().join("custom");
         fs::rename(dir, &config.paths.shader_replace).unwrap();

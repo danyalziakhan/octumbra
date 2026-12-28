@@ -58,13 +58,13 @@ fn redeem(id: &str, restore: bool, token: &str) -> bool {
 
 /// A valid runner that carries a VODKA build stamp. Driver settings are
 /// only ever changed for such an executable.
-pub(crate) fn vodka_runner(exe: &Path) -> bool {
+pub(crate) fn octumbra_runner(exe: &Path) -> bool {
     crate::pcsetup::setup_runner(exe).is_ok() && crate::version::installed_build_id(exe).is_some()
 }
 
 fn runner(config: &Config) -> Result<&Path> {
     let exe = crate::pcsetup::setup_runner(&config.paths.larp_exe)?;
-    anyhow::ensure!(vodka_runner(exe), "Select an Octumbra core (octumbra.exe) from an Octumbra release first.");
+    anyhow::ensure!(octumbra_runner(exe), "Select an Octumbra core (octumbra.exe) from an Octumbra release first.");
     Ok(exe)
 }
 
@@ -329,7 +329,7 @@ fn parse<'a>(args: &[&'a str]) -> Option<Request<'a>> {
 pub(crate) fn helper_main(args: &[OsString]) -> i32 {
     let args: Option<Vec<&str>> = args.iter().map(|a| a.to_str()).collect();
     let Some(request) = args.as_deref().and_then(parse) else { return HelperCode::Usage as i32 };
-    if request.exe.is_some_and(|exe| !vodka_runner(Path::new(exe))) {
+    if request.exe.is_some_and(|exe| !octumbra_runner(Path::new(exe))) {
         return HelperCode::Usage as i32;
     }
     // Held until the transaction ends: no other helper consumes, backs up
@@ -353,7 +353,7 @@ pub(crate) fn helper_main(args: &[OsString]) -> i32 {
 }
 
 fn run_helper(verb: &str, token: &str, operation: &str, rest: &[&str]) -> HelperCode {
-    let runner = |exe: &str| vodka_runner(Path::new(exe));
+    let runner = |exe: &str| octumbra_runner(Path::new(exe));
     match (verb, rest) {
         ("pagefile-apply", []) => planner::apply_transaction(
             &mut pagefile::Registry,

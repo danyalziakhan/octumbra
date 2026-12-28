@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn a_second_process_with_its_own_owner_cannot_enter_a_shared_read_only_install() {
-        const SHARED: &str = "VODKA_TEST_SHARED_INSTALL";
+        const SHARED: &str = "OCTUMBRA_TEST_SHARED_INSTALL";
         let user = tempfile::tempdir().unwrap();
         let _owner = register(user.path(), |_| Ok(())).unwrap();
         if let Some(path) = std::env::var_os(SHARED) {
@@ -387,7 +387,7 @@ mod tests {
     fn separate_processes_cannot_claim_the_running_owner() {
         // Exercise actual OS process locks without a webview, D-Bus or the
         // live launcher. The no-op plugin simulates failed IPC delivery.
-        const CHILD_DIR: &str = "VODKA_TEST_INSTANCE_DIRECTORY";
+        const CHILD_DIR: &str = "OCTUMBRA_TEST_INSTANCE_DIRECTORY";
         if let Some(path) = std::env::var_os(CHILD_DIR) {
             let mut forwarded = false;
             let result = register(Path::new(&path), |_| {

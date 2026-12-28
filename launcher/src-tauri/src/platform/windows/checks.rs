@@ -615,7 +615,7 @@ pub(crate) fn check_dxr(facts: &Facts, exe: Option<&Path>) -> Option<Check> {
     };
     // The mode the game is actually started with, not the stored setting.
     let dxr = classify(RtMode::from_config(crate::process::LAUNCH_RT), tier, &drs);
-    let stamped = || exe.is_some_and(super::review::vodka_runner);
+    let stamped = || exe.is_some_and(super::review::octumbra_runner);
     // An unreadable restore point, or one another runner still needs,
     // blocks a new repair here as it would in the helper.
     let backup = super::dxr::load_backup();

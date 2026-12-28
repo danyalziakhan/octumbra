@@ -580,7 +580,7 @@ def seal(args, snapshot, root, started, identity, status):
     rows = telemetry.records(root, log_refs)
     effective = rows[0]["settings"]
     status["profileLock"] = snapshot["profileLock"]
-    proof.check_profile(snapshot["profileLock"], effective, "rain" if args.track == "vodka-rain-gate" else None)
+    proof.check_profile(snapshot["profileLock"], effective, "rain" if args.track == "octumbra-rain-gate" else None)
     p = dict(runId=root.name, pid=identity["pid"], processStartUtc=identity["processStartUtc"],
              role=args.role, mode="visual" if args.visual else "scored", startedUtc=started,
              endedUtc=proof.now(), exitCode=status["gameExit"], cacheInstanceId=args.parent.name,
@@ -635,7 +635,7 @@ def collect(args):
     snapshot = preflight(args)
     cmp = importlib.import_module("compare-virage-runs")
     proof.require(args.track in cmp.LOCK["tracks"] and (args.visual or args.track in
-                  ("vodka-gate", "vodka-rain-gate")), "unknown or visual-only track")
+                  ("octumbra-gate", "octumbra-rain-gate")), "unknown or visual-only track")
     parent = args.parent
     proof.require(parent.resolve().drive.upper() == "F:" and args.settings.name.lower() not in ("mods", "cache"),
                   "unsafe private collection directory")

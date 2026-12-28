@@ -155,7 +155,7 @@ def inspect(runs, cmp):
     require(not any(x.errors for x in runs) and tuple(x.p["role"] for x in runs) == ("A", "B", "A", "A2", "B"),
             "invalid visual trio")
     cmp.match(a, b)
-    target = "vodka-rain-gate" if a.track == "vodka-rain-gate" else "vodka-visual-all-zones"
+    target = "octumbra-rain-gate" if a.track == "octumbra-rain-gate" else "octumbra-visual-all-zones"
     for x, scored in ((va, a), (control, a), (vb, b)):
         cmp.match(scored, x, False)
         require(x.track == target and scored.p["package"] == x.p["package"]

@@ -3,7 +3,8 @@
 Trains the PGO profile for octumbra.exe with VIrage, or compares two builds on the same routes.
 .DESCRIPTION
 The legs follow pgoTrainLegs in scripts/virage/baseline.v1.json, with the same resolutions,
-upscaler, preset and frame cap. Console and graphics options are the player's own, so the runs use
+upscaler, preset and frame cap, apart from the routes marked `own`.
+Console and graphics options are the player's own, so the runs use
 the pipelines already in the cache. A new executable has no startup pipeline list yet, so
 LARP_LAZY_PIPELINES loads pipelines on demand.
 
@@ -32,15 +33,20 @@ param(
     [string]$Install,
     [string]$Game,
     [string]$SettingsIni,
-    [string]$Virage = (Join-Path (Split-Path $PSScriptRoot) 'virage'),
-    [string]$WorkDir = (Join-Path ([IO.Path]::GetPathRoot($PSScriptRoot)) 'octumbra-work'),
+    [string]$Virage,
+    [string]$WorkDir,
     [string]$CacheSeed = "$env:APPDATA\octumbra\cache",
     [switch]$Check
 )
 $ErrorActionPreference = 'Stop'
 $started = Get-Date
 $repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
+$cargoName = [regex]::Match((Get-Content -Raw -LiteralPath "$repo\apps\larp\Cargo.toml"), '(?ms)^\[\[bin\]\].*?^name = "([^"]+)"').Groups[1].Value
+if (-not $cargoName) { throw 'apps\larp\Cargo.toml names no program.' }
 $gameRoot = Split-Path $repo
+# Windows PowerShell leaves $PSScriptRoot empty in the defaults above.
+if (-not $Virage) { $Virage = Join-Path $repo 'virage' }
+if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetPathRoot($repo)) 'octumbra-work' }
 if (-not $Install) { $Install = Join-Path $gameRoot 'octumbra' }
 if (-not $Game) { $Game = Join-Path $gameRoot 'game_scarlett_master.exe' }
 if (-not $SettingsIni) { $SettingsIni = Join-Path $gameRoot 'data\7952987A\settings.ini' }
@@ -84,11 +90,11 @@ track = "zones/$zone"
 # A copy of the player's settings, so the runs use the pipelines already in the cache.
 Copy-Item -LiteralPath $SettingsIni -Destination "$settings\settings.ini"
 
-$quality = '0.6666666666666666'
+# `own` keeps the upscaler, frame generation and frame rate of settings.ini, so that frame generation is trained too.
 $legs = @(
     @{ tag = 'city'; track = 'city-night'; resolution = '1280x720'; scale = '0.333333' }
-    @{ tag = 'downtown'; track = 'vice-city-downtown-1'; resolution = '1920x1080'; scale = $quality }
-    @{ tag = 'fastdrive'; track = 'fast-drive'; resolution = '1920x1080'; scale = $quality }
+    @{ tag = 'downtown'; track = 'vice-city-downtown-1'; resolution = '1920x1080'; own = $true }
+    @{ tag = 'fastdrive'; track = 'fast-drive'; resolution = '1920x1080'; own = $true }
 )
 
 # The executable with what it looks for beside itself.
@@ -128,6 +134,11 @@ function Invoke-Leg([string]$Stage, [hashtable]$Leg, [string]$Runs, [string]$Pro
         LARP_LAZY_PIPELINES = '1'
         LARP_AUDIO_BUFFER_MS = '150'
         LARP_AUDIO_MMCSS = '1'
+    }
+    if ($Leg.own) {
+        foreach ($name in 'UPSCALER', 'UPSCALER_SCALE', 'DLSS_PRESET', 'FRAME_GENERATION', 'XESS_FG', 'FRAME_RATE', 'FRAME_PACING') {
+            $environment.Remove("LARP_$name")
+        }
     }
     if ($ProfileFile) { $environment.LLVM_PROFILE_FILE = $ProfileFile }
     $arguments = @(
@@ -215,7 +226,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Compare') {
     return
 }
 
-$exe = "$repo\target\pgo\x86_64-pc-windows-msvc\release\vodka.exe"
+$exe = "$repo\target\pgo\x86_64-pc-windows-msvc\release\$cargoName.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Build the recording version first: .\scripts\build-local.ps1 -PgoGenerate' }
 $stage = New-Stage 'train' $exe "$repo\target\shader-replace"
 if (-not $Check) { Get-ChildItem -LiteralPath $raw -Filter *.profraw | Remove-Item }

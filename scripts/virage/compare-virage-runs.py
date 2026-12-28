@@ -338,7 +338,7 @@ class Run:
         self.raw = raw = read(root / "run.json")
         self.track = name = p["track"]["name"]
         pin = LOCK["tracks"][name]
-        require(mode != "scored" or name in ("vodka-gate", "vodka-rain-gate"), "unscored preset")
+        require(mode != "scored" or name in ("octumbra-gate", "octumbra-rain-gate"), "unscored preset")
         require(raw["schema"] == 2 and raw["id"] == p["runId"] and raw["track"] == p["track"]
                 and raw["track"]["sha256"] == pin["sha256"] and schedule(name) == p["passes"], "track or run ID")
         require(p["toolset"]["policySha256"] == proof.sha(POLICY)
@@ -353,7 +353,7 @@ class Run:
                 "instrumentation")
         proof.schema(raw["title_settings_sha256"], "sha256")
         launch = raw["launch"]
-        env = ["LARP_RAIN_FIX", "LARP_WEATHER"] if name == "vodka-rain-gate" else []
+        env = ["LARP_RAIN_FIX", "LARP_WEATHER"] if name == "octumbra-rain-gate" else []
         require(launch["environment_keys"] == env and all(launch[k] == [] for k in ("args", "victory_args", "title_args"))
                 and launch["mods_dir"]["present"] == [] and launch["mods_dir"]["added"] == ["virage.dll"]
                 and launch["inject"] is False and launch["env_prefix"] == ["LARP_"]
@@ -381,7 +381,7 @@ class Run:
             require(status["complete"] is True and not status.get("reason"), "incomplete collection")
         else:
             status = snapshot  # Older seals carry exits only in launch.json.
-        proof.check_profile(status["profileLock"], p["settings"], "rain" if name == "vodka-rain-gate" else None)
+        proof.check_profile(status["profileLock"], p["settings"], "rain" if name == "octumbra-rain-gate" else None)
         require(digest(snapshot) == digest(launch_record(p, raw, status))
                 and digest(read(root / "effective.json")) == p["settingsSha256"],
                 "launch binding")

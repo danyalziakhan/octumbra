@@ -286,7 +286,7 @@ def check_release_profiles(root, p):
         data = validate(read(file), file.parent, "run")
         settings = data["payload"]["settings"]
         if scenario == "track":
-            scenario = "rain" if data["payload"]["track"]["name"] == "vodka-rain-gate" else None
+            scenario = "rain" if data["payload"]["track"]["name"] == "octumbra-rain-gate" else None
         if scenario == "restart":
             scenario = "lazy" if settings["lazy"] else None
         check_profile(lock, settings, scenario)

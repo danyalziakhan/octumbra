@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-Builds octumbra.exe and octumbra-launcher.exe locally with the settings of the published VODKA 0.9.2 build.
+Builds octumbra.exe and octumbra-launcher.exe with the pinned tools and release settings.
 .DESCRIPTION
 Works on a PC without any build tools. scripts/setup-toolchain.ps1 downloads the pinned ones into .toolchain first.
-Needs no git checkout. The settings come from vodka/scripts/build-release.ps1 and from the published
+Needs no git checkout. The settings come from the release this project is based on, and from its published
 0.9.2 executables:
 
   rustc 1.100.1 (20ddd0171)   Embedded in both executables. rust-toolchain.toml says 1.98.1.
@@ -16,7 +16,7 @@ Needs no git checkout. The settings come from vodka/scripts/build-release.ps1 an
   F:\DevCaches\Cargo          Cargo home. Its path is embedded in panic messages.
 
 octumbra.exe is optimized with the profile pgo\octumbra.profdata, recorded by scripts\pgo-virage.ps1.
-Cargo still calls the program "vodka" because the PGO profile finds its functions by name.
+Cargo names the program after apps/larp/Cargo.toml, as the PGO profile finds its functions by that name.
 It gets its real name when it is staged.
 .PARAMETER Only
 Runtime (octumbra.exe), Launcher (octumbra-launcher.exe) or All (default, also stages dist).
@@ -106,6 +106,8 @@ if ($Unknown) {
     exit 3
 }
 $repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
+$cargoName = [regex]::Match((Get-Content -Raw -LiteralPath "$repo\apps\larp\Cargo.toml"), '(?ms)^\[\[bin\]\].*?^name = "([^"]+)"').Groups[1].Value
+if (-not $cargoName) { throw 'apps\larp\Cargo.toml names no program.' }
 $tools = Join-Path $repo '.toolchain'
 $sdkVersion = '10.0.26100.0'
 
@@ -376,9 +378,9 @@ try {
         Start-Step 'Copy to dist'
         $out = Join-Path $repo 'dist\octumbra-win64'
         New-Item -ItemType Directory -Force -Path "$out\shader-replace\nvidia-od" | Out-Null
-        Copy-Item -LiteralPath "$runtimeTarget\x86_64-pc-windows-msvc\release\vodka.exe" -Destination "$out\octumbra.exe"
+        Copy-Item -LiteralPath "$runtimeTarget\x86_64-pc-windows-msvc\release\$cargoName.exe" -Destination "$out\octumbra.exe"
         Copy-Item -LiteralPath "$repo\target\launcher\release\larp-launcher.exe" -Destination "$out\octumbra-launcher.exe"
-        # Retired replacements are compiled but not shipped, as in vodka/scripts/build-release.ps1.
+        # Retired replacements are compiled but not shipped.
         $retiredSource = Get-Content -Raw -LiteralPath "$repo\crates\larp-gpu\src\retired_shaders.rs"
         $retired = [regex]::Matches($retiredSource, '"([0-9a-f]{16}\.\w+)"') | ForEach-Object { $_.Groups[1].Value }
         Get-ChildItem -LiteralPath "$repo\target\shader-replace" -File |
@@ -393,7 +395,7 @@ try {
         'Launcher' { "$repo\target\launcher\release" }
         'Runtime' { "$runtimeTarget\x86_64-pc-windows-msvc\release" }
     }
-    $program = @{ All = 'octumbra-launcher.exe'; Launcher = 'larp-launcher.exe'; Runtime = 'vodka.exe' }[$Only]
+    $program = @{ All = 'octumbra-launcher.exe'; Launcher = 'larp-launcher.exe'; Runtime = "$cargoName.exe" }[$Only]
     Write-Host ''
     Write-Host "  Build finished in $(Format-Time $total.Elapsed)" -ForegroundColor Green
     Write-Host ''

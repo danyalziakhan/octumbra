@@ -124,7 +124,7 @@ def schedule(root, p, hitches, house_stalls, extra_us):
     (root / "scenario.jsonl").write_bytes(b"".join(proof.canonical(x) + b"\n" for x in events))
     dll = cmp.LOCK["tools"]["local/tools/virage.dll"]
     exe = next(f["sha256"] for f in p["package"]["files"] if f["path"] == "octumbra.exe")
-    env = ["LARP_RAIN_FIX", "LARP_WEATHER"] if name == "vodka-rain-gate" else []
+    env = ["LARP_RAIN_FIX", "LARP_WEATHER"] if name == "octumbra-rain-gate" else []
     return dict(schema=2, id=p["runId"], status="complete", track=p["track"], passes=passes,
                 scenario=dict(events=events), summary=summary(all_ticks), save_mode="direct",
                 frame_source=cmp.FRAME_SOURCE, boot_dll_sha256=dll, title_settings_sha256="c" * 64,
@@ -173,7 +173,7 @@ def rehash(root, doc=None):
     return doc
 
 
-def run(root, n, role="A", mode="scored", track="vodka-rain-gate", hitches=0, lazy=False,
+def run(root, n, role="A", mode="scored", track="octumbra-rain-gate", hitches=0, lazy=False,
         *, house_stalls=0, extra_us=0, preset="720cpu-60"):
     root.mkdir(parents=True)
     pkg = package(root.parent / ("pkg-b" if role == "B" else "pkg-a"), "b" if role == "B" else "a")
@@ -189,7 +189,7 @@ def run(root, n, role="A", mode="scored", track="vodka-rain-gate", hitches=0, la
                           policySha256=proof.sha(cmp.POLICY)))
     lock = dict(name=preset, settings=dict(p["settings"], weather="track"))
     lock["sha256"] = proof.digest(lock)
-    if mode in ("scored", "visual") and track == "vodka-rain-gate":
+    if mode in ("scored", "visual") and track == "octumbra-rain-gate":
         p["settings"]["weather"] = "rain"
         p["settingsSha256"] = proof.digest(p["settings"])
     raw = schedule(root, p, hitches, house_stalls, extra_us)

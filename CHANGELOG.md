@@ -64,12 +64,12 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 ## Stability and speed
 
-- **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
-- A changed setting no longer closes the game after the launcher has ended.
-- **A save is tried again for up to a second** when another program, such as a virus scanner, holds its files. Before, that save was lost. (Tequila `a6f7b60`, @recompdev)
 - **Five places where the game closed itself no longer do so.** It stopped when a list of objects was full, when memory was asked for too early during startup, when a mission script lacked a list, and after a few very slow frames in a row. An object that finds no place is now left out. We made all five happen with the game's own code, and it goes on with each fix.
+- **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
 - **Two threads can no longer wait on the same signal.** The game keeps 40 signals and 16 locks for its threads. With more than 31 signals in use it could hand one out twice. It now marks the right one, and waits when none is free.
+- A changed setting no longer closes the game after the launcher has ended.
 - The warning about low memory now names what runs out: the Windows limit for RAM and page file together.
+- **A save is tried again for up to a second** when another program, such as a virus scanner, holds its files. Before, that save was lost. (Tequila `a6f7b60`, @recompdev)
 - Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)
 - The game keeps running when Windows refuses a new thread. (Vodka Continued `80d95ec`, @rodziggy)
 - A save in progress is finished before a graphics failure closes the game. (Vodka Continued #208, @Selene0623; original by @iTwiixZ)
@@ -80,6 +80,23 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - Less processor work for each frame and while textures stream in. (Vodka Continued `6334aec`, `7d1de71`, `ac2521e`, `3437750`, `f8e9d46`, `28fc09b`, `59dd1cb`, `bd8518e`, `5c0a93b`, @Ibn_razzi)
 - Ready textures no longer wait for ones still being unpacked. (Vodka Continued `4e882ee`, @Ibn_batutta)
 - **Prepare shaders** reads only the files that hold shaders. (Vodka Continued `fc63987`, @ClemEsBot1)
+
+## Controllers, keyboard and mouse
+
+The controller changes are not tested locally with a controller, but they are verified by automated tests.
+
+- **The mouse wheel switches weapons on foot.** The game ignores the controls that were pressed for it before. Each notch now draws the next weapon through the game's own function, and bare hands are part of the round. It does nothing while you aim.
+- **Nitro and the horn have separate keys.** The game uses one button for both and decides by the gas pedal. The Nitro key, not set by default, now never honks, and the Horn key never starts nitro. A controller works as before. (Vodka Continued `52887e0` and `dc9110e`, @ClemEsBot1)
+- **Short presses on a controller are no longer lost when a frame takes long.** The game reads a controller once a frame, so a quick press could fall in between. A button that is still held when F10 closes does not count as a new press. (Tequila `191058d`, @recompdev)
+- **PlayStation controllers are read while vibration and lights are sent.** Before, input waited for each of these reports. A report that fails is sent again. (Tequila `dbc058a`, @recompdev)
+- **Vibration in the triggers of Xbox controllers** that have it. A stop that the controller refuses is tried again, so it does not go on vibrating. (Vodka Continued `cc2caf1` and `cfd3298`, @Ibn_batutta)
+- The right stick turns the camera again after the mouse was moved. (Vodka Continued `d136bc7`, @Ibn_batutta)
+- **Button choices for cars, boats, aircraft and drones** work on a controller with mouse and keyboard support turned off. (Vodka Continued `8b8e0e6`, @ClemEsBot1)
+- The mouse steers the weapon and radio wheel with `NativeAim = 0` too. (Vodka Continued `5cc8df9`, @Nikita-Pugach)
+- Keys on the map act where the mouse points. (Vodka Continued `eddcb41`, @zDiazG)
+- Vehicle camera centering stays off with mouse and keyboard support turned off. (Vodka Continued `f620639`, @hombx)
+- One unreadable line in `bindings.ini` no longer blocks every change made in the game. If you break a line while playing, F10 names it. (Vodka Continued `1059d8d`, @rodziggy)
+- Text input for Chinese, Japanese or Korean no longer opens over the game. (Vodka Continued `9c23353`, @rodziggy)
 
 ## Launcher
 
@@ -92,23 +109,6 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - The launcher is in English only. **Game language** still sets the language of the game.
 - Removed the quality presets, settings and mod profiles, VRAM estimates, interface size, desktop shortcut, playtime and duplicate texture bias.
 - Added **Extra variables** under **Advanced**, for testing. It passes `LARP_` variables to the game and to **Prepare shaders**. A wrong entry keeps **Play** off until you correct it. The launcher also shows when an entry makes the game prepare its shaders again. (idea from Vodka Continued `abb7701`, @ClemEsBot1)
-
-## Controllers, keyboard and mouse
-
-The controller changes are not tested locally with a controller, but they are verified by automated tests.
-
-- **The mouse wheel switches weapons on foot.** The game ignores the controls that were pressed for it before. Each notch now draws the next weapon through the game's own function, and bare hands are part of the round. It does nothing while you aim.
-- **Short presses on a controller are no longer lost when a frame takes long.** The game reads a controller once a frame, so a quick press could fall in between. A button that is still held when F10 closes does not count as a new press. (Tequila `191058d`, @recompdev)
-- **PlayStation controllers are read while vibration and lights are sent.** Before, input waited for each of these reports. A report that fails is sent again. (Tequila `dbc058a`, @recompdev)
-- **Vibration in the triggers of Xbox controllers** that have it. A stop that the controller refuses is tried again, so it does not go on vibrating. (Vodka Continued `cc2caf1` and `cfd3298`, @Ibn_batutta)
-- **Nitro and the horn have separate keys.** The game uses one button for both and decides by the gas pedal. The Nitro key, not set by default, now never honks, and the Horn key never starts nitro. A controller works as before. (Vodka Continued `52887e0` and `dc9110e`, @ClemEsBot1)
-- The right stick turns the camera again after the mouse was moved. (Vodka Continued `d136bc7`, @Ibn_batutta)
-- **Button choices for cars, boats, aircraft and drones** work on a controller with mouse and keyboard support turned off. (Vodka Continued `8b8e0e6`, @ClemEsBot1)
-- The mouse steers the weapon and radio wheel with `NativeAim = 0` too. (Vodka Continued `5cc8df9`, @Nikita-Pugach)
-- Keys on the map act where the mouse points. (Vodka Continued `eddcb41`, @zDiazG)
-- Vehicle camera centering stays off with mouse and keyboard support turned off. (Vodka Continued `f620639`, @hombx)
-- One unreadable line in `bindings.ini` no longer blocks every change made in the game. If you break a line while playing, F10 names it. (Vodka Continued `1059d8d`, @rodziggy)
-- Text input for Chinese, Japanese or Korean no longer opens over the game. (Vodka Continued `9c23353`, @rodziggy)
 
 ## Platform
 

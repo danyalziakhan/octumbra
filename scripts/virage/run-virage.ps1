@@ -18,8 +18,8 @@ param(
     [Parameter(Mandatory)][string]$DlssDir,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$RuntimeSha256,
     [Parameter(Mandatory)][ValidateSet('A','A2','B')][string]$Role,
-    [ValidateSet('vodka-gate','vodka-rain-gate','vodka-visual-gate',
-                 'vodka-fast-drive-visual','vodka-visual-all-zones')][string]$Track = 'vodka-gate',
+    [ValidateSet('octumbra-gate','octumbra-rain-gate','octumbra-visual-gate',
+                 'octumbra-fast-drive-visual','octumbra-visual-all-zones')][string]$Track = 'octumbra-gate',
     [string]$RunsDir = 'F:\Temp\virage-runs',
     [switch]$CaptureVisuals,
     [switch]$CaptureVideo

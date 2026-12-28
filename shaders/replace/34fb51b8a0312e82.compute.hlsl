@@ -151,77 +151,6 @@ float3 weighted_gather_rgb(float4 w, float4 gR, float4 gG, float4 gB)
         dot(select(pos, gB, 0.0f), w));
 }
 
-#ifdef STEADY_BOUNCED_LIGHT
-// The form for `steady_bounced_light`. The title cuts the history of its bounced light in dark corners down to one frame.
-// Only reflections need that, so diffuse light keeps up to 12 frames here.
-// The history moves by the whole change in light around the pixel, found from 13 points on the same surface.
-// Moving it by less leaves a trail behind moving shadows.
-float3 light_comp(float3 c)
-{
-    return select(c > 1.0f, sqrt(c), c);
-}
-
-bool steady_history(int2 pix, int2 prevPix, int2 size, float linearZ, float2 cam, float depth, float exposure,
-    float prevExp, inout float3 prevComp)
-{
-    // Depth is linear on screen over a plane; the nearer neighbour on each axis gives the plane.
-    float right = depthTex.Load(int3(pix + int2(1, 0), 0)).x - depth;
-    float left  = depth - depthTex.Load(int3(pix - int2(1, 0), 0)).x;
-    float below = depthTex.Load(int3(pix + int2(0, 1), 0)).x - depth;
-    float above = depth - depthTex.Load(int3(pix - int2(0, 1), 0)).x;
-    float2 slope = float2(abs(right) < abs(left) ? right : left, abs(below) < abs(above) ? below : above);
-    float room = 0.01f * abs((cam.y + 1.0f) - depth); // one percent of the distance
-
-    // All points are read together. One at a time waited for each of its reads in turn.
-    float depths[13], prevDepths[13];
-    float3 nowLight[13], prevLight[13];
-    int n;
-    [unroll] for (n = 0; n < 13; n++)
-    {
-        int2 offset = (int2(n * 2 % 5, n * 2 / 5) - 2) * 2;
-        int3 at = int3(pix + offset, 0), was = int3(prevPix + offset, 0);
-        depths[n] = depthTex.Load(at).x;
-        prevDepths[n] = prevDepthTex.Load(was).x;
-        nowLight[n] = curDiffTex.Load(at).xyz;
-        prevLight[n] = prevDiffTex.Load(was).xyz;
-    }
-
-    float3 sum = 0.0f, squares = 0.0f, before = 0.0f;
-    float taps = 0.0f;
-    [unroll] for (n = 0; n < 13; n++)
-    {
-        int2 offset = (int2(n * 2 % 5, n * 2 / 5) - 2) * 2;
-        int2 at = pix + offset, was = prevPix + offset;
-        float d = depths[n];
-        float expected = depth + dot(slope, float2(offset));
-        float z = cam.x / ((cam.y + 1.0f) - d);
-        float3 c = light_comp(nowLight[n] * exposure);
-        float3 p = light_comp(prevLight[n] * prevExp);
-        bool use = all(at >= 0) && all(at < size) && all(was >= 0) && all(was < size)
-            && d != 0.0f && abs(d - expected) < room && abs(abs(prevDepths[n]) - z) < 0.05f * linearZ
-            && all(isfinite(c)) && all(isfinite(p));
-        if (use)
-        {
-            sum += c;
-            squares += c * c;
-            before += p;
-            taps += 1.0f;
-        }
-    }
-    if (taps < 7.0f)
-        return false;
-    float3 mean = sum / taps, mean0 = before / taps;
-    float3 spread = sqrt(max(squares / taps - mean * mean, 0.0f));
-    // The noise grows with the light, so it is judged at a level between the two frames.
-    float3 noise = 0.3f * spread * (0.5f * (mean + mean0)) / max(mean, 1.0e-6f);
-    float3 change = mean - mean0;
-    if (any(abs(change) > 3.0f * noise))
-        return false;
-    float3 moved = prevComp + change;
-    prevComp = clamp(moved, max(mean - spread, 0.0f), mean + spread);
-    return true;
-}
-#endif
 
 #ifdef RAW_REFLECTIONS
 // The history of a pixel without a ray is last frame's picture. The title has filtered its rays by then, raw reflections have not.
@@ -498,9 +427,6 @@ void main(uint3 dtid : SV_DispatchThreadID)
             float  specHistScale  = asfloat(cbMain_d[30].z); // +480 .z
 
             float conf = reprojConf;
-#ifdef STEADY_BOUNCED_LIGHT
-            float steadyConf = reprojConf;
-#endif
             if (((matFlags & 23u) != 3u) & (useRoughDisocc > 0.0f) & !roughBit7 & (matId3 != 5u))
             {
                 float4 gHalfZ = halfDepthAoTex.GatherGreen(s1, uv);
@@ -532,9 +458,6 @@ void main(uint3 dtid : SV_DispatchThreadID)
                 float roughRamp = saturate((abs(rough3 - prevRough2) - cbMain176.y) * invDenom);
                 float roughMod = mad(cbMain512.z, rough3 - 1.0f, 1.0f);
                 conf = (reprojConf * ao4) * roughRamp * roughMod;
-#ifdef STEADY_BOUNCED_LIGHT
-                steadyConf = reprojConf * roughRamp; // another material still ends the history
-#endif
             }
 
             float2 cbMain400 = asfloat(cbMain_d[25].xy);
@@ -548,24 +471,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
             // Perceptually compressed HDR temporal blend for diffuse GI.
             float3 prevComp = select(prevDiff > 1.0f, sqrt(prevDiff), prevDiff);
             float3 curComp  = select(curDiff  > 1.0f, sqrt(curDiff),  curDiff);
-#ifdef STEADY_BOUNCED_LIGHT
-            // Only where the title's limit keeps the history short, not where it has just begun.
-            float diffBlend = blendFactor;
-            int titleLimit = (int)max(1.0f, 16.0f * conf * specHistFactor);
-            int steadyHist = min(min(12, (int)(16.0f * steadyConf)), select(isMat1Or2, maxHistB, maxHistA));
-            if ((effHistCount >= titleLimit) & (steadyHist > clampedHist))
-            {
-                float3 steadyComp = prevComp;
-                if (steady_history(int2(pix), int2(round(prevPixF)), maxCoordI + 1, linearZ, cam8.xy, depth, expCur.x, prevExp, steadyComp))
-                {
-                    prevComp = steadyComp;
-                    diffBlend = 1.0f - 1.0f / (float)steadyHist;
-                }
-            }
-            float3 blended  = lerp(curComp, prevComp, diffBlend);
-#else
             float3 blended  = lerp(curComp, prevComp, blendFactor);
-#endif
             diffOut = select(blended > 1.0f, blended * blended, blended);
         }
     }

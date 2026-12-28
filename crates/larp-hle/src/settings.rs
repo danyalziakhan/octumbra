@@ -438,8 +438,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::AnisotropicFiltering
         | Target::SmallGeometryBlocks
         | Target::FasterStartup
-        | Target::RawReflections
-        | Target::SteadyBouncedLight => {
+        | Target::RawReflections => {
             match text.trim().to_ascii_lowercase().as_str() {
                 "0" | "off" | "false" | "no" => Some(0.0),
                 "1" | "on" | "true" | "yes" => Some(1.0),
@@ -572,8 +571,6 @@ fn ours(def: &Setting, value: Option<f64>) {
         // Read once, with the first geometry.
         Target::SmallGeometryBlocks => larp_gpu::pieces::ask_small_geometry_blocks(value == Some(1.0)),
         Target::RawReflections => larp_gpu::rrraw::ask(value == Some(1.0)),
-        // Read once, as the program is looked up.
-        Target::SteadyBouncedLight => larp_gpu::shader_replace::ask_steady_bounced_light(value == Some(1.0)),
         Target::FirstPerson => crate::firstperson::set(value),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
         // Read once, at the first translation.
@@ -671,7 +668,6 @@ fn ours_status(def: &Setting) -> String {
         | Target::FasterStartup
         | Target::MapZoomOut
         | Target::MapZoomIn
-        | Target::SteadyBouncedLight
         | Target::DepthOfField
         | Target::DrawScale
         | Target::PanelScale
@@ -784,7 +780,6 @@ pub fn prepare_options(path: &Path) {
                 | Target::Upscaler
                 | Target::RayReconstruction
                 | Target::RawReflections
-                | Target::SteadyBouncedLight
         ) {
             ours(o.def, o.written());
         }
@@ -1184,7 +1179,6 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::MapZoomOut
             | Target::MapZoomIn
             | Target::RawReflections
-            | Target::SteadyBouncedLight
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::DepthOfField
@@ -1254,7 +1248,6 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::MapZoomOut
             | Target::MapZoomIn
             | Target::RawReflections
-            | Target::SteadyBouncedLight
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::DepthOfField
@@ -2132,7 +2125,7 @@ mod tests {
                 o.title = Some(if o.def.key == "small_cull_threshold" { 0.0 } else { 1.0 });
             }
         }
-        for (choice, cull) in [("50%", 1.25), ("40%", 1.5), ("50%", 1.25)] {
+        for (choice, lod, cull) in [("50%", 0.5, 1.25), ("75%", 0.75, 0.625), ("50%", 0.5, 1.25)] {
             let scale = opts.iter_mut().find(|o| o.def.key == "draw_scale").unwrap();
             scale.running = scale.def.choice_index(choice);
             // SAFETY: a full block with the same fields as the title's.
@@ -2140,10 +2133,10 @@ mod tests {
                 apply_draw_scale(block.as_mut_ptr(), &opts, draw_scale_value(&opts));
                 AppliedDraw::read(block.as_ptr())
             };
-            assert_eq!((draw.lod_scale, draw.small_cull_threshold), (0.5, cull));
+            assert_eq!((draw.lod_scale, draw.small_cull_threshold), (lod, cull));
             let mut lanes = [1.0; 4];
             draw.restore(&opts, &mut lanes[0]);
-            assert_eq!(lanes, [0.5, 1.0, 1.0, 1.0]);
+            assert_eq!(lanes, [lod, 1.0, 1.0, 1.0]);
         }
 
         let scale = opts.iter_mut().find(|o| o.def.key == "draw_scale").unwrap();

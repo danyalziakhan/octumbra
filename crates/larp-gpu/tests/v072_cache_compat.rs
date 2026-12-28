@@ -253,7 +253,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "2183b36af6e3bfb901ea43261cd64b04054edd82f65cfbcab812ff5d0adb0e6f",
+        "b69ac6d4940917780a94c569305f6973f27bddb31835f8d097a396ddab535607",
     );
 }
 
@@ -308,7 +308,7 @@ fn shipped_replacements() {
             (name, digest)
         })
         .collect();
-    assert_eq!(expected.len(), 191);
+    assert_eq!(expected.len(), 196);
     let mut names = Vec::new();
     for path in files(&dir) {
         let name = path
@@ -393,6 +393,11 @@ ae4996866962bd6a1c8f66506483b44ad9506381ccda981c9e731618b5826762  0e90505eff274a
 cd835a6f6753c9e4edc8c671e444c5be1012a85f81baf7639278b6d9259a72eb  0f9382de73901605.compute.views
 35aec7467f1372e45c3e337339f5468877b18fa035f93d0d7c075b8c892dc396  0fa0a1fcb90a8d21.compute.dxil
 da249b45f77f4bec799b31f06db0c1763697c90305970e0c272b056541a00d7c  0fa0a1fcb90a8d21.compute.views
+14c3b258ece2c1123af07d176f878cbe715c8a8c145384fb8479aeb880c0977b  117143a278e9a631.compute.cbvs
+809589073931d65cfdf81156009feb36971f8b05f4c31a624f3a5d11e28d1530  117143a278e9a631.compute.dxil
+ff7ff1da4985d48b0f6264fbfae049fae07c7dd13022d48444f73aa3049f43a8  117143a278e9a631.compute.srvs
+3fcd4445eaa27018d5a2c29a2465d45eceef4e315efcafcfa38b3710ca342f62  117143a278e9a631.compute.tsrvs
+2c18725655ecb65a918de8cb048728a17c253f25945e2dc72799dea2812bf232  117143a278e9a631.compute.tuavs
 8e145baf5cc9635a653dbf552ea0c7e30e201d180436dc971de12d057d0ac734  1250dc0656b3c091.compute.dxil
 de73eaa758fad2c0e4a55e0d39a3d5f29932c0fc0d3899e7a1b2feaba2c36670  1250dc0656b3c091.compute.views
 8f2e21a8c094e5fb2a80f25f538eded5e589eb4e798fa453226d5fcac74d69dd  136986812880cead.compute.dxil

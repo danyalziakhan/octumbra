@@ -31,7 +31,7 @@ pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 // Pin one digest over the sorted release manifest (name, NUL, binary SHA-256), including
 // the guarded variant. Regenerate with bundled_shader_fingerprint when shipping changed
 // replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "542ab7c4a66421743f499a964c19a0dabd75c5acb143a6ff8f7776f29d5c448f";
+const SHADER_PACK_SHA256: &str = "f4e00cdcaf47c16e4f74e8f96ed88a15385828c1bcd5a381e7a30ff29273ec38";
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     shader_fingerprint_with(dir, names, |_| None)
@@ -109,6 +109,7 @@ macro_rules! promoted_sidecars {
 }
 
 const PROMOTED_SIDECARS: &[(&str, &[u8])] = promoted_sidecars!(
+    "117143a278e9a631.compute",
     "2dc364df5d3278b8.compute",
     "34fb51b8a0312e82.compute",
     "940c2635dc1312f4.compute",
@@ -845,11 +846,11 @@ mod shared_tests {
                 skipped.push(name);
             }
         }
-        assert_eq!(skipped.len(), 16);
+        assert_eq!(skipped.len(), 20);
         assert_eq!(shaders::check_shader_replace(&config, temp.path()).status, Status::Warn);
         let paired = || SelectedRuntime::Paired;
         let repair = restore_promoted_sidecars_checked(&dir, PROMOTED_SIDECARS, SHADER_PACK_SHA256, paired);
-        assert_eq!(repair, SidecarRepair::Restored(16));
+        assert_eq!(repair, SidecarRepair::Restored(20));
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Ok, "{}", check.detail);
         assert_eq!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
@@ -939,13 +940,13 @@ mod shared_tests {
     }
 
     #[test]
-    fn migration_restores_the_missing_16_into_a_compatible_pack() {
+    fn migration_restores_the_missing_sidecars_into_a_compatible_pack() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("shader-replace");
         let expected = fixture_pack(&dir);
         let removed = remove_sidecars(&dir);
-        assert_eq!(removed.len(), 16);
-        assert_eq!(repair(&dir, &expected, SelectedRuntime::Paired), SidecarRepair::Restored(16));
+        assert_eq!(removed.len(), 20);
+        assert_eq!(repair(&dir, &expected, SelectedRuntime::Paired), SidecarRepair::Restored(20));
         for name in removed {
             assert_eq!(fs::read(dir.join(name)).unwrap(), embedded(name).unwrap());
         }

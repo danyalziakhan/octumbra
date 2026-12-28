@@ -1,6 +1,8 @@
 //! Saves what raw reflections and Ray Reconstruction get in eight frames, and the finished picture, to test with
 //! real values offline. Only with `LARP_RR_RAW_RECORD=<folder>`. Each press of Scroll Lock or Pause fills a folder
-//! of its own in it.
+//! of its own in it. [`bound`] adds what the programs for bounced light have bound.
+pub(crate) mod bound;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -72,18 +74,25 @@ fn record_press(folder: &Path) {
             return tell("Nothing recorded", "The folder could not be made.".into());
         }
     };
+    bound::start(&into);
     *INTO.lock().unwrap_or_else(|e| e.into_inner()) = into;
     SAVED.store(0, Relaxed);
     ENERGY_LEFT.store(FRAMES, Relaxed);
     FRAMES_LEFT.store(FRAMES, Relaxed);
     tell("Recording reflections", "8 frames.".into());
     let start = std::time::Instant::now();
-    while SAVED.load(Relaxed) < expected(ENERGY_LEFT.load(Relaxed)) && start.elapsed() < LONGEST {
+    let waits = || {
+        let [light, all] = bound::progress();
+        SAVED.load(Relaxed) < expected(ENERGY_LEFT.load(Relaxed)) || light < all
+    };
+    while waits() && start.elapsed() < LONGEST {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    bound::stop();
+    let [light, all_light] = bound::progress();
     let (saved, all) = (SAVED.load(Relaxed), expected(ENERGY_LEFT.swap(0, Relaxed)));
     FRAMES_LEFT.store(0, Relaxed);
-    tell(headline(saved, all), format!("{saved} of {all} files saved in folder {number}."));
+    tell(headline(saved, all), format!("{} of {} files saved in folder {number}.", saved + light, all + all_light));
 }
 
 fn watch_key(folder: &Path) {
@@ -365,19 +374,25 @@ fn save(
 }
 
 fn write_behind(saved: WordReadback, file: PathBuf) {
-    let write = move || {
+    when_done(saved, move |words| {
+        let bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        std::fs::write(&file, bytes)?;
+        SAVED.fetch_add(1, Relaxed);
+        tracing::info!(file = %file.display(), "raw reflection recorder: saved");
+        Ok(())
+    });
+}
+
+/// Hands the words to `write` on a thread of its own once the card is done.
+fn when_done(saved: WordReadback, write: impl FnOnce(Vec<u32>) -> std::io::Result<()> + Send + 'static) {
+    let wait = move || {
         for _ in 0..500 {
             std::thread::sleep(std::time::Duration::from_millis(20));
             match saved.poll_words() {
                 Ok(None) => {}
                 Ok(Some(words)) => {
-                    let bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
-                    match std::fs::write(&file, bytes) {
-                        Ok(()) => {
-                            SAVED.fetch_add(1, Relaxed);
-                            tracing::info!(file = %file.display(), "raw reflection recorder: saved");
-                        }
-                        Err(error) => tracing::warn!(%error, "raw reflection recorder: the file was not written"),
+                    if let Err(error) = write(words) {
+                        tracing::warn!(%error, "raw reflection recorder: the file was not written");
                     }
                     return;
                 }
@@ -386,7 +401,7 @@ fn write_behind(saved: WordReadback, file: PathBuf) {
         }
         tracing::warn!("raw reflection recorder: the card did not finish a frame in time");
     };
-    if let Err(error) = std::thread::Builder::new().name("rr-record".into()).spawn(write) {
+    if let Err(error) = std::thread::Builder::new().name("rr-record".into()).spawn(wait) {
         tracing::warn!(%error, "raw reflection recorder: no thread to write with");
     }
 }

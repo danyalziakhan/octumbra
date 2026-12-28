@@ -695,7 +695,6 @@ export const stickFields: string[] = [
 /** Screen effects and camera settings. */
 export const postfxFields: string[] = [
   'motion_blur',
-  'steady_bounced_light',
   'depth_of_field',
   'color_filter',
   'dark_edges',
@@ -820,7 +819,6 @@ export const friendlyDescriptions: Record<string, string> = {
   decoration_resolution_shift: 'Controls tattoo and decal sharpness (0 = full, 3 = 1/8). Restart required.',
   motion_blur: '',
   small_geometry_blocks: 'Can save video memory. May add stutter while driving.',
-  steady_bounced_light: 'Reduces dotted patches that flicker in dark corners. Costs some FPS.',
   depth_of_field: 'Blurs objects outside the focus area.',
   color_filter: 'Reduces the yellow cast in the picture. 0% leaves it unchanged; 100% gives the strongest correction.',
   vignette: 'Darkens the corners in some scenes, and while you aim or drive fast. Usually off in normal play.',
@@ -1206,7 +1204,7 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
   ).join('×')
 }
 
-// Use the backend's discrete choices. Population steps are intentionally uneven.
+// Use the backend's discrete choices.
 export const percentageKeys = new Set([
   'draw_scale', 'crowd_density', 'traffic_density', 'panel_scale', 'left_stick_sensitivity', 'right_stick_sensitivity', 'color_filter',
   'vignette', 'aim_vignette', 'dark_edges', 'heat_haze', 'film_grain', 'lens_effects', 'map_zoom_out', 'map_zoom_in',

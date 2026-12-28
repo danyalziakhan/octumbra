@@ -55,8 +55,7 @@ fn override_value(s: &Setting, text: &str) -> Option<f64> {
         | Target::AnisotropicFiltering
         | Target::SmallGeometryBlocks
         | Target::FasterStartup
-        | Target::RawReflections
-        | Target::SteadyBouncedLight => {
+        | Target::RawReflections => {
             match t.to_ascii_lowercase().as_str() {
                 "0" | "off" | "false" | "no" => Some(0.0),
                 "1" | "on" | "true" | "yes" => Some(1.0),

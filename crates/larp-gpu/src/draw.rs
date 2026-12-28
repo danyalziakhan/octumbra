@@ -10514,6 +10514,9 @@ impl State {
         self.note_views(list, true, None);
         inc_dispatched();
         if x != 0 && y != 0 && z != 0 {
+            if crate::rrraw::record::bound::recording() {
+                self.record_bound(list, p);
+            }
             if crate::rrraw::armed() {
                 self.raw_dispatched(list, p);
             } else if crate::rrraw::state::watching() {
@@ -10528,6 +10531,29 @@ impl State {
         if let Some(program) = p.raw_program().filter(|&program| crate::rrraw::state::watched(program)) {
             crate::rrraw::state::filter_ran(list, program);
         }
+    }
+
+    /// Saves what a program for bounced light has bound, while a recording runs.
+    #[cold]
+    fn record_bound(&self, list: &HostList, p: &HostPipeline) {
+        use crate::rrraw::record::bound;
+        let Some(program) = p.raw_program().filter(|&program| bound::watched(program)) else { return };
+        let entries = p.stages.iter().flat_map(|stage| &stage.translated().used).filter_map(|used| {
+            let kind = match used.kind {
+                ResourceType::Srv => "srv",
+                ResourceType::Uav => "uav",
+                ResourceType::Cbv => "cbv",
+                _ => return None,
+            };
+            let slot = usize::from(used.slot);
+            let view = match (used.root, self.roots_ref(true).get(slot)?) {
+                (RootType::Table, _) => self.raw_title_view(true, slot, u64::from(used.table_offset_dwords))?,
+                (RootType::Descriptor, &Root::View(address, bytes)) => View::Constant(address, u32::try_from(bytes).ok()?),
+                _ => return None,
+            };
+            Some(bound::Entry { kind, register: used.lower_bound, slot: used.slot, dwords: used.table_offset_dwords, view })
+        });
+        crate::rrraw::behind_program(self.raw_title_views(true, p), || bound::save(list, program, entries));
     }
 
     /// Every texture view the programs of `p` have bound, for the raw reflection passes.
@@ -16340,6 +16366,9 @@ impl State {
         self.note_views(list, kind == DISPATCH, Some(if parts.is_some() { None } else { Some((arguments, len)) }));
         if kind == DISPATCH {
             inc_dispatched();
+            if crate::rrraw::record::bound::recording() {
+                self.record_bound(list, p);
+            }
             if crate::rrraw::armed() {
                 match raw_gate {
                     Some(Ok(gate)) => gate.run(list, || self.raw_dispatched(list, p)),

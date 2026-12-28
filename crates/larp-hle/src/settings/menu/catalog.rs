@@ -457,8 +457,6 @@ options! {
             .when(|v| v("motion_blur") > 0.0),
         "motion_blur_limit" => row("Motion blur limit", "The longest streak the blur can make.")
             .when(|v| v("motion_blur") > 0.0),
-        "steady_bounced_light" => row("Steadier light in dark corners",
-            "Reduces dotted patches that flicker in dark corners. Costs some FPS."),
         "depth_of_field" => row("Depth of field", "Blurs whatever is outside the camera's focus, mostly in cutscenes."),
         "color_filter" => row("Color filter",
             "Reduces the yellow cast in the picture. 0% leaves it unchanged; 100% gives the strongest correction.").slider(),

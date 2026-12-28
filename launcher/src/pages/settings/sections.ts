@@ -14,7 +14,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
     ['Frame generation', ['frame_generation', 'frame_generator', 'useMfgUnlocker']],
     ['Input delay', ['reflex', 'frame_warp']],
     ['Detail', ['texture_detail', 'texture_cut', 'texture_cut_nearest', 'texture_cut_near', 'texture_cut_middle', 'texture_cut_farther', 'texture_cut_far', 'texture_sharpness', 'anisotropic_filtering', 'draw_scale', 'crowd_density', 'traffic_density']],
-    ['Effects', ['motion_blur', 'motion_blur_scale', 'motion_blur_limit', 'steady_bounced_light', 'depth_of_field', 'color_filter', 'dark_edges', 'vignette', 'aim_vignette', 'heat_haze', 'film_grain', 'lens_effects']],
+    ['Effects', ['motion_blur', 'motion_blur_scale', 'motion_blur_limit', 'depth_of_field', 'color_filter', 'dark_edges', 'vignette', 'aim_vignette', 'heat_haze', 'film_grain', 'lens_effects']],
     ['Experimental', ['small_geometry_blocks', ...neuralRenderingFields]],
   ],
   display: [
@@ -81,5 +81,5 @@ export function settingsSections(): Section[] {
 export const startOnly = new Set([
   'resolution', 'hdr', 'depth_of_field', 'reflection_quality', 'rt_local_shadows', 'rt_directional_shadows', 'manual_mip_bias', 'enabled', 'prompts', 'texture_sharpness',
   'anisotropic_filtering', 'raw_reflections', 'small_geometry_blocks',
-  'steady_bounced_light', 'faster_startup', 'map_zoom_out', 'map_zoom_in',
+  'faster_startup', 'map_zoom_out', 'map_zoom_in',
 ])

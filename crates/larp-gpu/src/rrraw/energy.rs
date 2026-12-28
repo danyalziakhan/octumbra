@@ -941,6 +941,15 @@ impl Drop for PendingSubmission {
 }
 
 impl WordReadback {
+    /// The first `words` words of `buffer`, once the card has run what `list` holds now.
+    pub(super) fn behind(list: &HostList, buffer: ID3D12Resource, words: u32) -> Self {
+        list.keep(&buffer);
+        let submission = Arc::new(Mutex::new(Submission::Pending));
+        let pending = PendingSubmission(submission.clone());
+        list.after_signal(move |fence| pending.submitted(fence));
+        Self { serial: 0, buffer, groups: words, submission }
+    }
+
     /// Returns this token's exact counts after the submitting queue completes.
     pub(crate) fn poll(&self) -> Result<Option<WordCounts>, &'static str> {
         let submitted = self.submission.lock().unwrap_or_else(|e| e.into_inner());
@@ -1083,16 +1092,7 @@ impl WordBuffers {
 
     pub(super) fn finish(self, list: &HostList, serial: u64) -> WordReadback {
         self.copy(&list.list);
-        list.keep(&self.readback);
-        let submission = Arc::new(Mutex::new(Submission::Pending));
-        let pending = PendingSubmission(submission.clone());
-        list.after_signal(move |fence| pending.submitted(fence));
-        WordReadback {
-            serial,
-            buffer: self.readback,
-            groups: self.count,
-            submission,
-        }
+        WordReadback { serial, ..WordReadback::behind(list, self.readback, self.count) }
     }
 }
 

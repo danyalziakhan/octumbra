@@ -130,7 +130,6 @@ export const settingCopy: Record<string, SettingCopy> = {
   map_zoom_out: { label: 'Max map zoom out', description: 'How much farther out the pause menu map can zoom than in the original game.' },
   map_zoom_in: { label: 'Max map zoom in', description: 'How much closer in the pause menu map can zoom than in the original game.' },
   small_geometry_blocks: { label: 'Smaller 3D model blocks', description: 'Can save video memory. May add stutter while driving.' },
-  steady_bounced_light: { label: 'Steadier light in dark corners', description: 'Reduces dotted patches that flicker in dark corners. Costs some FPS.' },
   depth_of_field: {
     label: 'Depth of field',
     description: 'Blurs whatever is outside the camera’s focus, mostly in cutscenes.',

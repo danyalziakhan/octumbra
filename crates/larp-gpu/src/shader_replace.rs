@@ -42,7 +42,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use larp_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
 use larp_shader::emit::{
@@ -182,6 +182,7 @@ macro_rules! promotion_contract {
 }
 
 const PROMOTIONS: &[(&str, [&str; 4])] = &[
+    promotion_contract!("117143a278e9a631.compute"),
     promotion_contract!("2dc364df5d3278b8.compute"),
     promotion_contract!("34fb51b8a0312e82.compute"),
     promotion_contract!("940c2635dc1312f4.compute"),
@@ -437,64 +438,38 @@ struct Form {
     bundled: [u8; 16],
     bytes: &'static [u8],
     setting: &'static str,
-    asked: AtomicBool,
-    /// Wins over `asked`. None where the setting's own variable has been read already.
-    variable: Option<&'static str>,
+    /// Switches the form off.
+    variable: &'static str,
 }
 
-static FORMS: [Form; 2] = [
+static FORMS: [Form; 1] = [
     Form {
         key: (ReplacementHash(0xb1eb_5db3_61c1_0621), "compute"),
         bundled: 0x3a6b_be29_3088_7718_9d87_c8cb_fc5b_d143_u128.to_be_bytes(),
         bytes: include_bytes!("../../../shaders/forms/b1eb5db361c10621.compute.dxil"),
         setting: "lamp_shadow_smoothing",
-        asked: AtomicBool::new(true),
-        variable: Some("LARP_LAMP_SHADOW_SMOOTHING"),
-    },
-    Form {
-        key: (ReplacementHash(0x34fb_51b8_a031_2e82), "compute"),
-        bundled: 0x0f92_9a82_4454_5e09_1ecc_9b81_105e_5930_u128.to_be_bytes(),
-        bytes: include_bytes!("../../../shaders/forms/34fb51b8a0312e82.compute.dxil"),
-        setting: "steady_bounced_light",
-        asked: AtomicBool::new(false),
-        variable: None,
+        variable: "LARP_LAMP_SHADOW_SMOOTHING",
     },
 ];
 
-/// Chooses a longer history for diffuse bounced light in dark places, or the title's (the default).
-/// Read once, at the program's first lookup.
-pub fn ask_steady_bounced_light(on: bool) {
-    FORMS[1].asked.store(on, Relaxed);
-}
-
-/// The form of the bounced light for raw reflections, and the one with `steady_bounced_light`.
-static RAW_BOUNCED_LIGHT: [&[u8]; 2] = [
-    include_bytes!("../../../shaders/forms/34fb51b8a0312e82.raw.compute.dxil"),
-    include_bytes!("../../../shaders/forms/34fb51b8a0312e82.raw-steady.compute.dxil"),
-];
+/// The container digest of the bundled `34fb51b8a0312e82`.
+pub(crate) const BOUNCED_LIGHT: [u8; 16] = 0x0f92_9a82_4454_5e09_1ecc_9b81_105e_5930_u128.to_be_bytes();
+/// Its form for raw reflections.
+static RAW_BOUNCED_LIGHT: &[u8] = include_bytes!("../../../shaders/forms/34fb51b8a0312e82.raw.compute.dxil");
 
 /// What stands in for `code` in raw frames. None where `code` is a player's own file.
 pub(crate) fn raw_bounced_light(code: &[u8]) -> Option<&'static [u8]> {
-    let digest = code.get(4..20)?;
-    if digest == FORMS[1].bundled {
-        Some(RAW_BOUNCED_LIGHT[0])
-    } else {
-        (digest == &FORMS[1].bytes[4..20]).then_some(RAW_BOUNCED_LIGHT[1])
-    }
+    (code.get(4..20)? == BOUNCED_LIGHT).then_some(RAW_BOUNCED_LIGHT)
 }
 
 impl Form {
-    fn wanted(&self, variable: Option<&str>) -> bool {
-        match variable.map(|value| value.trim().to_ascii_lowercase()).as_deref() {
-            Some("0" | "off" | "false" | "no") => false,
-            Some("1" | "on" | "true" | "yes") => true,
-            _ => self.asked.load(Relaxed),
-        }
+    fn wanted(variable: Option<&str>) -> bool {
+        !matches!(variable.map(|value| value.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
     }
 
-    /// This form, if it is asked for and `base` is the bundled file.
+    /// This form, unless it is switched off or `base` is not the bundled file.
     fn in_place_of(&self, base: &File) -> Option<File> {
-        if !self.wanted(self.variable.and_then(|name| std::env::var(name).ok()).as_deref()) {
+        if !Self::wanted(std::env::var(self.variable).ok().as_deref()) {
             return None;
         }
         if base.bytes.get(4..20) != Some(&self.bundled[..]) {
@@ -532,7 +507,7 @@ struct Replacements {
     files: HashMap<ReplacementKey, File>,
     // The folder opens before adapter selection. Only the affected host activates this file.
     shadow_od: OnceLock<Option<File>>,
-    // The forms that settings chose, by their place in `FORMS`.
+    // The forms in use, by their place in `FORMS`.
     forms: [OnceLock<Option<File>>; FORMS.len()],
 }
 
@@ -1954,9 +1929,7 @@ mod tests {
             include_str!("../../../shaders/forms/b1eb5db361c10621.compute.hlsl"),
             include_str!("../../../shaders/replace/b1eb5db361c10621.compute.hlsl"),
             include_str!("../../../shaders/replace/shadow_atlas_byte.hlsli"),
-            include_str!("../../../shaders/forms/34fb51b8a0312e82.compute.hlsl"),
             include_str!("../../../shaders/forms/34fb51b8a0312e82.raw.compute.hlsl"),
-            include_str!("../../../shaders/forms/34fb51b8a0312e82.raw-steady.compute.hlsl"),
             include_str!("../../../shaders/replace/34fb51b8a0312e82.compute.hlsl"),
         ] {
             hash.update(source.replace("\r\n", "\n").as_bytes());
@@ -1964,27 +1937,22 @@ mod tests {
         for form in &super::FORMS {
             hash.update(form.bytes);
         }
-        for code in super::RAW_BOUNCED_LIGHT {
-            hash.update(code);
-        }
-        assert_eq!(hash.finalize().to_hex().as_str(), "a59637adc0341a7af4e272018f471d352b25d1b32d25bebad25d663d47106158");
+        hash.update(super::RAW_BOUNCED_LIGHT);
+        assert_eq!(hash.finalize().to_hex().as_str(), "9f6d660a895ea25b2ecc3429adeddf88a72a1f373bbc983fe77c210103b7ee24");
     }
 
     #[test]
-    fn raw_bounced_light_follows_the_form_in_use_and_leaves_a_players_file() {
+    fn raw_bounced_light_stands_for_the_bundled_file_and_leaves_a_players_file() {
         let mut bundled = vec![0; 32];
-        bundled[4..20].copy_from_slice(&super::FORMS[1].bundled);
-        let [plain, steady] = super::RAW_BOUNCED_LIGHT;
-        assert_ne!(plain, steady);
-        assert_eq!(super::raw_bounced_light(&bundled), Some(plain));
-        assert_eq!(super::raw_bounced_light(super::FORMS[1].bytes), Some(steady));
+        bundled[4..20].copy_from_slice(&super::BOUNCED_LIGHT);
+        assert_eq!(super::raw_bounced_light(&bundled), Some(super::RAW_BOUNCED_LIGHT));
         bundled[4] ^= 1;
         assert_eq!(super::raw_bounced_light(&bundled), None);
         assert_eq!(super::raw_bounced_light(&[]), None);
     }
 
     #[test]
-    fn a_form_stands_for_the_bundled_file_only_and_only_when_asked_for() {
+    fn a_form_stands_for_the_bundled_file_only_unless_switched_off() {
         for (at, form) in super::FORMS.iter().enumerate() {
             let name = format!("{}.compute", form.key.0);
             let mut base = test_file(0);
@@ -1998,15 +1966,11 @@ mod tests {
                 (base.tsrv_shift_dword, base.tsrvs) = super::tsrvs_of(tsrvs).unwrap();
                 base.tuavs = super::tuavs_of(tuavs).unwrap();
             }
-            assert_eq!(form.wanted(None), form.setting == "lamp_shadow_smoothing", "{name}");
-            assert!(!form.wanted(Some("0")) && form.wanted(Some("on")), "{name}");
-            assert_eq!(form.in_place_of(&base).is_some(), form.wanted(None), "{name}");
-            // A copy, because other tests read the shared one.
-            let asked = super::Form { key: form.key, bundled: form.bundled, bytes: form.bytes, setting: form.setting, asked: true.into(), variable: None };
-            let used = asked.in_place_of(&base).expect("the built-in form is usable");
+            assert!(!super::Form::wanted(Some("0")) && super::Form::wanted(Some("on")) && super::Form::wanted(None), "{name}");
+            let used = form.in_place_of(&base).expect("the built-in form is usable");
             assert!(!used.digest_set && used.bytes == form.bytes && used.tuavs == base.tuavs, "{at}");
             base.bytes[4] ^= 1;
-            assert!(asked.in_place_of(&base).is_none(), "a file of the player's own stays");
+            assert!(form.in_place_of(&base).is_none(), "a file of the player's own stays");
         }
     }
 
@@ -2642,9 +2606,9 @@ mod tests {
             larp_shader::emit::promote_bindings_enabled()
         );
 
-        // Validate all 16 sidecar files for the 4 promoted replacements in `shaders/replace/`.
+        // Validate all 20 sidecar files for the 5 promoted replacements in `shaders/replace/`.
         let replace_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
-        for hash in ["2dc364df5d3278b8", "34fb51b8a0312e82", "940c2635dc1312f4", "f0c91b4d2578f5bf"] {
+        for hash in ["117143a278e9a631", "2dc364df5d3278b8", "34fb51b8a0312e82", "940c2635dc1312f4", "f0c91b4d2578f5bf"] {
             let cbvs = super::read_cbvs(&replace_dir.join(format!("{hash}.compute.cbvs")))
                 .unwrap_or_else(|e| panic!("{hash}.cbvs: {e}"));
             let (_, srvs) = super::read_srvs(&replace_dir.join(format!("{hash}.compute.srvs")))

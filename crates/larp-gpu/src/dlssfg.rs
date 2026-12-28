@@ -1487,6 +1487,17 @@ fn cadence_due(previous: Option<Instant>, entered: Instant, step: Duration) -> I
     paced.clamp(entered + floor, ideal + step / 2)
 }
 
+fn minimized_window(swap_chain: &IDXGISwapChain3) -> bool {
+    // SAFETY: plain queries of the live chain and its window.
+    unsafe { swap_chain.GetHwnd().is_ok_and(|hwnd| windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()) }
+}
+
+/// Only DLSS-G that is on and has stopped generating needs the off and on.
+/// `state` covers the present before this one.
+fn rearm_on_focus(on: bool, state: Option<(u32, u32, u32)>) -> bool {
+    on && !matches!(state, Some((0, 2.., _)))
+}
+
 fn focused_window(swap_chain: &IDXGISwapChain3) -> bool {
     // SAFETY: query the live chain and compare window handles without taking focus.
     unsafe {
@@ -2116,6 +2127,9 @@ pub(crate) fn present(
     // keep draining even on the selected generator's zero-count route.
     if next != Some(Generator::Dlss) && running() == Some(Generator::Dlss) {
         streamline_off(next);
+    } else if next != Some(Generator::Dlss) && crate::streamline::dlssg_on() {
+        // Streamline refused the off call. Without another one it stays on without inputs.
+        crate::streamline::dlssg(None, 1, false);
     }
     if next != Some(Generator::Fsr) {
         let mut fsr = time_hitch(HITCH_FG_LOCK, || held(&PRESENTING));
@@ -2610,6 +2624,10 @@ fn streamline_frame(
     if plain {
         return off(&mut earlier, &STEPPED_ASIDE, "plain");
     }
+    // NVIDIA's guide asks for DLSS-G off while the window is minimized.
+    if minimized_window(swap_chain) {
+        return off(&mut earlier, &STEPPED_ASIDE, "minimized");
+    }
     let Some(inputs) = inputs else { return off(&mut earlier, &NO_INPUTS, "no_inputs") };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
         return off(&mut earlier, &NO_CAMERA, "no_camera");
@@ -2843,7 +2861,9 @@ fn streamline_frame(
         REARM_GRACE.store(if result.is_some() { grace } else { 0 }, Relaxed);
         result
     };
-    let active_count = if focus_regained {
+    // The count covers the interval up to the last present, so read it before the options change.
+    let state = crate::streamline::dlssg_state();
+    let active_count = if focus_regained && rearm_on_focus(crate::streamline::dlssg_on(), state) {
         let Some(rearmed) = rearm(count, POST_REARM_GRACE) else {
             // Focus recovery already cleared the previous view and tried Off.
             // Do not send a second slDLSSGSetOptions on this frame (#227).
@@ -2880,7 +2900,6 @@ fn streamline_frame(
     // does: on, asked for 2 or more, yet showing one frame a present for
     // SL_STUCK_AFTER presents in a row, it is switched off (on again at the
     // next frame), at most SL_STUCK_TRIES times until it shows more again.
-    let state = crate::streamline::dlssg_state();
     // This reading covers the preceding interval. Exclude transitions and
     // record it before F9 applies its post-rearm grace estimate.
     note_streamline(active_count, continuous, state);
@@ -3220,6 +3239,15 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn focus_restarts_only_a_dlssg_that_stopped() {
+        assert!(super::rearm_on_focus(true, Some((0, 1, 3))));
+        assert!(super::rearm_on_focus(true, Some((1, 2, 3))));
+        assert!(super::rearm_on_focus(true, None));
+        assert!(!super::rearm_on_focus(true, Some((0, 2, 3))));
+        assert!(!super::rearm_on_focus(false, Some((0, 1, 3))));
+    }
+
     #[test]
     fn only_pausing_dlss_keeps_streamline_resources() {
         use super::{Generator, retain_when_off};

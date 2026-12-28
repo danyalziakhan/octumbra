@@ -241,8 +241,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FASTER_STARTUP",
     // Hooks the title's map (`apps/larp`, `map_zoom`). No shader changes.
     "LARP_MAP_ZOOM_OUT", "LARP_MAP_ZOOM_IN",
-    // These choose a form of a replacement, which `shader_replace::identity` covers.
-    "LARP_LAMP_SHADOW_SMOOTHING", "LARP_STEADY_BOUNCED_LIGHT",
+    // Chooses a form of a replacement, which `shader_replace::identity` covers.
+    "LARP_LAMP_SHADOW_SMOOTHING",
     // These change which levels of detail are loaded, not how they are drawn.
     "LARP_TEXTURE_CUT", "LARP_TEXTURE_CUT_NEAREST", "LARP_TEXTURE_CUT_NEAR", "LARP_TEXTURE_CUT_MIDDLE",
     "LARP_TEXTURE_CUT_FARTHER", "LARP_TEXTURE_CUT_FAR",
@@ -1581,7 +1581,7 @@ mod tests {
             "LARP_PLACE_MOVE", "LARP_COPY_ADMIT_RESERVE_MB", "LARP_COPY_SLAB_BUDGET", "LARP_COPY_SLAB_BINS", "LARP_COPY_SLAB_REUSE",
             "LARP_BIND_SPARE_TRIM", "LARP_IDLE_INDIRECT_CAP_MB",
             "LARP_ASYNC_CLOSE", "LARP_CBV_SCRATCH_REUSE", "LARP_SECONDARY_MIP_BIAS", "LARP_ANISO_16",
-            "LARP_SMALL_GEOMETRY_BLOCKS", "LARP_FASTER_STARTUP", "LARP_MAP_ZOOM_OUT", "LARP_MAP_ZOOM_IN", "LARP_LAMP_SHADOW_SMOOTHING", "LARP_STEADY_BOUNCED_LIGHT", "LARP_TEXTURE_CUT_NEAREST", "LARP_TEXTURE_CUT_NEAR", "LARP_TEXTURE_CUT_MIDDLE", "LARP_TEXTURE_CUT_FARTHER", "LARP_TEXTURE_CUT_FAR",
+            "LARP_SMALL_GEOMETRY_BLOCKS", "LARP_FASTER_STARTUP", "LARP_MAP_ZOOM_OUT", "LARP_MAP_ZOOM_IN", "LARP_LAMP_SHADOW_SMOOTHING", "LARP_TEXTURE_CUT_NEAREST", "LARP_TEXTURE_CUT_NEAR", "LARP_TEXTURE_CUT_MIDDLE", "LARP_TEXTURE_CUT_FARTHER", "LARP_TEXTURE_CUT_FAR",
         ] {
             assert!(affects_blobs(OsStr::new(&format!("{key}_EXTRA"))));
             for spelling in [key.to_owned(), key.to_ascii_lowercase()] {

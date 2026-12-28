@@ -1266,6 +1266,11 @@ fn dlssg_key(on: bool, count: u32, retain: bool) -> u32 {
     1 + count + u32::from(on) * 8 + u32::from(!on && !retain) * 16
 }
 
+/// Whether the options Streamline last accepted have DLSS-G on.
+pub(crate) fn dlssg_on() -> bool {
+    given().0 & 8 != 0
+}
+
 /// DLSS-G on with the tagged formats, or off (`None`) using the last formats,
 /// for the presents after this; given only where it changes. Temporary pauses retain
 /// resources for a fast restart. Leaving DLSS-G releases them.

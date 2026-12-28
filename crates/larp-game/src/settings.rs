@@ -114,9 +114,6 @@ pub enum Target {
     /// Whether the title hands its reflections on unfiltered for Ray Reconstruction to clean
     /// (`larp_gpu::rrraw`): 0 off, 1 on.
     RawReflections,
-    /// The history of diffuse bounced light in dark places (`larp_gpu::shader_replace`
-    /// `ask_steady_bounced_light`): 0 the title's (default), 1 a longer one.
-    SteadyBouncedLight,
     /// The title's first-person camera: 0 off, 1 on.
     FirstPerson,
     /// Horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
@@ -215,7 +212,6 @@ impl Target {
             Target::FasterStartup => Some("on"),
             Target::MapZoomOut | Target::MapZoomIn => Some("1x"),
             Target::RawReflections => Some("off"),
-            Target::SteadyBouncedLight => Some("off"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
             Target::Controller(ControllerOption::Connection) => Some("auto"),
@@ -304,7 +300,6 @@ impl Target {
             | Target::MapZoomOut
             | Target::MapZoomIn
             | Target::RawReflections
-            | Target::SteadyBouncedLight
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::DepthOfField
@@ -972,17 +967,9 @@ pub fn console_levels(key: &str) -> Option<[&'static str; 3]> {
 }
 
 const DRAW_SCALE: &[Choice] = &[
-    c("20%", 0.20),
-    c("30%", 0.30),
-    c("40%", 0.40),
-    c("50%", 0.50),
-    c("60%", 0.60),
-    c("70%", 0.70),
-    c("80%", 0.80),
-    c("90%", 0.90),
-    c("100%", 1.0),
-    c("125%", 1.25),
-    c("150%", 1.50),
+    c("50%", 0.50), c("55%", 0.55), c("60%", 0.60), c("65%", 0.65), c("70%", 0.70), c("75%", 0.75), c("80%", 0.80), c("85%", 0.85),
+    c("90%", 0.90), c("95%", 0.95), c("100%", 1.0), c("105%", 1.05), c("110%", 1.10), c("115%", 1.15), c("120%", 1.20), c("125%", 1.25),
+    c("130%", 1.30), c("135%", 1.35), c("140%", 1.40), c("145%", 1.45), c("150%", 1.50),
 ];
 // The overlay takes precedence over F5 through F8. Reserve F10 for menu recovery.
 const PANEL_KEYS: &[Choice] = &[
@@ -1037,17 +1024,10 @@ const STICK_SCALES: &[Choice] = &[
 const STICK_CURVES: &[Choice] = &[c("linear", 0.0), c("quadratic", 1.0)];
 
 const DENSITY_SCALE: &[Choice] = &[
-    c("0%", 0.0),
-    c("10%", 0.10),
-    c("25%", 0.25),
-    c("40%", 0.40),
-    c("50%", 0.50),
-    c("65%", 0.65),
-    c("75%", 0.75),
-    c("85%", 0.85),
-    c("100%", 1.0),
-    c("125%", 1.25),
-    c("150%", 1.50),
+    c("0%", 0.0), c("5%", 0.05), c("10%", 0.10), c("15%", 0.15), c("20%", 0.20), c("25%", 0.25), c("30%", 0.30), c("35%", 0.35),
+    c("40%", 0.40), c("45%", 0.45), c("50%", 0.50), c("55%", 0.55), c("60%", 0.60), c("65%", 0.65), c("70%", 0.70), c("75%", 0.75),
+    c("80%", 0.80), c("85%", 0.85), c("90%", 0.90), c("95%", 0.95), c("100%", 1.0), c("105%", 1.05), c("110%", 1.10), c("115%", 1.15),
+    c("120%", 1.20), c("125%", 1.25), c("130%", 1.30), c("135%", 1.35), c("140%", 1.40), c("145%", 1.45), c("150%", 1.50),
 ];
 /// Nits for the title's HDR peak brightness.
 const HDR_PEAKS: &[Choice] = numbers![
@@ -1603,16 +1583,6 @@ pub const SETTINGS: &[Setting] = &[
         choices: MAP_ZOOMS,
         when: When::Start("the title's code is hooked for it once, before it runs"),
         env: Some("LARP_MAP_ZOOM_IN"),
-    },
-    Setting {
-        key: "steady_bounced_light",
-        page: Page::Picture,
-        label: "Steadier light in dark corners",
-        about: "Reduces dotted patches that flicker in dark corners. Costs some FPS.",
-        target: Target::SteadyBouncedLight,
-        choices: SWITCH,
-        when: When::Start("the program is chosen once, at the start"),
-        env: Some("LARP_STEADY_BOUNCED_LIGHT"),
     },
     Setting {
         key: "small_geometry_blocks",
@@ -3534,13 +3504,6 @@ mod tests {
                 assert!(SETTINGS[n + 1..].iter().all(|o| o.env != Some(env)), "{env}");
             }
         }
-    }
-
-    #[test]
-    fn steadier_light_is_off_unless_switched_on_and_changes_at_the_next_start() {
-        let s = SETTINGS.iter().find(|s| s.key == "steady_bounced_light").unwrap();
-        assert_eq!((s.target, s.choices, s.target.layer_default()), (Target::SteadyBouncedLight, SWITCH, Some("off")));
-        assert!(!s.target.in_block() && matches!(s.when, When::Start(_)));
     }
 
     #[test]

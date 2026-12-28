@@ -263,9 +263,10 @@ mod tests {
             raw_uav_shift_base: 0,
             packed_shifts: false,
         };
-        let steady = include_bytes!("../../../../shaders/forms/34fb51b8a0312e82.compute.dxil");
-        let raw = include_bytes!("../../../../shaders/forms/34fb51b8a0312e82.raw-steady.compute.dxil");
-        for (code, form) in [(&steady[..], Some(&raw[..])), (&[0; 32][..], None)] {
+        let mut bundled = [0; 32];
+        bundled[4..20].copy_from_slice(&crate::shader_replace::BOUNCED_LIGHT);
+        let raw = include_bytes!("../../../../shaders/forms/34fb51b8a0312e82.raw.compute.dxil");
+        for (code, form) in [(&bundled[..], Some(&raw[..])), (&[0; 32][..], None)] {
             let translated = super::super::Translated {
                 host: host.clone(), used: Vec::new(), stores: false, stores_by_address: false, stores_images: false,
                 threads: None, replaced: true, dxil: std::sync::Mutex::new(Some(code.into())), plan: OnceLock::new(),

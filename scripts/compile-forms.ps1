@@ -1,5 +1,5 @@
 # Compiles shaders/forms/*.hlsl beside their sources, with the options of apps/larp/build.rs.
-# Prints the digest of each bundled file a form stands for (FORMS in crates/larp-gpu/src/shader_replace.rs).
+# Prints the digest of each bundled file a form stands for (FORMS and BOUNCED_LIGHT in crates/larp-gpu/src/shader_replace.rs).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dxc = $env:DXC
@@ -13,9 +13,9 @@ foreach ($form in Get-ChildItem "$root\shaders\forms\*.hlsl") {
     & $dxc @flags $form.FullName -Fo $to
     if ($LASTEXITCODE) { throw "$($form.Name) did not compile" }
     $base = Join-Path ([IO.Path]::GetTempPath()) "$($form.BaseName).base.dxil"
-    & $dxc @flags "$root\shaders\replace\$($form.Name -replace '\.raw(-steady)?\.', '.')" -Fo $base
+    & $dxc @flags "$root\shaders\replace\$($form.Name -replace '\.raw\.', '.')" -Fo $base
     if ($LASTEXITCODE) { throw "The bundled $($form.Name) did not compile" }
-    $digest = [Convert]::ToHexString([IO.File]::ReadAllBytes($base)[4..19]).ToLower()
+    $digest = [BitConverter]::ToString([IO.File]::ReadAllBytes($base)[4..19]).Replace("-", "").ToLower()
     Remove-Item $base
     "$($form.BaseName): $((Get-Item $to).Length) bytes, stands for $digest"
 }

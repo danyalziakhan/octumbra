@@ -16,7 +16,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Shadows and light
 
 - **Smoother ray-traced lamp shadows.** There is less grain at their soft edges. We measured how wide the game blurs and never go wider, so contact shadows stay sharp. Very soft shadows end up a little sharper than the game's. New parts of the picture get more samples until they settle. (based on Vodka Continued `83340ca`, @ClemEsBot1)
-- Added **Steadier light in dark corners**, off by default. It reduces dotted patches that flicker. Light is averaged over up to 12 frames, but a real change is followed at once. We tested it with moving shadows, and the trail behind them stays close to that of the game itself. (cause found by @LITH in vodka-reflection-fixes `820e31c`)
+- **Less grain in contact shading,** the soft darkening in corners and gaps. The game samples it once for each pixel, so it shimmers. Now it takes four samples. In our test that left 28% of the grain at the same brightness, for about 0.1 ms a frame. Nothing is kept from earlier frames. (based on Tequila, @recompdev; after larp-more-better [#1126](https://github.com/larp-more-better/larp-more-better/pull/1126), @brunofgmag)
 - **The settings of the light probes can no longer be erased by accident.** The game clears a list and relies on its end being respected. Here the clearing could run on into data behind it. This may fix pitch-black rooms with glaring lights. Our version changes only the lists that have such data behind them. (Darner #1196, @NotGomenesai; Tequila [#57](https://github.com/recompdev/tequila/pull/57), @ssobii2)
 - Fixed half shadows that were too bright for lamps with screen-space shadows. Our shaders store the right value at once, so no extra pass is needed. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
 - Fixed a fault in the shader that prepares lamp shadows, with our own code. It left out the lower half of each 8x8 pixel tile. (larp-more-better [#830](https://github.com/larp-more-better/larp-more-better/pull/830), @MaximiliumM)
@@ -44,6 +44,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - Added **Faster startup**, on by default. It skips the camera flight between loading a save and playing.
 - Added **Max map zoom out** and **Max map zoom in**. They let the pause menu map zoom up to 100% farther out and closer in. The original limits are the default.
 - **DLSS INT8** for RTX 20 and 30 cards is now two settings. **DLSS RR INT8** speeds up Ray Reconstruction and is on by default. **DLSS SR INT8** is for upscaling.
+- **Draw distance, traffic and pedestrian density** move in steps of 5%.
 - **Vignette**, **Aim and speed vignette**, **Dark screen edges** and **Heat haze** take any value from 0% to 100% and change without a restart.
 - Added **Film grain** and **Lens effects**, from 0% to 100%.
 - The color filter takes any value from 0% to 100%.
@@ -55,7 +56,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 ## Trees and ground
 
-- **The area drawn in full detail stays in place while the camera stands still.** The game calculates its far corners too roughly. In our test with the game's own code they jumped by hundreds of units from frame to frame. We now solve them exactly. Plants at its edge could come and go because of this, but we have not confirmed that in the game.
+- **The area drawn in full detail stays in place while the camera stands still.** The game calculates its far corners too roughly. In our test with the game's own code they jumped by hundreds of units from frame to frame. We now solve them exactly. In the game, the area's edges moved by at most 0.03 degrees in place of 0.48. We saw no difference in the picture.
 - **Fixed stains and markings of one object that could appear on the object below it,** in tiles of 8 by 8 pixels. Our version compares the whole tile at once. In our test on the graphics card it sorted 852,421 made-up tiles without an error and took no longer than before. (Tequila `54a1893c`, @recompdev; original in Darner `637c992`, @TrustNo1)
 - **Trees** on High or Ultra now keep their branches farther out. Before, trees could vanish between their last model and the flat stand-in. (larp-more-better [`8e44352`](https://github.com/larp-more-better/larp-more-better/commit/8e4435261e))
 - Fixed far trees and plants that vanished for a single frame. (larp-more-better [#571](https://github.com/larp-more-better/larp-more-better/pull/571), @manupa14)
@@ -68,6 +69,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
 - **Two threads can no longer wait on the same signal.** The game keeps 40 signals and 16 locks for its threads. With more than 31 signals in use it could hand one out twice. It now marks the right one, and waits when none is free.
 - A changed setting no longer closes the game after the launcher has ended.
+- DLSS frame generation pauses while the window is minimized, and no longer turns off and on with each change of focus. This is tested in a simulation only, as our card does not support it officially.
 - The warning about low memory now names what runs out: the Windows limit for RAM and page file together.
 - **A save is tried again for up to a second** when another program, such as a virus scanner, holds its files. Before, that save was lost. (Tequila `a6f7b60`, @recompdev)
 - Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)

@@ -462,6 +462,70 @@ pub(crate) fn raw_bounced_light(code: &[u8]) -> Option<&'static [u8]> {
     (code.get(4..20)? == BOUNCED_LIGHT).then_some(RAW_BOUNCED_LIGHT)
 }
 
+/// Forms that read a hit triangle from the structure where it has no copy (`crate::corners`), for
+/// the programs that read the positions' pool. With each, the digest of the bundled file it stands for.
+static CORNER_FORMS: [(ReplacementKey, [u8; 16], &[u8]); 6] = [
+    (
+        (ReplacementHash(0x08e5_0a38_1bf0_a55d), "compute"),
+        0xa81e_f99c_6072_4657_b638_2cb2_7b41_0a5a_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/08e50a381bf0a55d.compute.dxil"),
+    ),
+    (
+        (ReplacementHash(0x0fa0_a1fc_b90a_8d21), "compute"),
+        0xd442_e559_5714_1290_2ed2_f7c1_b384_1de1_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/0fa0a1fcb90a8d21.compute.dxil"),
+    ),
+    (
+        (ReplacementHash(0x381e_f164_94cc_782d), "compute"),
+        0x07f5_4eff_3c9f_ec12_9bc1_33d0_ac77_b30e_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/381ef16494cc782d.compute.dxil"),
+    ),
+    (
+        (ReplacementHash(0x41d9_4341_5588_0e8a), "compute"),
+        0xa0c2_5b50_731c_edd3_47e8_3046_27d0_c971_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/41d9434155880e8a.compute.dxil"),
+    ),
+    (
+        (ReplacementHash(0x6d7f_e774_5ab9_c6d8), "compute"),
+        0xc995_a6be_71fc_3270_d5f7_8dfc_fe3f_85da_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/6d7fe7745ab9c6d8.compute.dxil"),
+    ),
+    (
+        (ReplacementHash(0x8e5d_070d_8d47_93ea), "compute"),
+        0xefec_cbee_d9e6_9b92_d706_7cb0_acc8_346e_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/8e5d070d8d4793ea.compute.dxil"),
+    ),
+];
+
+/// Whether `code` is one of [`CORNER_FORMS`], by its container's digest.
+pub fn is_corner_form(code: &[u8]) -> bool {
+    CORNER_FORMS.iter().any(|(_, _, form)| code.get(4..20) == form.get(4..20))
+}
+
+/// Whether the forms can take the place of every file that reads the pool, or why not.
+pub(crate) fn corner_forms_usable() -> Result<(), String> {
+    match FOLDER.get() {
+        Some(Ok(folder)) => folder.corner_forms().as_ref().map(|_| ()).map_err(Clone::clone),
+        _ => Err("no shader folder was read".to_owned()),
+    }
+}
+
+/// `bytes` with the interface of `base`, its bundled file.
+fn form_of(base: &File, bytes: &[u8]) -> Result<File, String> {
+    let (_, mut form) = parse_file(&base.path, bytes.to_vec(), true)?;
+    form.views.clone_from(&base.views);
+    form.heap = base.heap;
+    form.cbvs.clone_from(&base.cbvs);
+    form.srvs.clone_from(&base.srvs);
+    form.srv_shift_dword = base.srv_shift_dword;
+    form.tsrvs.clone_from(&base.tsrvs);
+    form.tsrv_shift_dword = base.tsrv_shift_dword;
+    form.tuavs.clone_from(&base.tuavs);
+    form.interface.clone_from(&base.interface);
+    form.validate_sidecars(true)?;
+    Ok(form)
+}
+
 impl Form {
     fn wanted(variable: Option<&str>) -> bool {
         !matches!(variable.map(|value| value.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
@@ -476,21 +540,7 @@ impl Form {
             tracing::warn!(file = %base.path.display(), "{} does nothing: the shader folder has another file", self.setting);
             return None;
         }
-        let form = parse_file(&base.path, self.bytes.to_vec(), true).and_then(|(_, mut form)| {
-            // It has the bundled file's interface.
-            form.views.clone_from(&base.views);
-            form.heap = base.heap;
-            form.cbvs.clone_from(&base.cbvs);
-            form.srvs.clone_from(&base.srvs);
-            form.srv_shift_dword = base.srv_shift_dword;
-            form.tsrvs.clone_from(&base.tsrvs);
-            form.tsrv_shift_dword = base.tsrv_shift_dword;
-            form.tuavs.clone_from(&base.tuavs);
-            form.interface.clone_from(&base.interface);
-            form.validate_sidecars(true)?;
-            Ok(form)
-        });
-        match form {
+        match form_of(base, self.bytes) {
             Ok(form) => {
                 tracing::info!(program = %self.key.0, "shader replacements: {} is on", self.setting);
                 Some(form)
@@ -509,6 +559,8 @@ struct Replacements {
     shadow_od: OnceLock<Option<File>>,
     // The forms in use, by their place in `FORMS`.
     forms: [OnceLock<Option<File>>; FORMS.len()],
+    // All of `CORNER_FORMS` in their order, or why none is used.
+    corners: OnceLock<Result<Vec<File>, String>>,
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -585,6 +637,28 @@ pub(crate) fn identity() -> [u8; 32] {
 }
 
 impl Replacements {
+    /// All or none: a program without its form needs the copies of every structure.
+    fn corner_forms(&self) -> &Result<Vec<File>, String> {
+        self.corners.get_or_init(|| {
+            let reads = |file: &File| reads_positions(file) || file.views.iter().any(|v| v.positions);
+            if let Some((key, _)) =
+                self.files.iter().find(|&(key, file)| reads(file) && !CORNER_FORMS.iter().any(|form| form.0 == *key))
+            {
+                return Err(format!("{} reads the positions and has no other form", key.0));
+            }
+            CORNER_FORMS
+                .iter()
+                .map(|(key, bundled, bytes)| {
+                    let base = self.files.get(key).ok_or_else(|| format!("{} is not in the shader folder", key.0))?;
+                    if base.bytes.get(4..20) != Some(&bundled[..]) {
+                        return Err(format!("the shader folder has another {}", key.0));
+                    }
+                    form_of(base, bytes).map_err(|why| format!("the form of {} is not usable: {why}", key.0))
+                })
+                .collect()
+        })
+    }
+
     fn needs_sidecar(&self, key: ReplacementKey, guarded: bool) -> bool {
         key == SHADOW && guarded && self.files.get(&key).is_some_and(|base| !structured_shadow(&base.bytes))
     }
@@ -618,6 +692,11 @@ impl Replacements {
             crate::sampler::upscaler_bias_is_whole(),
         ) {
             return None;
+        }
+        if let Some(at) = CORNER_FORMS.iter().position(|form| form.0 == key)
+            && crate::corners::on()
+        {
+            return self.corner_forms().as_ref().ok().map(|forms| &forms[at]);
         }
         if let Some(at) = FORMS.iter().position(|form| form.key == key)
             && let Some(form) = self.forms[at].get_or_init(|| FORMS[at].in_place_of(base))
@@ -997,7 +1076,7 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         refused,
         "shader replacements: folder read"
     );
-    Ok(Replacements { files, shadow_od: OnceLock::new(), forms: Default::default() })
+    Ok(Replacements { files, shadow_od: OnceLock::new(), forms: Default::default(), corners: OnceLock::new() })
 }
 
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
@@ -1459,6 +1538,8 @@ fn declared(host: &HostShader, b: &Binding, register: u32) -> bool {
         // A typed UAV: a promoted table UAV (`.tuavs`), at its register.
         6 => table(&host.promoted_table_uavs),
         7 => root(&host.root_uavs),
+        // A structured UAV: only the one that marks NVAPI's operations.
+        8 | 9 => host.stage == HwStage::Cs && (b.space, register) == (crate::corners::SPACE, crate::corners::REGISTER),
         1 => b.space == SAMPLER_SPACE && (register as usize) < host.static_samplers.len(),
         _ => false,
     }
@@ -1938,7 +2019,13 @@ mod tests {
             hash.update(form.bytes);
         }
         hash.update(super::RAW_BOUNCED_LIGHT);
-        assert_eq!(hash.finalize().to_hex().as_str(), "9f6d660a895ea25b2ecc3429adeddf88a72a1f373bbc983fe77c210103b7ee24");
+        hash.update(include_str!("../../../shaders/replace/hit_corners.hlsli").as_bytes());
+        for ((key, _), _, bytes) in &super::CORNER_FORMS {
+            let source = format!("{}/../../shaders/replace/{key}.compute.hlsl", env!("CARGO_MANIFEST_DIR"));
+            hash.update(std::fs::read_to_string(source).unwrap().replace("\r\n", "\n").as_bytes());
+            hash.update(bytes);
+        }
+        assert_eq!(hash.finalize().to_hex().as_str(), "e2cd65c490bfb507f616b0d899341b0b8823845b256e7ca64d9eb73e860586a6");
     }
 
     #[test]
@@ -1972,6 +2059,53 @@ mod tests {
             base.bytes[4] ^= 1;
             assert!(form.in_place_of(&base).is_none(), "a file of the player's own stays");
         }
+    }
+
+    /// The bundled readers of the pool, as far as their forms look at them.
+    fn pool_readers() -> std::collections::HashMap<super::ReplacementKey, super::File> {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+        super::CORNER_FORMS
+            .iter()
+            .map(|(key, bundled, bytes)| {
+                let name = std::path::PathBuf::from(format!("{}.compute.dxil", key.0));
+                let (_, mut base) = super::parse_file(&name, bytes.to_vec(), true).unwrap();
+                (base.views, base.heap) = super::views(&folder.join(format!("{}.compute.views", key.0))).unwrap();
+                base.bytes[4..20].copy_from_slice(bundled);
+                (*key, base)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn corner_forms_replace_every_reader_of_the_pool_or_none() {
+        let folder = |files| super::Replacements {
+            files,
+            shadow_od: OnceLock::new(),
+            forms: Default::default(),
+            corners: OnceLock::new(),
+        };
+        let all = folder(pool_readers());
+        let forms = all.corner_forms().as_ref().expect("the built-in forms are usable");
+        for (form, (key, _, bytes)) in forms.iter().zip(&super::CORNER_FORMS) {
+            assert!(super::reads_positions(form) && form.views.iter().any(|v| v.positions));
+            assert!(form.bytes == *bytes && super::is_corner_form(&form.bytes));
+            assert!(!super::is_corner_form(&all.files[key].bytes));
+        }
+
+        let mut other = pool_readers();
+        other.get_mut(&super::CORNER_FORMS[3].0).unwrap().bytes[4] ^= 1;
+        assert!(folder(other).corner_forms().is_err(), "a player's own file keeps every copy");
+
+        let mut fewer = pool_readers();
+        fewer.remove(&super::CORNER_FORMS[0].0);
+        assert!(folder(fewer).corner_forms().is_err());
+
+        let mut more = pool_readers();
+        let mut reader = test_file(0);
+        reader.views.push(super::View { k: 0, slot: 1, dword: 8, positions: true });
+        more.insert((super::ReplacementHash(1), "compute"), reader);
+        assert!(folder(more).corner_forms().is_err(), "another reader keeps every copy");
+        assert!(!super::is_corner_form(&[]));
     }
 
     #[test]
@@ -2046,7 +2180,7 @@ mod tests {
                     }
                     files.insert(*key, file);
                 }
-                Replacements { files, shadow_od: OnceLock::new(), forms: Default::default() }
+                Replacements { files, shadow_od: OnceLock::new(), forms: Default::default(), corners: OnceLock::new() }
             };
             let without = folder(None).identity(false);
             assert_eq!(folder(Some(true)).active(*key, false).is_some(), used);
@@ -2103,7 +2237,7 @@ mod tests {
             }
             files.insert(key, file);
         }
-        assert!(super::FOLDER.set(Ok(Replacements { files, shadow_od: OnceLock::new(), forms: Default::default() })).is_ok());
+        assert!(super::FOLDER.set(Ok(Replacements { files, shadow_od: OnceLock::new(), forms: Default::default(), corners: OnceLock::new() })).is_ok());
         let told = || {
             use larp_shader::emit;
             (emit::view_heap_limit(), emit::view_title_limit(), emit::settings_generation())
@@ -2381,6 +2515,7 @@ mod tests {
             files: [(SHADOW, file(base)), (pixel, file(3)), (other, file(4))].into(),
             shadow_od: od.map_or_else(OnceLock::new, |byte| OnceLock::from(Some(file(byte)))),
             forms: Default::default(),
+            corners: OnceLock::new(),
         };
         let mut portable = folder(1, None);
         let without_face = portable.identity(false);
@@ -2447,8 +2582,9 @@ mod tests {
             files: [(super::RAW_MATERIAL, test_file(7)), (other, test_file(4))].into(),
             shadow_od: OnceLock::new(),
             forms: Default::default(),
+            corners: OnceLock::new(),
         };
-        let without = Replacements { files: [(other, test_file(4))].into(), shadow_od: OnceLock::new(), forms: Default::default() };
+        let without = Replacements { files: [(other, test_file(4))].into(), shadow_od: OnceLock::new(), forms: Default::default(), corners: OnceLock::new() };
         assert_eq!(crate::rrraw::requested(), raw);
         assert_eq!(with.active(super::RAW_MATERIAL, false).is_none(), raw);
         assert_eq!(with.active(other, false).unwrap().bytes, [4]);
@@ -2593,6 +2729,7 @@ mod tests {
             files: std::collections::HashMap::from([(promoted_key, promoted_file), (plain_key, plain_file)]),
             shadow_od: OnceLock::new(),
             forms: Default::default(),
+            corners: OnceLock::new(),
         };
         // With promotions disabled on this thread, the promoted replacement is cleanly
         // bypassed (`None`, zero refusals) while non-promoted replacements stay active.

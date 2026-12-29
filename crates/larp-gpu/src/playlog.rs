@@ -113,9 +113,12 @@ unsafe fn run(lamps: Option<usize>) {
                 crate::resource::inventory::log();
             }
         }
+        let twins = crate::resource::inventory::twins_named(second);
         if !second.is_multiple_of(EVERY) {
             continue;
         }
+        let [made_mb, now_mb, last_10s_mb, last_60s_mb] = twins.map(|bytes| bytes >> 20);
+        tracing::info!(made_mb, now_mb, last_10s_mb, last_60s_mb, "play log: depth twins named by a list");
         if second.is_multiple_of(LOOK) {
             for (i, frame) in programs.first_uses() {
                 let (hash, what) = WATCHED[i];

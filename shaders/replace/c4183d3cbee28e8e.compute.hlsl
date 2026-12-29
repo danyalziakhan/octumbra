@@ -971,9 +971,7 @@ void main(uint3 group_id : SV_GroupID, uint t : SV_GroupIndex)
     // turned normal over the quad.
     uint cb2 = table_slot(table0, 736u);
     float s4 = cb_float(cb2, 0x620u), s2 = cb_float(cb2, 0x6c0u), s3 = cb_float(cb2, 0x6c4u);
-    float ds = s3 - s2;
-    float f24 = (ds != 0.0f && isfinite(ds)) ? (1.0f / ds) : 0.0f;
-    if (!isfinite(f24)) f24 = 0.0f;
+    float f24 = 1.0f / (s3 - s2);   // equal limits make a step (0x2f40)
     float3 own = float3(r16, r17, r9);
     float3 l0 = quad_turned(p.quad, own), l1 = quad_turned(p.quad + 1u, own), l2 = quad_turned(p.quad + 2u, own);
     float l1sum = (abs(r17) + abs(r16)) + abs(r9);
@@ -986,6 +984,7 @@ void main(uint3 group_id : SV_GroupID, uint t : SV_GroupIndex)
     k4 = mad(r17, hr, k4);
     uint ex = uint(mad(asfloat(0x44fff000u), k3, asfloat(0x44fff000u)));
     uint ey = uint(mad(asfloat(0x44fff000u), k4, asfloat(0x44fff000u)));
+    if (!(l1sum > 0.0f)) ex = ey = 0u;   // no normal blended: the console converts NaN to 0
     uint packed = (ey << 12u) | ex;
     uint lo = (((packed >> 8u) & 0xffu) << 8u) | (ex & 0xffu);
     uint hi = (((packed >> 16u) & 0xffu) << 16u) | lo;

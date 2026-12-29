@@ -3976,6 +3976,11 @@ pub(crate) fn hardware_host_attempted() -> bool {
     HOST.get().is_some()
 }
 
+/// The card's device, once one was made.
+pub(crate) fn made_device() -> Option<&'static ID3D12Device> {
+    HOST.get().and_then(|h| h.as_ref().ok()).map(|host| &host.device)
+}
+
 /// Offline translation may apply replacements without ever creating a GPU.
 pub(crate) fn shadow_od() -> bool {
     HOST.get().and_then(|h| h.as_ref().ok()).is_some_and(|host| host.shadow_od)
@@ -16054,6 +16059,35 @@ impl Host {
             buffer.Unmap(0, Some(&raw const written));
             Some(bytes)
         }
+    }
+
+    /// Runs what `record` puts on a list of its own on the graphics queue, behind everything sent so far, and waits
+    /// for it on the calling thread. `held` is what the card reads and writes. If the card does not finish, it is
+    /// leaked with the list. For the recorder (`crate::rrraw::record`).
+    pub(crate) fn run_alone<T>(&self, held: T, record: impl FnOnce(&ID3D12GraphicsCommandList, &T)) -> Option<T> {
+        const LONGEST: std::time::Duration = std::time::Duration::from_secs(5);
+        let (allocator, list) = self.own_pair()?;
+        // SAFETY: objects of our own. The list and `held` outlive the card's work, or are leaked.
+        unsafe {
+            let fence: ID3D12Fence = self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).ok()?;
+            list.Reset(&allocator, None).ok()?;
+            record(&list, &held);
+            list.Close().ok()?;
+            let graphics = &self.queues[crate::queues::GRAPHICS];
+            crate::residency::execute(graphics, &[Some(list.cast().ok()?)]);
+            let signalled = graphics.Signal(&fence, 1).is_ok();
+            let began = std::time::Instant::now();
+            while signalled && began.elapsed() < LONGEST {
+                match fence.GetCompletedValue() {
+                    0 => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    1 => return Some(held),
+                    // The device is gone.
+                    _ => break,
+                }
+            }
+            std::mem::forget((allocator, list, fence, held));
+        }
+        None
     }
 
     /// [`late`], on the thread that lands flights: for the plans of the

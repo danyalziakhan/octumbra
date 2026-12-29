@@ -18,6 +18,8 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Smoother ray-traced lamp shadows.** There is less grain at their soft edges. We measured how wide the game blurs and never go wider, so contact shadows stay sharp. Very soft shadows end up a little sharper than the game's. New parts of the picture get more samples until they settle. (based on Vodka Continued `83340ca`, @ClemEsBot1)
 - **Less grain in contact shading,** the soft darkening in corners and gaps. The game samples it once for each pixel, so it shimmers. Now it takes four samples. In our test that left 28% of the grain at the same brightness, for about 0.1 ms a frame. Nothing is kept from earlier frames. (based on Tequila, @recompdev; after larp-more-better [#1126](https://github.com/larp-more-better/larp-more-better/pull/1126), @brunofgmag)
 - **The settings of the light probes can no longer be erased by accident.** The game clears a list and relies on its end being respected. Here the clearing could run on into data behind it. This may fix pitch-black rooms with glaring lights. Our version changes only the lists that have such data behind them. (Darner #1196, @NotGomenesai; Tequila [#57](https://github.com/recompdev/tequila/pull/57), @ssobii2)
+- **Fixed a rule in six shaders for ray-traced sun shadows.** In some screen tiles it reached only one pixel in 32. Now all of them follow the game's rule. Such tiles seem to be rare.
+- Fixed the test that sorts water tiles by whether lamps reach them. It was the wrong way round.
 - Fixed half shadows that were too bright for lamps with screen-space shadows. Our shaders store the right value at once, so no extra pass is needed. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
 - Fixed a fault in the shader that prepares lamp shadows, with our own code. It left out the lower half of each 8x8 pixel tile. (larp-more-better [#830](https://github.com/larp-more-better/larp-more-better/pull/830), @MaximiliumM)
 - Fixed dark squares in ray-traced lamp shadows. The lighting read a wrong value from the shadow texture. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
@@ -30,6 +32,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Video memory
 
 - Added **When VRAM runs short**. **Protect near** is the default. It keeps close textures sharp and takes detail from distant ones first, but uses more VRAM. Before, a full card also blurred things right in front of you. **Cut all** works as before. **Custom** sets each of five distances.
+- **Ray tracing keeps fewer copies of triangle positions on NVIDIA cards.** The shaders now read them from the ray tracing data itself. Where the graphics driver would round a position differently from the game, the copy stays. In our tests every result was identical to the bit. In one session these copies took about 80 MB. In earlier sessions, in other places, it was about 300 MB. (based on Vodka Continued #737, @Sinkleberg; original by @sh4rron)
 - 3D models and ray tracing take memory in smaller pieces on 8 GB cards, so empty pieces can be given back.
 - Added **Smaller 3D model blocks**, experimental and off by default. It can save memory but may stutter.
 - Data that every frame reads now asks Windows to stay on the card when it is full. (Darner #1180, @Baphomet; Vodka Continued `d4c75ba`, @ClemEsBot1)
@@ -57,7 +60,10 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Trees and ground
 
 - **The area drawn in full detail stays in place while the camera stands still.** The game calculates its far corners too roughly. In our test with the game's own code they jumped by hundreds of units from frame to frame. We now solve them exactly. In the game, the area's edges moved by at most 0.03 degrees in place of 0.48. We saw no difference in the picture.
+- **Decals now match the game in two rare cases** where color or surface direction was slightly off. In our tests the largest error in color fell from 17 steps of 255 to less than one. Metal decals with a very bright color can no longer store an invalid value either.
 - **Fixed stains and markings of one object that could appear on the object below it,** in tiles of 8 by 8 pixels. Our version compares the whole tile at once. In our test on the graphics card it sorted 852,421 made-up tiles without an error and took no longer than before. (Tequila `54a1893c`, @recompdev; original in Darner `637c992`, @TrustNo1)
+- The widths of hair strands are now copied together with their colors, before the game can write the next frame over them.
+- Fixed textures that could keep a black block when a part of them arrived during the copy.
 - **Trees** on High or Ultra now keep their branches farther out. Before, trees could vanish between their last model and the flat stand-in. (larp-more-better [`8e44352`](https://github.com/larp-more-better/larp-more-better/commit/8e4435261e))
 - Fixed far trees and plants that vanished for a single frame. (larp-more-better [#571](https://github.com/larp-more-better/larp-more-better/pull/571), @manupa14)
 - Fixed dark specks on 41 more road materials under headlights. (Vodka Continued `34d9910`, @ClemEsBot1; original by @rison1337)
@@ -68,6 +74,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Five places where the game closed itself no longer do so.** It stopped when a list of objects was full, when memory was asked for too early during startup, when a mission script lacked a list, and after a few very slow frames in a row. An object that finds no place is now left out. We made all five happen with the game's own code, and it goes on with each fix.
 - **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
 - **Two threads can no longer wait on the same signal.** The game keeps 40 signals and 16 locks for its threads. With more than 31 signals in use it could hand one out twice. It now marks the right one, and waits when none is free.
+- **Shorter freeze when water first appears.** Two shaders for Ray Reconstruction were prepared at that moment, for 40 to 80 ms in our logs. They are now made in the background at the start.
 - A changed setting no longer closes the game after the launcher has ended.
 - DLSS frame generation pauses while the window is minimized, and no longer turns off and on with each change of focus. This is tested in a simulation only, as our card does not support it officially.
 - The warning about low memory now names what runs out: the Windows limit for RAM and page file together.

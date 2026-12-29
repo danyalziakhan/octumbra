@@ -280,6 +280,9 @@ pub(super) fn query_prebuild(
     site: Site,
 ) -> Info {
     let direct = || {
+        if let Some(info) = crate::corners::sizes(&ready.device, inputs, geometries) {
+            return info;
+        }
         let mut info = Info::default();
         // SAFETY: both callers keep the host_inputs array alive through
         // this synchronous query. The driver reads no GPU addresses.

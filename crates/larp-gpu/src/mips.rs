@@ -2714,6 +2714,50 @@ pub fn cpu_image(handle: u64) -> Option<CpuImage> {
     })
 }
 
+/// A texture that a handle shows, as the recorder lists it (`crate::rrraw::record`).
+pub(crate) struct Shown {
+    pub handle: u64,
+    pub texinfo: usize,
+    pub content: Option<Content>,
+    pub loaded: bool,
+    /// The title made a resource object of it, so its state changes on the title's lists.
+    pub object: bool,
+    /// Of the title's level 0, and its levels.
+    pub size: [u32; 2],
+    pub levels: u32,
+    /// The first title level it holds, and the first one asked for last.
+    pub first: u32,
+    pub asked: u32,
+    /// The title level that is level 0 of `hosted`.
+    pub base: u32,
+    pub hosted: Arc<Hosted>,
+}
+
+pub(crate) fn shown() -> Vec<Shown> {
+    with_mips_read(|m| {
+        let slots = m.map_or(&[][..], |m| &m.slots);
+        slots.iter().enumerate().filter_map(|(index, slot)| {
+            let r = slot.record.as_ref()?;
+            let (_, shape, hosted) = r.shown.as_ref()?;
+            let (base, held) = shape.levels();
+            let full = &shape.layout().desc;
+            Some(Shown {
+                handle: handle_of(index as u32, slot.generation),
+                texinfo: r.range.texinfo,
+                content: r.range.content,
+                loaded: r.loaded.is_some(),
+                object: r.loaded.as_ref().is_some_and(|l| l.objects > 0),
+                size: [full.width, full.height],
+                levels: full.mips,
+                first: held.max(base),
+                asked: r.target,
+                base,
+                hosted: hosted.clone(),
+            })
+        }).collect()
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Kept textures (module comment).
 

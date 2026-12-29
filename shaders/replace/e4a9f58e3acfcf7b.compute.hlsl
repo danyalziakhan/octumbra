@@ -1096,26 +1096,27 @@ void main(uint3 group_id : SV_GroupID, uint t : SV_GroupIndex)
     float u9 = mul_legacy(rv, s4p);
     float u22 = mad(-cb_, acc.a20, w22);
     ol = mad(ox2, ox2, ol);
-    u12 = sqrt(u12);
+    // A metal decal with a color above 1 makes the roots negative. The console stores NaN there.
+    u12 = sqrt(max(u12, 0.0f));
     u9 = min(asfloat(0x3e3851ecu), u9);
     ol = mad(oz_, oz_, ol);
-    u2 = sqrt(u2);
+    u2 = sqrt(max(u2, 0.0f));
     float f8 = blend_ok ? pv8 : 0.0f;
-    float u13 = sqrt(u22);
+    float u13 = sqrt(max(u22, 0.0f));
     float u21 = 1.0f - u12;
     float u14 = sqrt(u9);
     u2 = 1.0f - u2;
     float orr = rsqrt(ol);
     float u9b = 1.0f - u13;
-    float o12 = sqrt(u2);
+    float o12 = sqrt(max(u2, 0.0f));
     float u2b = u14 + acc.a11;
     float h14 = 0.5f * oz_;
     float h18 = 0.5f * orr;
-    float o9 = sqrt(u9b);
+    float o9 = sqrt(max(u9b, 0.0f));
     float o11 = saturate(1.0f - u2b);
     float enc_z = mad(h14, orr, 0.5f);   // v2
     float enc_y = mad(h18, oy2, 0.5f);   // v3
-    float o13 = sqrt(u21);
+    float o13 = sqrt(max(u21, 0.0f));
     float enc_x = mad(h18, ox2, 0.5f);   // v4
 
     // 0x31b0-0x3344: the six targets, read and written in place.

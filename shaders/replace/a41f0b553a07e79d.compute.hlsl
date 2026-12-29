@@ -1789,7 +1789,7 @@ void comp_main()
                         float _634 = (_395 ? false : (_397 ? false : (_399 ? false : (_400 ? false : ((1u == (3u & _609)) || ((2u == (7u & _609)) || (1u == (1u & (_609 >> 6u))))))))) ? _633 : _624;
                         uint _635 = asuint(_634);
                         uint _661;
-                        if ((((_303 >> _575) & 1u) != 0u) && (((((WaveGetLaneIndex() < 32u) ? 128u : 0u) >> _575) & 1u) != 0u))
+                        if ((_303 & 128u) != 0u) // One flag for the whole wave, not one bit for each lane.
                         {
                             float _652 = _605 - heap_Texture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_142 + 1440u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u)).Load(int3(uint2(_557, _558), 0u)).x;
                             _661 = (_395 ? false : (_397 ? false : (_399 ? false : (_400 ? false : (9.9999997473787516355514526367188e-06f > abs(_652)))))) ? 4294967295u : 0u;

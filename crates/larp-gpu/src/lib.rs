@@ -72,6 +72,7 @@ pub mod capture;
 pub mod color_filter;
 pub mod console;
 pub mod copyback;
+mod corners;
 #[cfg(feature = "diagnostics")]
 mod constcheck;
 #[cfg(feature = "diagnostics")]

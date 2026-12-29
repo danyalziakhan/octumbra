@@ -71,6 +71,7 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **Selene0623**, after **iTwiixZ**, and **druideirabr**: safer saves and crash reports.
   - **Ibn_batutta**, **Ibn_razzi** and **corych**: memory fixes and savings in processor time.
   - **Sanjxz**: ray tracing and reflection fixes, one of them after work by **gamingwithhomie** and **ZakME**.
+  - **Sinkleberg**, after work by **sh4rron**: less video memory for ray tracing.
   - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
   - **Ibn_batutta**, **zDiazG**, **hombx**, **Nikita** and **rodziggy**: controller, keyboard and mouse fixes.
 - **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, the shader that our contact shading is based on, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **ssobii2** found with it that a clear could erase the settings of the light probes.

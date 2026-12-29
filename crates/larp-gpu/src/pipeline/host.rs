@@ -597,6 +597,8 @@ pub(crate) struct Stage {
     pub(crate) root_srvs: Vec<(u8, u32)>,
     /// Root UAVs: one-view tables.
     pub(crate) root_uavs: Vec<(u8, u32)>,
+    /// The table of the UAV that marks NVAPI's operations (`crate::corners`).
+    pub(crate) corners: Option<u32>,
     /// The program walks structures by the sites table
     /// (`larp_shader::emit::sites::listed`) and binds no host structure
     /// view: what `crate::rt::walks_bound` is told of at each bind.
@@ -1824,6 +1826,7 @@ impl HostPipeline {
                 promoted_uav_bundle: None,
                 root_srvs: Vec::new(),
                 root_uavs: Vec::new(),
+                corners: None,
                 walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
                 heap_structures: !stage_fallback
@@ -2174,6 +2177,28 @@ impl HostPipeline {
                     ShaderVisibility: visibility,
                 });
             }
+            if dxils.get(i).and_then(|o| o.as_deref()).is_some_and(crate::shader_replace::is_corner_form) {
+                ranges.push(Box::new(D3D12_DESCRIPTOR_RANGE1 {
+                    RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+                    NumDescriptors: 1,
+                    BaseShaderRegister: crate::corners::REGISTER,
+                    RegisterSpace: crate::corners::SPACE,
+                    Flags: D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
+                    OffsetInDescriptorsFromTableStart: 0,
+                }));
+                let range: *const D3D12_DESCRIPTOR_RANGE1 = &**ranges.last()?;
+                stage.corners = Some(params.len() as u32);
+                params.push(D3D12_ROOT_PARAMETER1 {
+                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                    Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                        DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 {
+                            NumDescriptorRanges: 1,
+                            pDescriptorRanges: range,
+                        },
+                    },
+                    ShaderVisibility: visibility,
+                });
+            }
             let own_samplers = super::samplers::asked(&t.static_samplers);
             places.extend(super::samplers::places(&host.device, &own_samplers));
             for (n, s) in own_samplers.iter().enumerate() {
@@ -2321,7 +2346,8 @@ impl HostPipeline {
                 // blob outlives the call.
                 |attempt| unsafe {
                     let desc = with_cached(&desc, attempt.cached, |d, c| d.CachedPSO = c);
-                    attempt.create(PipelineDesc::Compute(&host.device, &desc))
+                    let make = || attempt.create(PipelineDesc::Compute(&host.device, &desc));
+                    if bound.first().is_some_and(|s| s.corners.is_some()) { crate::corners::with_slot(make) } else { make() }
                 },
             );
             let pso = match made {
@@ -3117,6 +3143,7 @@ pub(super) mod tests {
             promoted_table_srvs: vec![(0, 0, 0, 11, 10)],
             promoted_bundle: Some(BundlePlan { param: 11, count: 2, entries: vec![(0, 0, 0, 0, 10)] }),
             root_uavs: vec![(1, 12)],
+            corners: None,
             promoted_table_uavs: vec![(0, 0, 0, 11, 13)],
             promoted_uav_bundle: Some(BundlePlan { param: 14, count: 2, entries: vec![] }),
             promoted_samplers: vec![(0, 0, 1, 15)],

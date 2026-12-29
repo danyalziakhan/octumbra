@@ -206,6 +206,8 @@ fn check_pipeline(
 ) -> Result<(), String> {
     larp_gpu::pipeline::with_offline_shader(hash, shader.stage, || match shader.stage {
         HwStage::Vs => h.pipeline(shader, stub_ps).map(drop),
+        // Needs a slot of NVAPI that only the game's own pipelines are made with.
+        HwStage::Cs if shader_replace::is_corner_form(&shader.dxil) => Ok(()),
         HwStage::Cs => h.compute_pipeline(shader).map(drop),
         HwStage::Ms => h.mesh_pipeline(shader, stub_ps).map(drop),
         _ => h.pipeline(stubs.vertex(shader)?.as_ref(), shader).map(drop),

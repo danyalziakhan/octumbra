@@ -1,7 +1,10 @@
 //! Saves what raw reflections and Ray Reconstruction get in eight frames, and the finished picture, to test with
-//! real values offline. Only with `LARP_RR_RAW_RECORD=<folder>`. Each press of Scroll Lock or Pause fills a folder
-//! of its own in it. [`bound`] adds what the programs for bounced light have bound.
+//! real values offline. Only with `LARP_RR_RAW_RECORD=<folder>`. Each press of Scroll Lock fills a folder of its own
+//! in it. [`bound`] adds what the programs for bounced light have bound.
+//! With Shift it takes two frames without those, and the textures ([`textures`]).
+//! Pause follows bounced light over 64 frames, as its slow changes do not show in eight.
 pub(crate) mod bound;
+mod textures;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -15,7 +18,55 @@ use super::energy::{
 };
 use crate::host::HostList;
 
-const FRAMES: u32 = 8;
+/// Frames of a light recording that are saved with their surfaces. The camera's jitter repeats after 13 at 1472x832.
+const FIRST_FRAMES: u32 = 14;
+/// Behind those, one frame in so many.
+const LATER_STEP: u32 = 4;
+
+/// What a press records.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Press {
+    Reflections,
+    Textures,
+    Light,
+}
+
+impl Press {
+    fn frames(self) -> u32 {
+        match self {
+            Self::Reflections => 8,
+            Self::Textures => 2,
+            Self::Light => 64,
+        }
+    }
+
+    /// What a press may write. Frames of 1472x832 take 94 MB each, and `bound` stops at a limit of its own.
+    fn room(self) -> u64 {
+        match self {
+            Self::Reflections | Self::Light => 2200 << 20,
+            Self::Textures => 600 << 20,
+        }
+    }
+
+    /// Whether the frame at `place` is saved with its surfaces, and whether with the finished picture.
+    fn saves(self, place: u32) -> (bool, bool) {
+        let first = place < FIRST_FRAMES;
+        match self {
+            Self::Light => (first, first || place.is_multiple_of(LATER_STEP)),
+            _ => (true, true),
+        }
+    }
+
+    /// The files of all frames, without those of [`bound`]. Raw reflections are missing where they are off, and
+    /// then nothing waits for them.
+    fn files(self, energy_left: u32) -> u32 {
+        let saved = (0..self.frames()).map(|place| self.saves(place));
+        let files: u32 = saved.map(|(surfaces, picture)| 2 * u32::from(surfaces) + u32::from(picture)).sum();
+        let with_energy = self != Self::Light && energy_left != self.frames();
+        files + if with_energy { self.frames() } else { 0 }
+    }
+}
+
 const SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(15);
 const ENERGY_WORDS: u32 = 5;
@@ -24,7 +75,7 @@ const MOTION_WORDS: u32 = 3;
 const PICTURE_WORDS: u32 = 2;
 static ENERGY_LEFT: AtomicU32 = AtomicU32::new(0);
 static FRAMES_LEFT: AtomicU32 = AtomicU32::new(0);
-static INTO: Mutex<PathBuf> = Mutex::new(PathBuf::new());
+static PRESS: Mutex<(Press, PathBuf)> = Mutex::new((Press::Reflections, PathBuf::new()));
 static SAVED: AtomicU32 = AtomicU32::new(0);
 
 fn folder() -> Option<&'static Path> {
@@ -39,7 +90,8 @@ fn folder() -> Option<&'static Path> {
             let into = folder.clone();
             std::thread::Builder::new().name("rr-record-key".into()).spawn(move || watch_key(&into)).ok()?;
             tracing::info!("raw reflection recorder: waiting for Scroll Lock or Pause");
-            tell("Reflection recorder ready", "Press Scroll Lock or Pause at the spot.".into());
+            let how = "Press Scroll Lock at the spot, with Shift for the textures. Pause records bounced light.";
+            tell("Reflection recorder ready", how.into());
             Some(folder)
         })
         .as_deref()
@@ -61,12 +113,29 @@ fn new_folder(folder: &Path) -> std::io::Result<(u32, PathBuf)> {
     Ok((number, new))
 }
 
-/// Raw reflections are missing where they are off, and then nothing waits for them.
-fn expected(energy_left: u32) -> u32 {
-    if energy_left == FRAMES { 3 * FRAMES } else { 4 * FRAMES }
+/// Free bytes on the drive of `folder`, if Windows says.
+fn free_bytes(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let (mut free, none) = (0, std::ptr::null_mut());
+    // SAFETY: a path that ends in a zero, and one live output.
+    let known = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, none, none)
+    };
+    (known != 0).then_some(free)
 }
 
-fn record_press(folder: &Path) {
+fn too_little_room(free: Option<u64>, needed: u64) -> Option<String> {
+    let free = free.filter(|&free| free < needed)?;
+    Some(format!("The drive needs {} MB free and has {} MB.", needed >> 20, free >> 20))
+}
+
+fn record_press(folder: &Path, press: Press) {
+    let (frames, with_textures) = (press.frames(), press == Press::Textures);
+    if let Some(why) = too_little_room(free_bytes(folder), press.room()) {
+        tracing::warn!(why, "raw reflection recorder: nothing recorded");
+        return tell("Nothing recorded", why);
+    }
     let (number, into) = match new_folder(folder) {
         Ok(new) => new,
         Err(error) => {
@@ -74,37 +143,54 @@ fn record_press(folder: &Path) {
             return tell("Nothing recorded", "The folder could not be made.".into());
         }
     };
-    bound::start(&into);
-    *INTO.lock().unwrap_or_else(|e| e.into_inner()) = into;
+    if !with_textures {
+        bound::start(&into, press);
+    }
+    *PRESS.lock().unwrap_or_else(|e| e.into_inner()) = (press, into.clone());
     SAVED.store(0, Relaxed);
-    ENERGY_LEFT.store(FRAMES, Relaxed);
-    FRAMES_LEFT.store(FRAMES, Relaxed);
-    tell("Recording reflections", "8 frames.".into());
+    ENERGY_LEFT.store(if press == Press::Light { 0 } else { frames }, Relaxed);
+    FRAMES_LEFT.store(frames, Relaxed);
+    let and_textures = if with_textures { " and the textures" } else { "" };
+    tell("Recording reflections", format!("{frames} frames{and_textures}. Stand still."));
     let start = std::time::Instant::now();
+    let light = || if with_textures { [0, 0] } else { bound::progress() };
     let waits = || {
-        let [light, all] = bound::progress();
-        SAVED.load(Relaxed) < expected(ENERGY_LEFT.load(Relaxed)) || light < all
+        let [light, all] = light();
+        SAVED.load(Relaxed) < press.files(ENERGY_LEFT.load(Relaxed)) || light < all
     };
     while waits() && start.elapsed() < LONGEST {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     bound::stop();
-    let [light, all_light] = bound::progress();
-    let (saved, all) = (SAVED.load(Relaxed), expected(ENERGY_LEFT.swap(0, Relaxed)));
+    let [light, all_light] = light();
+    let (saved, all) = (SAVED.load(Relaxed), press.files(ENERGY_LEFT.swap(0, Relaxed)));
     FRAMES_LEFT.store(0, Relaxed);
-    tell(headline(saved, all), format!("{} of {} files saved in folder {number}.", saved + light, all + all_light));
+    let mut detail = format!("{} of {} files saved in folder {number}.", saved + light, all + all_light);
+    if with_textures {
+        detail += &textures::save(&into);
+    }
+    tell(headline(saved, all), detail);
 }
 
 fn watch_key(folder: &Path) {
     std::thread::sleep(SHOWN);
     crate::overlay::hide_alert();
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_PAUSE, VK_SCROLL};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_PAUSE, VK_SCROLL, VK_SHIFT};
     let mut was_down = false;
     loop {
-        // SAFETY: plain queries.
-        let down = [VK_SCROLL, VK_PAUSE].into_iter().any(|key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0);
+        // SAFETY: a plain query.
+        let held = |key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+        let pause = held(VK_PAUSE);
+        let down = held(VK_SCROLL) || pause;
         if down && !was_down {
-            record_press(folder);
+            let press = if pause {
+                Press::Light
+            } else if held(VK_SHIFT) {
+                Press::Textures
+            } else {
+                Press::Reflections
+            };
+            record_press(folder, press);
             std::thread::sleep(SHOWN);
             crate::overlay::hide_alert();
         }
@@ -126,14 +212,18 @@ pub(crate) struct Frame {
     folder: PathBuf,
     presented: u64,
     place: u32,
+    surfaces: bool,
+    picture: bool,
 }
 
 impl Frame {
     fn take(left: &AtomicU32) -> Option<Self> {
         folder()?;
         let left = left.try_update(Relaxed, Relaxed, |n| n.checked_sub(1)).ok()?;
-        let folder = INTO.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        Some(Self { folder, presented: crate::queue::presented(), place: FRAMES.saturating_sub(left) })
+        let (press, folder) = PRESS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let place = press.frames().saturating_sub(left);
+        let (surfaces, picture) = press.saves(place);
+        Some(Self { folder, presented: crate::queue::presented(), place, surfaces, picture })
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -294,6 +384,9 @@ pub(crate) fn guides(
     jitter: [f32; 2],
     pre_exposure: f32,
 ) {
+    if !frame.surfaces {
+        return;
+    }
     let optional = |texture: Option<_>| {
         texture.map_or_else(|| ReadView::optional_texture(None, DXGI_FORMAT_R32_FLOAT), typed_view)
     };
@@ -327,6 +420,9 @@ pub(crate) fn motion(
     reset: bool,
     camera: [Option<[[f32; 4]; 4]>; 2],
 ) {
+    if !frame.surfaces {
+        return;
+    }
     let depth = match super::distance::depth_view(depth, extent) {
         Ok(depth) => depth,
         Err(why) => return tracing::warn!(why, "raw reflection recorder: no motion recorded"),
@@ -345,6 +441,9 @@ pub(crate) fn motion(
 
 /// The picture Ray Reconstruction just wrote, before sharpening. It is still in its unordered access state.
 pub(crate) fn picture(frame: &Frame, list: &HostList, extent: [u32; 2], picture: &ID3D12Resource) {
+    if !frame.picture {
+        return;
+    }
     // SAFETY: a live resource.
     let written = WriteView::of_any_format(picture, typed(unsafe { picture.GetDesc() }.Format));
     save(picture_pass(), frame.file("picture"), list, extent, PICTURE_WORDS, &[], Some(written), &extent);
@@ -422,14 +521,37 @@ mod tests {
 
     #[test]
     fn frames_with_the_same_picture_number_get_files_of_their_own() {
-        let frame = |place| Frame { folder: PathBuf::new(), presented: 5929, place };
+        let frame = |place| Frame { folder: PathBuf::new(), presented: 5929, place, surfaces: true, picture: true };
         assert_ne!(frame(2).file("energy"), frame(3).file("energy"));
     }
 
     #[test]
     fn without_raw_reflections_nothing_waits_for_their_files() {
-        assert_eq!([expected(FRAMES), expected(FRAMES - 1), expected(0)], [24, 32, 32]);
-        assert_eq!(headline(24, expected(FRAMES)), "Reflections recorded");
+        let of_eight = |left| Press::Reflections.files(left);
+        assert_eq!([of_eight(8), of_eight(7), of_eight(0)], [24, 32, 32]);
+        assert_eq!([Press::Textures.files(2), Press::Textures.files(0)], [6, 8]);
+        assert_eq!(headline(24, of_eight(8)), "Reflections recorded");
+    }
+
+    #[test]
+    fn a_light_recording_holds_one_round_of_the_jitter_and_then_every_fourth_picture() {
+        let saved: Vec<_> = (0..Press::Light.frames()).map(|place| Press::Light.saves(place)).collect();
+        assert!(saved[..14].iter().all(|&saves| saves == (true, true)));
+        let later: Vec<_> = (14..64).filter(|&place| saved[place].1).collect();
+        assert_eq!(later, (16..64).step_by(4).collect::<Vec<_>>());
+        assert!(saved[14..].iter().all(|&(surfaces, _)| !surfaces));
+        assert_eq!(Press::Light.files(0), 2 * 14 + 14 + 12);
+    }
+
+    #[test]
+    fn a_full_drive_is_refused_with_both_figures() {
+        let why = too_little_room(Some(500 << 20), Press::Textures.room()).unwrap();
+        assert_eq!(why, "The drive needs 600 MB free and has 500 MB.");
+        let room = Press::Light.room();
+        assert_eq!(too_little_room(Some(room), room), None);
+        assert_eq!(too_little_room(None, room), None);
+        assert!(free_bytes(&std::env::temp_dir()).is_some_and(|free| free > 0));
+        assert_eq!(free_bytes(Path::new("no-such-folder/at-all")), None);
     }
 
     #[test]
@@ -450,7 +572,7 @@ mod tests {
         fixture.run();
         let folder = std::env::temp_dir().join(format!("larp-rr-record-card-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let frame = Frame { folder: folder.clone(), presented: 1, place: 0 };
+        let frame = Frame { folder: folder.clone(), presented: 1, place: 0, surfaces: true, picture: true };
         let matrix = |from: f32| std::array::from_fn(|r| std::array::from_fn(|c| from + (r * 4 + c) as f32));
         let list = host.new_list().unwrap();
         super::motion(&frame, &list, extent, [&motion, &depth], [[2.0, 3.0], [0.25, -0.25]], true, [Some(matrix(100.0)), Some(matrix(200.0))]);

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::super::energy::WordReadback;
+use super::{FIRST_FRAMES, LATER_STEP, Press};
 use super::super::{Part as First, binding_of, constant_range, hit, part};
 use crate::barriers::{ACCESS_COPY_SOURCE, LAYOUT_UNDEFINED, around, around_buffer_reads, holds, record_textures7};
 use crate::descriptor::View;
@@ -50,18 +51,40 @@ const OUTPUTS_OF: [u64; 25] = [
     0xc078_2359_1d4c_66c0,
     0xa7ea_75e2_653e_54d1,
 ];
-const PROGRAMS: usize = 2 + OUTPUTS_OF.len();
+/// How the light of the probes comes about. Only in a light recording.
+const PROBES: [u64; 6] = [
+    // The rays asked for, of which one of the two runs, and how many frames of old light a probe may use.
+    0xcb6a_dcc6_da26_13ff,
+    0xaff1_2364_7773_4c5c,
+    0x51b2_cf55_e244_b3f5,
+    // What the rays brought, put into the probes. Then the filter with the history, then the form that `GATHER` reads.
+    0x6bb4_93a3_9685_ddcc,
+    0x8cb2_7ccf_2d50_c606,
+    0x17e7_3620_4a05_a105,
+];
+/// Occlusion with its main direction, which `GATHER` reads.
+const OCCLUSION: u64 = OUTPUTS_OF[0];
+/// The table with what belongs to a program alone. The other one is shared by all and holds the scene.
+const OWN_TABLE: u8 = 1;
+/// Places in [`HISTORY`]'s own table: the new light and the finished light.
+const LIGHT_OF_HISTORY: [u32; 2] = [120, 184];
+/// Its constants, the normals, the kind of surface, the limit of the history, and the frames kept.
+const SURFACE_OF_HISTORY: [u32; 7] = [0, 16, 48, 56, 136, 216, 224];
+const PROGRAMS: usize = 2 + OUTPUTS_OF.len() + PROBES.len();
 /// A view may run a program too, such as a mirror.
 const MOST_IN_A_FRAME: u32 = 2;
-/// For all files of a press together.
+/// For all files of a press together. A light recording has more pictures beside them.
 const MOST_OF_A_PRESS: u64 = 1300 << 20;
+const MOST_OF_A_LIGHT_PRESS: u64 = 900 << 20;
 /// More of one buffer is left out.
 const MOST_OF_A_BUFFER: u64 = 16 << 20;
+/// Larger entries of [`PROBES`] are left out. A probe has 64 directions, so theirs are smaller than a picture.
+const MOST_FOR_PROBES: u64 = 3 << 20;
 const PLACED: u64 = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT as u64;
 
 static RECORDING: AtomicBool = AtomicBool::new(false);
 static UNTIL: AtomicU64 = AtomicU64::new(0);
-static TAKEN: Mutex<Taken> = Mutex::new(Taken { frame: 0, programs: [0; PROGRAMS] });
+static TAKEN: Mutex<Taken> = Mutex::new(Taken::none(Press::Reflections));
 /// Bytes asked for in this press.
 static BYTES: AtomicU64 = AtomicU64::new(0);
 /// Dispatches whose copies are on a list, and files written.
@@ -69,10 +92,32 @@ static ASKED: AtomicU32 = AtomicU32::new(0);
 static SAVED: AtomicU32 = AtomicU32::new(0);
 static INTO: Mutex<PathBuf> = Mutex::new(PathBuf::new());
 
-/// What this frame has saved already.
+/// What this frame and this press have saved already.
 struct Taken {
+    press: Press,
     frame: u64,
     programs: [u32; PROGRAMS],
+    of_press: [u32; PROGRAMS],
+}
+
+impl Taken {
+    const fn none(press: Press) -> Self {
+        Self { press, frame: 0, programs: [0; PROGRAMS], of_press: [0; PROGRAMS] }
+    }
+
+    /// The number of this dispatch in its frame and in the press, or none if the frame has enough of them.
+    fn take(&mut self, frame: u64, at: usize) -> Option<(u32, u32)> {
+        if self.frame != frame {
+            self.frame = frame;
+            self.programs = [0; PROGRAMS];
+        }
+        if self.programs[at] >= MOST_IN_A_FRAME {
+            return None;
+        }
+        self.programs[at] += 1;
+        self.of_press[at] += 1;
+        Some((self.programs[at] - 1, self.of_press[at] - 1))
+    }
 }
 
 #[inline]
@@ -81,13 +126,31 @@ pub(crate) fn recording() -> bool {
 }
 
 fn position(program: u64) -> Option<usize> {
-    [HISTORY, GATHER].iter().chain(&OUTPUTS_OF).position(|&known| known == program)
+    [HISTORY, GATHER].iter().chain(&OUTPUTS_OF).chain(&PROBES).position(|&known| known == program)
 }
 
-fn wanted(program: u64, entry: &Entry) -> bool {
+/// Whether the dispatch with this number in the press is saved.
+fn chosen(press: Press, program: u64, number: u32) -> bool {
+    let first = number < FIRST_FRAMES;
     match program {
-        HISTORY => true,
+        _ if press != Press::Light => !PROBES.contains(&program),
+        GATHER => true,
+        HISTORY => first || number.is_multiple_of(LATER_STEP),
+        _ => first && (program == OCCLUSION || PROBES.contains(&program)),
+    }
+}
+
+/// A light recording takes all of [`HISTORY`] once, which has the depth to tell the frame by.
+fn wanted(press: Press, program: u64, number: u32, entry: &Entry) -> bool {
+    let own = entry.slot == OWN_TABLE;
+    match program {
+        HISTORY if press != Press::Light || number == 0 => true,
+        HISTORY => {
+            let surface = number < FIRST_FRAMES && SURFACE_OF_HISTORY.contains(&entry.dwords);
+            own && (surface || LIGHT_OF_HISTORY.contains(&entry.dwords))
+        }
         GATHER => constant_range(&entry.view).is_some(),
+        _ if PROBES.contains(&program) => own || constant_range(&entry.view).is_some(),
         _ => entry.kind != "srv",
     }
 }
@@ -96,12 +159,13 @@ pub(crate) fn watched(program: u64) -> bool {
     position(program).is_some()
 }
 
-pub(super) fn start(into: &Path) {
+pub(super) fn start(into: &Path, press: Press) {
     *INTO.lock().unwrap_or_else(|e| e.into_inner()) = into.to_owned();
     SAVED.store(0, Relaxed);
     ASKED.store(0, Relaxed);
     BYTES.store(0, Relaxed);
-    UNTIL.store(crate::queue::presented() + u64::from(super::FRAMES), Relaxed);
+    *TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Taken::none(press);
+    UNTIL.store(crate::queue::presented() + u64::from(press.frames()), Relaxed);
     RECORDING.store(true, Relaxed);
 }
 
@@ -138,16 +202,21 @@ struct Part {
     source: Source,
 }
 
-#[derive(Default)]
 struct Plan {
     text: String,
     parts: Vec<Part>,
     end: u64,
+    /// Entries with more bytes are left out.
+    most_of_an_entry: u64,
     /// Kept alive until the card has run the list.
     held: Vec<Arc<crate::resource::HostTexture>>,
 }
 
 impl Plan {
+    fn new(most_of_an_entry: u64) -> Self {
+        Self { text: String::new(), parts: Vec::new(), end: 0, most_of_an_entry, held: Vec::new() }
+    }
+
     fn add(&mut self, bytes: u64, source: Source) -> u64 {
         let at = self.end;
         self.end = (at + bytes).next_multiple_of(PLACED);
@@ -196,6 +265,9 @@ impl Plan {
         if bytes == 0 || bytes == u64::MAX {
             return Err("it cannot be copied");
         }
+        if bytes > self.most_of_an_entry {
+            return Err("a texture too large for this program");
+        }
         let copied = footprint.Footprint;
         let at = self.add(bytes, Source::Texture { texture: texture.clone(), layout, footprint });
         let _ = writeln!(
@@ -207,6 +279,9 @@ impl Plan {
 
     fn buffer(&mut self, view: &View) -> Result<(), &'static str> {
         let (address, all) = constant_range(view).filter(|&(address, bytes)| address != 0 && bytes != 0).ok_or("an empty view")?;
+        if all > self.most_of_an_entry {
+            return Err("a buffer too large for this program");
+        }
         let mut bytes = all.min(MOST_OF_A_BUFFER);
         let source = match on_card(view, address, bytes) {
             Some((source, left)) => {
@@ -222,13 +297,13 @@ impl Plan {
     }
 
     /// Copies everything on `list` and has it written to `file`.
-    fn save(self, list: &HostList, file: PathBuf) -> Result<(), &'static str> {
+    fn save(self, list: &HostList, file: PathBuf, most_of_the_press: u64) -> Result<(), &'static str> {
         let host = crate::host::host().ok_or("no device")?;
         let words = u32::try_from(self.end / 4).map_err(|_| "too much for one file")?;
         if words == 0 {
             return Err("nothing is bound");
         }
-        if BYTES.fetch_add(self.end, Relaxed) + self.end > MOST_OF_A_PRESS {
+        if BYTES.fetch_add(self.end, Relaxed) + self.end > most_of_the_press {
             BYTES.fetch_sub(self.end, Relaxed);
             return Err("the recording is large enough");
         }
@@ -324,22 +399,20 @@ pub(crate) fn save(list: &HostList, program: u64, entries: impl Iterator<Item = 
         return;
     }
     let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
-    if taken.frame != frame {
-        *taken = Taken { frame, programs: [0; PROGRAMS] };
-    }
-    let place = taken.programs[at];
-    if place >= MOST_IN_A_FRAME {
+    let press = taken.press;
+    let Some((place, number)) = taken.take(frame, at) else { return };
+    drop(taken);
+    if !chosen(press, program, number) {
         return;
     }
-    taken.programs[at] += 1;
-    drop(taken);
     let file = INTO.lock().unwrap_or_else(|e| e.into_inner()).join(format!("light-{program:016x}-{frame}-{place}.bin"));
-    let mut plan = Plan::default();
+    let mut plan = Plan::new(if PROBES.contains(&program) { MOST_FOR_PROBES } else { u64::MAX });
+    let most = if press == Press::Light { MOST_OF_A_LIGHT_PRESS } else { MOST_OF_A_PRESS };
     let _ = writeln!(plan.text, "program {program:016x} frame {frame} place {place}");
     // SAFETY: an open list.
     let saved = if unsafe { list.list.GetType() } == D3D12_COMMAND_LIST_TYPE_DIRECT {
-        entries.filter(|entry| wanted(program, entry)).for_each(|entry| plan.entry(list, &entry));
-        plan.save(list, file)
+        entries.filter(|entry| wanted(press, program, number, entry)).for_each(|entry| plan.entry(list, &entry));
+        plan.save(list, file, most)
     } else {
         Err("the program ran on a compute list")
     };
@@ -372,6 +445,55 @@ mod tests {
     use crate::barriers::{LAYOUT_SHADER_RESOURCE, LAYOUT_UNORDERED_ACCESS};
     use windows::Win32::Graphics::Dxgi::Common::*;
 
+    fn entry(kind: &'static str, slot: u8, dwords: u32) -> Entry {
+        Entry { kind, register: 0, slot, dwords, view: View::Shader(0, None) }
+    }
+
+    #[test]
+    fn a_plain_recording_takes_what_it_took_before() {
+        let taken = |program, entry: &Entry| chosen(Press::Reflections, program, 3) && wanted(Press::Reflections, program, 3, entry);
+        let (read, written) = (entry("srv", 1, 40), entry("uav", 1, 300));
+        assert!(taken(HISTORY, &read) && taken(HISTORY, &written));
+        for program in OUTPUTS_OF {
+            assert!(!taken(program, &read) && taken(program, &written));
+        }
+        assert!(PROBES.iter().all(|&program| !chosen(Press::Reflections, program, 0)));
+    }
+
+    #[test]
+    fn a_light_recording_follows_the_probes_to_the_end_and_leaves_shadows_out() {
+        let numbers = |program| (0..64).filter(|&number| chosen(Press::Light, program, number)).count();
+        assert_eq!([GATHER, HISTORY, OCCLUSION, PROBES[0], PROBES[5]].map(numbers), [64, 26, 14, 14, 14]);
+        assert_eq!(numbers(0x191e_caed_66ee_a3b1), 0);
+        let of_history = |number, slot, dwords| wanted(Press::Light, HISTORY, number, &entry("srv", slot, dwords));
+        // The first one has the depth from the shared table, the later ones only the light.
+        assert_eq!([0, 1, 16].map(|number| of_history(number, 0, 688)), [true, false, false]);
+        assert_eq!([0, 1, 16].map(|number| of_history(number, OWN_TABLE, 16)), [true, true, false]);
+        assert_eq!([0, 1, 16].map(|number| of_history(number, OWN_TABLE, 120)), [true; 3]);
+        assert!(!of_history(1, 0, 184));
+    }
+
+    #[test]
+    fn dispatches_are_counted_by_frame_and_by_press() {
+        let mut taken = Taken::none(Press::Light);
+        assert_eq!([7, 7, 7, 8].map(|frame| taken.take(frame, 1)), [Some((0, 0)), Some((1, 1)), None, Some((0, 2))]);
+        assert_eq!(taken.take(8, 0), Some((0, 0)));
+    }
+
+    #[test]
+    #[ignore = "requires D3D12"]
+    fn an_entry_over_the_limit_is_named_and_left_out() {
+        let host = crate::host::host().unwrap();
+        let mut fixture = crate::rrraw::energy::tests::Fixture::on_device(host.device.clone());
+        let texture = fixture.texture([64, 64], DXGI_FORMAT_R32_FLOAT, 4, &[0; 64 * 64 * 4], crate::rrraw::energy::GUIDES_READ, false);
+        fixture.run();
+        let mut plan = Plan::new(16383);
+        assert_eq!(plan.texture(&texture, LAYOUT_SHADER_RESOURCE, 0), Err("a texture too large for this program"));
+        assert_eq!((plan.parts.len(), plan.end), (0, 0));
+        plan.most_of_an_entry = 16384;
+        assert_eq!(plan.texture(&texture, LAYOUT_SHADER_RESOURCE, 0), Ok(()));
+    }
+
     #[test]
     #[ignore = "requires D3D12"]
     fn the_recorded_bytes_are_the_bound_ones() {
@@ -397,7 +519,7 @@ mod tests {
             buffer.Unmap(0, None);
         }
 
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(u64::MAX);
         plan.texture(&light_texture, LAYOUT_SHADER_RESOURCE, 0).unwrap();
         plan.texture(&count_texture, LAYOUT_UNORDERED_ACCESS, 0).unwrap();
         plan.texture(&depth_texture, LAYOUT_SHADER_RESOURCE, 0).unwrap();
@@ -413,7 +535,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("one.bin");
         let list = host.new_list().unwrap();
-        plan.save(&list, file.clone()).unwrap();
+        plan.save(&list, file.clone(), MOST_OF_A_PRESS).unwrap();
         let before = SAVED.load(Relaxed);
         list.close();
         host.wait_for_test(&[&list]);

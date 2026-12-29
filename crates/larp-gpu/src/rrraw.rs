@@ -1499,6 +1499,15 @@ fn prepare() {
     {
         tracing::warn!("LARP_RR_RAW_WORDS refused=\"{why}\"");
     }
+    // Compiling these takes 60 to 80 ms each. At their first use that held up the frame.
+    // A failure is told where the layer is used.
+    let spawned = crate::pipeline::worker_builder().name("larp-rr-guides".into()).spawn(|| {
+        _ = guides::water::prepare();
+        _ = guides::glass::prepare();
+    });
+    if let Err(why) = spawned {
+        tracing::warn!("no thread to prepare the water and glass guides: {why}");
+    }
 }
 
 fn poll_words() {

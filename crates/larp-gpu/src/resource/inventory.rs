@@ -1,10 +1,11 @@
 //! One list of the title's textures by shape, written once by the play log's thread.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, Weak};
 
 use super::*;
 
-/// Groups listed. The total line covers all of them.
+/// Groups listed in the alias pool, and as many outside it. The total lines cover all of them.
 const LINES: usize = 60;
 
 /// What is copied of a texture while the table is locked.
@@ -34,6 +35,37 @@ struct Group {
     unasked: u64,
     unasked_viewed: u32,
     resting: [u32; 2],
+}
+
+/// Every depth twin, with the second it was last found named by a list.
+static FOLLOWED: Mutex<Vec<(Weak<Twin>, Option<u32>)>> = Mutex::new(Vec::new());
+
+/// Once for each twin, when it is made.
+pub(super) fn follow_twin(twin: &Arc<Twin>) {
+    FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).push((Arc::downgrade(twin), None));
+}
+
+/// The bytes of the twins made, of those a list names now, and of those one named in the last
+/// 10 and 60 seconds. The texture owns one reference and each list that names the twin another,
+/// until the list is reset. So a list that rests counts as a use. Only the play log's thread asks.
+pub(crate) fn twins_named(second: u32) -> [u64; 4] {
+    let mut bytes = [0; 4];
+    FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).retain_mut(|(twin, last)| {
+        let named = twin.strong_count() > 1;
+        let Some(twin) = twin.upgrade() else { return false };
+        if named {
+            *last = Some(second);
+        }
+        if twin.colour_if_made().is_some() {
+            let since = last.map(|last| second - last);
+            let counts = [true, named, since.is_some_and(|s| s < 10), since.is_some_and(|s| s < 60)];
+            for (sum, counts) in bytes.iter_mut().zip(counts) {
+                *sum += if counts { twin.bytes } else { 0 };
+            }
+        }
+        true
+    });
+    bytes
 }
 
 /// Whether the title holds an unordered access view of the texture at `at`.
@@ -140,11 +172,15 @@ pub(crate) fn log() {
     }
     let mut largest: Vec<_> = groups.into_iter().collect();
     largest.sort_unstable_by_key(|(_, g)| std::cmp::Reverse(g.host + g.twins + g.unmade));
-    for ((shared, dimension, [w, h, d, mips], [format, flags, samples]), group) in largest.iter().take(LINES) {
-        line(
-            *shared,
-            format!("dimension {dimension} {w}x{h}x{d} mips {mips} format {format} flags {flags:#x} samples {samples}"),
-            group,
-        );
+    for pool in [false, true] {
+        for ((_, dimension, [w, h, d, mips], [format, flags, samples]), group) in
+            largest.iter().filter(|((shared, ..), _)| *shared == pool).take(LINES)
+        {
+            line(
+                pool,
+                format!("dimension {dimension} {w}x{h}x{d} mips {mips} format {format} flags {flags:#x} samples {samples}"),
+                group,
+            );
+        }
     }
 }

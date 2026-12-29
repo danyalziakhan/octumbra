@@ -8491,12 +8491,12 @@ impl State {
         ready
     }
 
-    /// Remember the two colour textures bound by the hair resolve.
-    fn note_hair_tables(&self) {
+    /// Remember the hair table textures the program binds at `places`.
+    fn note_hair_tables(&self, places: &crate::hairtables::Places) {
         if let Some(&Root::Table(first)) = self.compute.first() {
             crate::hairtables::note_with(|| {
-                crate::hairtables::VIEWS_AT.map(|at| {
-                    let handle = first.checked_add(at)?;
+                places.map(|at| {
+                    let handle = first.checked_add(at?)?;
                     self.heap_of(handle)?;
                     crate::descriptor::view(handle)
                 })
@@ -8917,7 +8917,8 @@ impl State {
             any_promoted_views |= s.plan.inline.is_some() || !s.promoted_table_srvs.is_empty()
                 || s.promoted_bundle.is_some()
                 || !s.promoted_table_uavs.is_empty()
-                || s.promoted_uav_bundle.is_some();
+                || s.promoted_uav_bundle.is_some()
+                || s.corners.is_some();
             any_promoted_cbvs |= !s.promoted_cbvs.is_empty();
         }
         let list_ctx = if any_lists || any_promoted_views {
@@ -9696,6 +9697,13 @@ impl State {
                     content,
                 );
             }
+            if let Some(param) = stage.corners {
+                // The driver never uses this view, but the table has to hold a valid one.
+                let Some((_, host, heap_key, ..)) = list_ctx else { return false };
+                let Some(slot) = self.null_uav_of_shape(heap_key, host, 11) else { return false };
+                // SAFETY: an open list and a slot of the bound view heap.
+                unsafe { self.sent.set(list, compute, param, Arg::Table, host.gpu_handle(slot).ptr) };
+            }
             for &(slot, param) in &stage.root_uavs {
                 if crate::rt::is_positions_slot(slot) {
                     // Ours: the positions' pool, or the instance array of the top level bound
@@ -10436,8 +10444,8 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
-        if p.indirect.hair_resolve {
-            self.note_hair_tables();
+        if let Some(places) = &p.indirect.hair_tables {
+            self.note_hair_tables(places);
         }
         if !self.bind(list, p, true) {
             #[cfg(feature = "diagnostics")]
@@ -15439,6 +15447,7 @@ impl State {
         self.host_views.retain(|key, index| keep(key.heap(), *index));
         self.const_raw_srv.retain(|&(heap, ..), index| keep(heap, *index));
         self.table_srv_slot_cache.retain(|&(heap, ..), binding| keep(heap, binding.slot));
+        self.null_shape_slots.retain(|&(heap, _), index| keep(heap, *index));
         self.last_list_view = (0, 0, 0);
         self.singles = singles;
         self.bundle_slots = bundle_slots;
@@ -15995,8 +16004,8 @@ impl State {
             ));
             return false;
         }
-        if kind == DISPATCH && p.indirect.hair_resolve {
-            self.note_hair_tables();
+        if kind == DISPATCH && let Some(places) = &p.indirect.hair_tables {
+            self.note_hair_tables(places);
         }
         let (arguments, len, count) = (records.address, records.bytes, records.counter);
         let Some(args) = self.memo.take_indirect(&mut self.indirect_args_pin, arguments, len, Asker::Indirect) else {

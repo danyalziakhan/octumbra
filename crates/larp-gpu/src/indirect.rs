@@ -641,7 +641,7 @@ pub(crate) struct PipelineFlags {
     /// [`CAPPED`]: bounded whatever `LARP_GUARD_RT_DISPATCH` says.
     pub(crate) capped: bool,
     pub(crate) water_resolve: bool,
-    pub(crate) hair_resolve: bool,
+    pub(crate) hair_tables: Option<crate::hairtables::Places>,
     /// The exposure histogram's sums. The title dispatches them right behind the clear of
     /// the same buffers, without a barrier. Found by larp-more-better.
     pub(crate) after_clear: bool,
@@ -666,7 +666,7 @@ impl PipelineFlags {
             guarded: guarded(hash),
             capped: hash == CAPPED,
             water_resolve: hash.eq_ignore_ascii_case("9a33a94e28209a2f"),
-            hair_resolve: crate::hairtables::resolves(hash),
+            hair_tables: crate::hairtables::places(hash),
             after_clear: hash == "214cae4f6e1ef745",
             // PS_DistantWindowEmissivesDeferred reads arguments and instances
             // written by window culling (#3340, #4360 by @Obuk0 and another contributor).

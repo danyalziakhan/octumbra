@@ -4529,13 +4529,21 @@ fn buffer_srv_on(
         if element == 0 || offset % element != 0 {
             let grid = (element > 0).then(|| shadow.on_element(address, element)).flatten();
             let Some((grid, at, bytes)) = grid else {
-                once!(
-                    offset,
-                    element,
-                    fed = shadow.fed(),
-                    has_grids = shadow.has_grids(),
-                    "buffer view: not on an element of its host copy, left null"
-                );
+                static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                if LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 16 {
+                    tracing::warn!(
+                        address = format_args!("{address:#x}"),
+                        len,
+                        offset,
+                        element,
+                        format = desc.Format.0,
+                        first = buffer.FirstElement,
+                        count = buffer.NumElements,
+                        fed = shadow.fed(),
+                        has_grids = shadow.has_grids(),
+                        "buffer view: not on an element of its host copy, left null"
+                    );
+                }
                 let why = match () {
                     () if element == 0 => w::REFUSED,
                     () if shadow.has_grids() => w::OFF_ELEMENT_NO_ALIAS,
@@ -4899,6 +4907,9 @@ fn fits(d: &D3D12_RESOURCE_DESC, mut format: Option<&mut DXGI_FORMAT>, unordered
         #[cfg(feature = "diagnostics")]
         if view != own {
             crate::formatviews::same_family(own, view);
+        }
+        if view != own {
+            once!(view, own, "texture view: in another format of its texture's family, read in the texture's own");
         }
         *format = d.Format;
         return stores(own, unordered);

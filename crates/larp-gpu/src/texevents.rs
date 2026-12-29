@@ -787,7 +787,9 @@ impl Hosted {
     /// were there is noted ([`complete_from`]). Returns the level noted
     /// before.
     fn read_for_copy(&self, address: u64, shape: &Shape, missing: u64) -> u32 {
-        let present = if missing == 0 { shape.held } else { complete_from(address, shape) };
+        // The blocks are looked at again after the copy. One that arrived in between is still
+        // zero in the copy, so a read with missing blocks never counts as complete.
+        let present = if missing == 0 { shape.held } else { complete_from(address, shape).max(shape.held + 1) };
         self.present.swap(present, Relaxed)
     }
 
@@ -8503,6 +8505,23 @@ mod filled_tests {
         let merged = super::union(runs);
         assert_eq!(merged, [(0, 13), (98, 10)]);
         assert_eq!(merged.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn a_block_that_arrives_after_the_copy_is_read_again() {
+        use super::{Arc, Hosted, retry_needed};
+        let key = [3, 0, 0, 0, 64, 0, 64, 0x30001, 28, 1, 0, 1, 0, 0];
+        let shape = Arc::new(make_shape(&key, 0, true).unwrap());
+        // All bytes are there now, but one block was missing while they were copied.
+        let bytes = vec![1u8; shape.size + 0x10000];
+        let address = (bytes.as_ptr() as u64).next_multiple_of(0x10000);
+        let hosted = Hosted::for_compaction_test(0);
+        hosted.read_for_copy(address, &shape, 1);
+        let noted = hosted.present.load(super::Relaxed);
+        assert!(noted > shape.held);
+        assert!(retry_needed(noted, 0, || shape.held));
+        hosted.read_for_copy(address, &shape, 0);
+        assert_eq!(hosted.present.load(super::Relaxed), shape.held);
     }
 
     #[test]

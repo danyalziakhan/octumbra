@@ -77,7 +77,8 @@
 //! each host top level an array of one dword an instance: the pool offset of the copy of the
 //! bottom level the instance names, or [`NONE`]. A replacement shader that declares them
 //! (`shader_replace`, `positions` in its `.views`) reads both through root UAVs
-//! ([`SLOT_POOL`], [`SLOT_INSTANCES`]).
+//! ([`SLOT_POOL`], [`SLOT_INSTANCES`]). On NVIDIA a bottom level whose own corners are the
+//! same bits has no copy: the shaders read them from it ([`crate::corners`]).
 //!
 //! **Memory where it is used.** The blocks of the title's structure memory and the positions'
 //! pool are named by addresses that must not change, and are used in a small part of their
@@ -6460,6 +6461,11 @@ fn record_jobs(
             let instance_descs = instances.map_or(0, |t| t.gpu);
             let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
             let info = job.info;
+            if info.ResultDataMaxSizeInBytes == 0 {
+                // The driver gives no size: nothing can be built.
+                discard_previous(job.dest, previous.as_ref());
+                continue;
+            }
             // Keep the driver allocation outside the structure map's write lock.
             let updatable = flags & ALLOW_UPDATE != 0;
             let keep_whole = ready.rt_host.keep_whole(updatable);
@@ -6521,7 +6527,15 @@ fn record_jobs(
                     .filter(|s| !s.top && s.gpu == gpu)
                     .and_then(|s| s.range.clone())
                     .filter(|r| r.len >= len);
-                if triangles == 0 {
+                let read_from_structure = || {
+                    crate::corners::on()
+                        && job.geometries.iter().enumerate().all(|(g, d)| {
+                            let transform = job.transforms.iter().find(|t| t.0 == g).map(|t| &t.2);
+                            // SAFETY: triangle descriptions (`geometry` makes only those).
+                            crate::corners::same_bits(unsafe { d.Anonymous.Triangles.VertexFormat }, transform)
+                        })
+                };
+                if triangles == 0 || read_from_structure() {
                     None
                 } else if let Some(own) = own {
                     POS[X_IN_PLACE].fetch_add(1, Ordering::Relaxed);
@@ -6780,7 +6794,9 @@ fn record_jobs(
                 #[cfg(feature = "diagnostics")]
                 l.note_op(|| build_marker(n));
             }
-            l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
+            if jobs[*k].top || !crate::corners::build(&l4, desc, &jobs[*k].geometries, info.as_ref()) {
+                l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
+            }
         }
         RECORDED_BUILD.store(true, Ordering::Relaxed);
         // Also order the shared position/instance pool, counters, title scratch

@@ -951,7 +951,7 @@ void comp_main()
                         float _640 = (_301 && (_302 && ((1u == (3u & _606)) || ((2u == (7u & _606)) || (1u == (1u & (_606 >> 6u))))))) ? _639 : _628;
                         uint _641 = asuint(_640);
                         uint _665;
-                        if ((((_303 >> _572) & 1u) != 0u) && (((((WaveGetLaneIndex() < 32u) ? 128u : 0u) >> _572) & 1u) != 0u))
+                        if ((_303 & 128u) != 0u) // One flag for the whole wave, not one bit for each lane.
                         {
                             float _658 = _594 - heap_Texture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((min((((_140 + 1440u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 999999u)).Load(int3(uint2(_554, _555), 0u)).x;
                             _665 = (_301 && (_302 && (9.9999997473787516355514526367188e-06f > abs(_658)))) ? 4294967295u : 0u;

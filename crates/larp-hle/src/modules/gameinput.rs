@@ -811,7 +811,7 @@ fn perf_key(mut keys: Vec<KeyState>, toggle: impl FnOnce()) -> Vec<KeyState> {
 /// a press dismisses the alert shown for the rest of the session, or with
 /// `perf_alerts = always` hides and shows the limiter bar. F11, because F8
 /// cycles the vehicle auto-center (`mnk`, and the pass recorder in
-/// diagnostics builds) and F5, F6, F7, F9 and F10 are taken too. The title
+/// diagnostics builds) and F6, F7, F9 and F10 are taken too. The title
 /// keeps the key when the press did nothing (no alert shown). Only keys the
 /// settings menu left reach it ([`hotkeys_and_menu`]).
 const ALERT_KEY: u8 = 0x7A;

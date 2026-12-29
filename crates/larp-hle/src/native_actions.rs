@@ -2162,7 +2162,6 @@ unsafe fn feed_slots(
         && !unlocked
         && !radial
         && !cinematic
-        && !mnk::force_on_foot_mode()
         && right_stick_context(crate::vehicle::seat) != StickContext::Minigame;
 
     let aim_presses = mnk::take_aim_presses();

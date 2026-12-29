@@ -45,8 +45,6 @@ pub(crate) fn closing_key(vk: u8, closing: u32) -> bool {
     }
 }
 
-/// `F5` toggles Force On-Foot Mode live (disables vehicle/aircraft overrides).
-static FORCE_ON_FOOT_MODE: AtomicBool = AtomicBool::new(false);
 /// `F6` toggles manual cursor unlock so the player can free the mouse anytime.
 static USER_UNLOCKED: AtomicBool = AtomicBool::new(false);
 /// True while F10 is listening for a new binding.
@@ -345,10 +343,6 @@ pub(crate) fn mouse_button_held(vk: u8, presses: u32) -> bool {
         return false;
     }
     (presses | LATCHED.bits.load(Relaxed)) & (1 << vk) != 0 || os_button_down(vk)
-}
-
-pub(crate) fn force_on_foot_mode() -> bool {
-    FORCE_ON_FOOT_MODE.load(Relaxed)
 }
 
 pub(crate) fn user_unlocked() -> bool {
@@ -655,7 +649,7 @@ const DEFAULT_AIM_SENSITIVITY: f32 = 0.0015;
 const DEFAULT_BINDINGS_INI: &str = "\
 # Save to reload bindings while playing, or use Settings -> Key bindings.
 # Restart to change Enabled, NativeAim, MenuMouse or prompt icons.
-# Live hotkeys: F5 = on-foot mode, F6 = cursor lock, F8 = auto-center, [/] = AimSensitivity
+# Live hotkeys: F6 = cursor lock, F8 = auto-center, [/] = AimSensitivity
 Sensitivity = 0.135
 NativeAim = 1
 AimSensitivity = 0.0015
@@ -766,7 +760,7 @@ pub(crate) fn pilot_native_actions(cfg: NativeActionSettings, seat: Seat, held: 
     let Some(b) = load_bindings() else { return cfg };
     let manual = manual_stick_held(&b, user_unlocked(), &held);
     let seat = control_seat(
-        seat, crate::vehicle::keyboard_driving(), force_on_foot_mode() || manual,
+        seat, crate::vehicle::keyboard_driving(), manual,
         crate::native_actions::right_stick_context(|| seat),
     );
     pilot_native_settings(&b, cfg, seat, held)
@@ -915,7 +909,7 @@ impl FlightControls {
         let occupied = |vk, include_look| {
             // Host shortcuts and the sensitivity brackets run before gameplay sampling
             // or change modes. They cannot supply a reliable flight control.
-            if matches!(vk, 0x74 | 0x75 | 0x77 | 0xDB | 0xDD) || super::shortcut(vk) {
+            if matches!(vk, 0x75 | 0x77 | 0xDB | 0xDD) || super::shortcut(vk) {
                 return true;
             }
             yaw.into_iter().chain([b.right_stick_mouse])
@@ -3521,7 +3515,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps, right_stick_active: boo
     let any_cinematic = crate::vehicle::is_cinematic_camera_active();
     let minigame_override = rs_mouse_held || context == StickContext::Minigame;
     let seat = control_seat(
-        actual_seat, crate::vehicle::keyboard_driving(), force_on_foot_mode() || rs_mouse_held, context,
+        actual_seat, crate::vehicle::keyboard_driving(), rs_mouse_held, context,
     );
     let driving = is_driving_seat(seat);
     let cinematic = driving && any_cinematic;
@@ -3545,7 +3539,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps, right_stick_active: boo
     let mut gameplay_controls = GameplayControls::default();
     gameplay_controls.aircraft_native_yaw = b.native_actions.enabled
         && seat == Seat::AircraftPilot && crate::native_actions::aircraft_yaw_bound();
-    // Menus, quick navigation, F5 and physical pads retain their own icons.
+    // Menus, quick navigation and physical pads retain their own icons.
     let route_driving = routes_driving(seat, in_world, radial_wheel, quick_nav, any_cinematic);
     let selected = if (on_foot && b.auto_pad_layout) || route_driving {
         let detected = crate::native_actions::pad_layout(seat);
@@ -4199,10 +4193,6 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
             let is_repeat = (lparam & (1 << 30)) != 0;
             if !is_repeat && !MENU_OPEN.load(Relaxed) && !super::is_perf_key(wparam as u8) {
                 match wparam {
-                    0x74 /* VK_F5 */ => {
-                        let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
-                        tracing::info!(active = next, "mouse and keyboard: force on-foot mode toggled (F5)");
-                    }
                     0x75 /* VK_F6 */ => {
                         let unlocked = !USER_UNLOCKED.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
                         if unlocked {
@@ -7256,7 +7246,7 @@ pub(crate) mod tests {
 
     #[test]
     fn aircraft_requires_reachable_pitch_and_gear_keys() {
-        for key in ["F5", "F6", "F7", "F8", "F9", "F10", "LBracket", "RBracket"] {
+        for key in ["F6", "F7", "F8", "F9", "F10", "LBracket", "RBracket"] {
             for (fwd, back) in [(key, "Num2"), ("Num8", key)] {
                 let b = parse(&format!(
                     "MoveUp = W\nAircraftPitchForward = {fwd}\nAircraftPitchBack = {back}",

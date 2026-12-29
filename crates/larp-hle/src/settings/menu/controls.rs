@@ -140,7 +140,7 @@ fn entry(id: Id) -> (&'static str, &'static str, Field) {
         ),
         Id::KeyboardDriving => (
             "Keyboard vehicle controls",
-            "PC-style controls for driving and flying. Press F5 to temporarily use on-foot controls.",
+            "PC-style controls for driving and flying.",
             Switch { default: true, get: mnk::keyboard_driving_setting, set: mnk::set_keyboard_driving },
         ),
         Id::VehicleAutoCenter => (

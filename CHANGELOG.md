@@ -102,6 +102,7 @@ The controller changes are not tested locally with a controller, but they are ve
 - The mouse steers the weapon and radio wheel with `NativeAim = 0` too. (Vodka Continued `5cc8df9`, @Nikita-Pugach)
 - Keys on the map act where the mouse points. (Vodka Continued `eddcb41`, @zDiazG)
 - Vehicle camera centering stays off with mouse and keyboard support turned off. (Vodka Continued `f620639`, @hombx)
+- F5 no longer turns the driving keys off without a message. The key is free for other uses.
 - One unreadable line in `bindings.ini` no longer blocks every change made in the game. If you break a line while playing, F10 names it. (Vodka Continued `1059d8d`, @rodziggy)
 - Text input for Chinese, Japanese or Korean no longer opens over the game. (Vodka Continued `9c23353`, @rodziggy)
 

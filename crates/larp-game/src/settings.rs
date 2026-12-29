@@ -971,7 +971,7 @@ const DRAW_SCALE: &[Choice] = &[
     c("90%", 0.90), c("95%", 0.95), c("100%", 1.0), c("105%", 1.05), c("110%", 1.10), c("115%", 1.15), c("120%", 1.20), c("125%", 1.25),
     c("130%", 1.30), c("135%", 1.35), c("140%", 1.40), c("145%", 1.45), c("150%", 1.50),
 ];
-// The overlay takes precedence over F5 through F8. Reserve F10 for menu recovery.
+// The overlay takes precedence over F6 through F8. Reserve F10 for menu recovery.
 const PANEL_KEYS: &[Choice] = &[
     c("f1", 0x70 as f64),
     c("f2", 0x71 as f64),

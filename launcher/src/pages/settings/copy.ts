@@ -243,7 +243,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   },
   keyboardDriving: {
     label: 'Keyboard vehicle controls',
-    description: 'PC-style controls for driving and flying. F5 toggles them in game.',
+    description: 'PC-style controls for driving and flying.',
   },
   vehicleAutoCenter: {
     label: 'Vehicle camera auto-center',

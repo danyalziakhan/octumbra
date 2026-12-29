@@ -515,7 +515,7 @@ function renderKeybindsTab(bindingsOnly = true): string {
         ${renderBindingSwitch(autoPadLayoutControl.key, autoPadLayoutControl.label, autoPadLayoutControl.description)}
 
         ${renderBindingSwitch('keyboardDriving', 'Keyboard vehicle controls',
-          'Enables PC driving and flight controls. Press F5 in game to toggle.')}
+          'Enables PC driving and flight controls.')}
 
         <div class="setting-row" data-row-key="vehicleAutoCenter">
           <div class="setting-info">

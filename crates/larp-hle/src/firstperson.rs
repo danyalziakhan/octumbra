@@ -7,7 +7,12 @@
 //! on, the mode is kept at 2 from the selector's entry ([`selecting`]),
 //! which runs on the title's camera thread; switched off, the value found
 //! there is put back. A short black cut, as when the title changes view.
-//! The hook: `apps/larp` `hooks.rs` `first_person`.
+//! It is put back in the title's update of its view ([`updated`]), just before
+//! the next camera update. At its entry the selector would pick a third-person
+//! camera that is not updated yet and stands at the map's origin, in the sea,
+//! which plays underwater sounds. Right after the selector, the player would
+//! leave the first-person pose one update before the camera.
+//! The hooks: `apps/larp` `hooks.rs` `first_person` and `first_person_fov.rs`.
 //!
 //! The choice "In vehicles" is after Vodka Continued (ClemEsBot1, abb7701c, GPL-3.0-or-later).
 
@@ -44,6 +49,8 @@ static ABOARD: AtomicBool = AtomicBool::new(false);
 /// The mode is ours, and what the title's was.
 static HELD: AtomicBool = AtomicBool::new(false);
 static SAVED: AtomicU32 = AtomicU32::new(0);
+/// [`updated`] is called, so the selector's entry does not give the mode back.
+static VIEW_HOOKED: AtomicBool = AtomicBool::new(false);
 
 /// The option's value (`crate::settings`).
 pub fn set(value: Option<f64>) {
@@ -77,9 +84,20 @@ pub fn hooked(base: usize) {
     BASE.store(base, Ordering::Release);
 }
 
+/// [`updated`] is called in each update of the title's view.
+pub fn hooked_view() {
+    VIEW_HOOKED.store(true, Ordering::Release);
+}
+
+/// Whether this camera update shows first person by the option. It still does
+/// in the update in which the option ends.
+pub fn showing() -> bool {
+    on() || HELD.load(Ordering::Relaxed)
+}
+
 /// At the entry of the title's camera selector: the view mode at `mode`
-/// is made first person while the option asks for it, and the title's own again
-/// once it does not.
+/// is made first person while the option asks for it. Without [`updated`]
+/// the title's own is put back here as well.
 ///
 /// # Safety
 /// `mode` is the title's view mode, readable and writable, on the thread
@@ -94,9 +112,25 @@ pub unsafe fn selecting(mode: *mut u32) {
         }
     }
     let first_person = on();
-    larp_gpu::framewarp::set_first_person(first_person);
-    // SAFETY: the caller's.
-    unsafe { hold(mode, first_person) };
+    let view_hooked = VIEW_HOOKED.load(Ordering::Acquire);
+    larp_gpu::framewarp::set_first_person(if view_hooked { showing() } else { first_person });
+    if first_person || !view_hooked {
+        // SAFETY: the caller's.
+        unsafe { hold(mode, first_person) };
+    }
+}
+
+/// In the title's update of its view, after the player's pose and before the
+/// cameras: the title's own view mode is put back once the option does not ask
+/// for first person.
+///
+/// # Safety
+/// As for [`selecting`].
+pub unsafe fn updated(mode: *mut u32) {
+    if !on() {
+        // SAFETY: the caller's.
+        unsafe { hold(mode, false) };
+    }
 }
 
 /// # Safety
@@ -170,5 +204,24 @@ mod tests {
             assert_eq!((on(), mode), (aboard, if aboard { FIRST_PERSON } else { 1 }));
         }
         set(None);
+
+        // With the hook in the view's update, the mode is the title's again before the selector looks.
+        let mut update = |at_entry: &mut u32| {
+            // SAFETY: a u32 of the test's own.
+            unsafe {
+                updated(&mut mode);
+                selecting(&mut mode);
+                *at_entry = mode;
+            }
+            (*at_entry, mode, showing())
+        };
+        let mut seen = 0;
+        hooked_view();
+        set(Some(1.0));
+        assert_eq!(update(&mut seen), (FIRST_PERSON, FIRST_PERSON, true));
+        set(None);
+        assert!(showing());
+        assert_eq!(update(&mut seen), (1, 1, false));
+        VIEW_HOOKED.store(false, Ordering::Release);
     }
 }

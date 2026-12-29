@@ -7,7 +7,7 @@
 //! See also larpcity/larp#490 for the horizontal 16:9 convention.
 
 use larp_loader::callhook::{self, Regs};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
@@ -15,7 +15,12 @@ const PUBLISH_CALL: usize = 0x00c6_cb20;
 const PUBLISH: usize = 0x00f5_1cb0;
 const STACK_FRAME: usize = 0x1d0;
 const FOV: usize = 0x50;
+const POSITION: usize = 0x30;
 const VIEW_STATE: usize = 0x0507_3c20;
+/// The last call in the update of the view component. There the title has changed its own view
+/// mode: after the player's pose, before the cameras.
+const VIEW_UPDATED_CALL: usize = 0x0422_44a2;
+const VIEW_UPDATED: usize = 0x020b_9860;
 const VIEW_VTABLE: usize = 0x065b_7d70;
 const VIEW_MODE: usize = 0x98;
 const GAMEPLAY_VTABLE: usize = 0x065b_6020;
@@ -25,7 +30,42 @@ const DIRECTORS: usize = 0x098c_14f4;
 const CAMERA: usize = 0x098c_1580;
 const CAMERA_CLASS: usize = 0x098c_1590;
 const CAMERAS: usize = 0x098c_15b4;
+const FIRST_PERSON_CLASS: u32 = 0xa2e9_2989;
 static BASE: AtomicUsize = AtomicUsize::new(0);
+static EXIT: Mutex<Exit> = Mutex::new(Exit { steps: [None; 2], lens: 0.0 });
+
+/// After the option ends, the title shows its first-person camera for one more update.
+/// Where the player's pose is a third-person one by then, the camera stands 0.67 m too low, inside the body.
+struct Exit {
+    /// The last two published positions in first person, the newer one first.
+    steps: [Option<[f32; 3]>; 2],
+    lens: f32,
+}
+
+impl Exit {
+    fn shown(&mut self, position: [f32; 3], lens: f32) {
+        self.steps = [Some(position), self.steps[0]];
+        self.lens = lens;
+    }
+
+    /// The first update after first person. The camera goes on as it moved, and its lens stays.
+    fn ended(&mut self, class: u32, aboard: bool, position: &mut [f32; 3], lens: &mut f32) {
+        let [Some(last), before] = std::mem::take(&mut self.steps) else {
+            return;
+        };
+        if class != FIRST_PERSON_CLASS {
+            return;
+        }
+        *lens = self.lens;
+        let before = before.unwrap_or(last);
+        let expected: [f32; 3] = std::array::from_fn(|i| 2.0 * last[i] - before[i]);
+        let off: f32 = (0..3).map(|i| (position[i] - expected[i]).powi(2)).sum();
+        // A pace on foot stays within 0.3 m of this. A vehicle does not, but its camera is right.
+        if !aboard && off > 0.3 * 0.3 {
+            *position = expected;
+        }
+    }
+}
 
 fn trace_lens() -> bool {
     static TRACE: OnceLock<bool> = OnceLock::new();
@@ -154,27 +194,90 @@ fn apply(lens: &mut f32, native: f32, horizontal: f32) {
 }
 
 unsafe extern "C" fn before_publish(regs: *mut Regs) {
-    let Some(horizontal) = larp_hle::settings::first_person_fov() else {
-        return;
-    };
-    if !larp_hle::firstperson::on() {
+    // SAFETY: the caller's.
+    unsafe {
+        adjust_fov(regs);
+        steady_exit(regs);
+    }
+}
+
+/// Gives the title's view mode back. Any earlier in the update the player would take the
+/// third-person pose while the first-person camera still shows.
+unsafe extern "C" fn before_view_updated(regs: *mut Regs) {
+    if !larp_hle::firstperson::showing() || larp_hle::firstperson::on() {
         return;
     }
     let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return;
+    }
+    // SAFETY: callhook's registers. RCX is the view component being updated.
+    let updated = unsafe { (*regs).rcx } as usize;
+    // SAFETY: same zero-argument accessor as the F7 selector, on the title's update thread.
+    let view = unsafe { std::mem::transmute::<usize, extern "C" fn() -> usize>(base + VIEW_STATE) }();
+    if view != 0 && view == updated {
+        // SAFETY: the live view component's mode.
+        unsafe { larp_hle::firstperson::updated((view + VIEW_MODE) as *mut u32) };
+    }
+}
+
+/// The frame about to be published: the caller's private copy on its stack.
+///
+/// # Safety
+/// `regs` as given by the hook of the publisher call.
+unsafe fn published(regs: *mut Regs, base: usize) -> Option<usize> {
     // SAFETY: callhook stores the original return slot at the end of Regs.
     let regs = unsafe { &*regs };
     let caller_sp = std::ptr::addr_of!(regs.ret) as usize + size_of::<u64>();
-    if base == 0
-        || regs.ret as usize != base + PUBLISH_CALL + 5
-        || regs.rcx as usize != caller_sp + STACK_FRAME
-    {
+    let frame = regs.rcx as usize;
+    (base != 0 && regs.ret as usize == base + PUBLISH_CALL + 5 && frame == caller_sp + STACK_FRAME).then_some(frame)
+}
+
+/// # Safety
+/// `regs` as given by the hook of the publisher call.
+unsafe fn steady_exit(regs: *mut Regs) {
+    let base = BASE.load(Ordering::Acquire);
+    // SAFETY: the caller's.
+    let Some(frame) = (unsafe { published(regs, base) }) else {
+        return;
+    };
+    // SAFETY: the position and lens of the caller's private frame, and the class committed before this call.
+    let (position, lens, class) = unsafe {
+        (
+            &mut *((frame + POSITION) as *mut [f32; 3]),
+            &mut *((frame + FOV) as *mut f32),
+            ((base + CAMERA_CLASS) as *const u32).read(),
+        )
+    };
+    let mut exit = EXIT.lock().unwrap_or_else(|e| e.into_inner());
+    if larp_hle::firstperson::showing() {
+        exit.shown(*position, *lens);
+    } else if exit.steps[0].is_some() {
+        // SAFETY: `base` is the hooked image.
+        let aboard = unsafe { larp_hle::vehicle::aboard(base) }.unwrap_or(true);
+        exit.ended(class, aboard, position, lens);
+    }
+}
+
+/// # Safety
+/// `regs` as given by the hook of the publisher call.
+unsafe fn adjust_fov(regs: *mut Regs) {
+    let Some(horizontal) = larp_hle::settings::first_person_fov() else {
+        return;
+    };
+    if !larp_hle::firstperson::showing() {
         return;
     }
+    let base = BASE.load(Ordering::Acquire);
+    // SAFETY: the caller's.
+    let Some(frame) = (unsafe { published(regs, base) }) else {
+        return;
+    };
     // SAFETY: checked publisher call, during the camera update.
     if let Some(native) = unsafe { gameplay_lens(base) } {
-        // SAFETY: RCX points at the caller's aligned, private stack frame.
+        // SAFETY: the caller's aligned, private stack frame.
         // Only this field changes. The title publishes it at 0xf5202a.
-        let lens = unsafe { &mut *((regs.rcx as usize + FOV) as *mut f32) };
+        let lens = unsafe { &mut *((frame + FOV) as *mut f32) };
         let before = *lens;
         apply(lens, native, horizontal);
         if trace_lens() {
@@ -226,7 +329,18 @@ pub(super) unsafe fn install(hash: &str, base: usize) {
             BASE.store(base, Ordering::Release);
             tracing::debug!("first-person FOV: camera handoff at title+{PUBLISH_CALL:#x}");
         }
-        Err(e) => tracing::warn!("first-person FOV disabled: {e}"),
+        Err(e) => {
+            tracing::warn!("first-person FOV disabled: {e}");
+            return;
+        }
+    }
+    // SAFETY: as above.
+    match unsafe { callhook::redirect_call(base + VIEW_UPDATED_CALL, base + VIEW_UPDATED, before_view_updated) } {
+        Ok(()) => {
+            larp_hle::firstperson::hooked_view();
+            tracing::info!("first person ends in the title's own view update");
+        }
+        Err(e) => tracing::warn!("first person ends at the camera selector: {e}"),
     }
 }
 
@@ -242,6 +356,34 @@ mod tests {
         cameras: 1,
         class: 0x1f13_c983,
     };
+
+    #[test]
+    fn the_last_first_person_update_stays_at_the_head() {
+        let leave = |class, aboard, steps: &[[f32; 3]], mut at: [f32; 3]| {
+            let mut exit = Exit { steps: [None; 2], lens: 0.0 };
+            for &step in steps {
+                exit.shown(step, 70.0);
+            }
+            let mut lens = 54.0;
+            exit.ended(class, aboard, &mut at, &mut lens);
+            // Only one update is corrected.
+            let mut next = [0.0; 3];
+            exit.ended(class, aboard, &mut next, &mut 0.0);
+            assert_eq!(next, [0.0; 3]);
+            (at, lens)
+        };
+        let head = [-14.388, 27.433, 14.632];
+        let body = [-14.392, 27.446, 13.964];
+        assert_eq!(leave(FIRST_PERSON_CLASS, false, &[head, head], body), (head, 70.0));
+        assert_eq!(leave(FIRST_PERSON_CLASS, false, &[head], body), (head, 70.0));
+        // Walking goes on at the same pace.
+        let (at, _) = leave(FIRST_PERSON_CLASS, false, &[[0.0, 0.0, 1.0], [0.25, 0.0, 1.0]], [0.5, 0.0, 0.33]);
+        assert_eq!(at, [0.5, 0.0, 1.0]);
+        // A vehicle's camera is right, and so is a third-person one.
+        assert_eq!(leave(FIRST_PERSON_CLASS, true, &[head, head], body), (body, 70.0));
+        assert_eq!(leave(0x1f13_c983, false, &[head, head], body), (body, 54.0));
+        assert_eq!(leave(FIRST_PERSON_CLASS, false, &[], body), (body, 54.0));
+    }
 
     #[test]
     fn only_the_single_gameplay_camera_qualifies() {

@@ -716,7 +716,7 @@ unsafe fn seat_in(base: usize) -> Option<(Seat, Option<u32>, bool)> {
 ///
 /// # Safety
 /// `base` is 0 or the title's image of build 1.0.2.1.
-pub(crate) unsafe fn aboard(base: usize) -> Option<bool> {
+pub unsafe fn aboard(base: usize) -> Option<bool> {
     // SAFETY: the caller's.
     match unsafe { seat_in(base) }? {
         (_, _, true) | (Seat::DronePilot, ..) => Some(false),

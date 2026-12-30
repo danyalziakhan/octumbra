@@ -422,6 +422,8 @@ pub fn run(
     if larp_game::identify(&hash).is_some() {
         // SAFETY: the retail image for this hash, before any title thread starts.
         unsafe { crate::tree_detail::install(image.base()) };
+        // SAFETY: as above.
+        unsafe { crate::title_work::install(image.base()) };
     }
     crate::hooks::settings(&hash, image.base());
     if larp_game::identify(&hash).is_some() {

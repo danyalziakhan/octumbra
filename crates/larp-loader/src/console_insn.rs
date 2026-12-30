@@ -1194,6 +1194,134 @@ pub(crate) unsafe fn patch_clzero_loops(
     Ok(patched)
 }
 
+/// `insertq` sites of the title (Series 1.0.2.1): offset, destination, source, length and index of the field.
+#[cfg(windows)]
+const INSERTQ_SITES: [(usize, u8, u8, u8, u8); 19] = [
+    (0x27_c8f2, 9, 7, 8, 0),
+    (0x27_e9f1, 8, 7, 24, 0),
+    (0x2e_7ff1, 0, 1, 16, 16),
+    (0x7f_1ac9, 11, 12, 16, 16),
+    (0x7f_1b29, 4, 3, 16, 16),
+    (0x7f_1b38, 5, 3, 16, 16),
+    (0x7f_1b44, 6, 3, 16, 16),
+    (0xf7_5fb3, 14, 13, 16, 16),
+    (0xf7_62b7, 14, 13, 16, 16),
+    (0xf7_65b5, 14, 13, 16, 16),
+    (0xf7_68b0, 14, 13, 16, 16),
+    (0x269_dcb2, 4, 5, 16, 48),
+    (0x32b_c150, 0, 2, 16, 16),
+    (0x43d_440e, 0, 0, 8, 8),
+    (0x43d_491b, 0, 0, 8, 8),
+    (0x455_bac7, 1, 1, 8, 16),
+    (0x508_4782, 0, 0, 8, 24),
+    (0x546_d4a2, 0, 0, 8, 24),
+    (0x55b_1811, 1, 1, 8, 24),
+];
+/// Room for one stub.
+#[cfg(windows)]
+const INSERTQ_STUB: usize = 96;
+
+/// `opcode` behind its prefix, with the registers `reg` and `rm`, or `[rsp]` for `rm`.
+#[cfg(windows)]
+fn sse(prefix: u8, opcode: u8, reg: u8, rm: Option<u8>) -> Vec<u8> {
+    let mut code = vec![prefix];
+    let rex = (reg >> 3) << 2 | rm.unwrap_or(0) >> 3;
+    if rex != 0 {
+        code.push(0x40 | rex);
+    }
+    code.extend([0x0F, opcode]);
+    match rm {
+        Some(rm) => code.push(0xC0 | (reg & 7) << 3 | rm & 7),
+        None => code.extend([(reg & 7) << 3 | 4, 0x24]),
+    }
+    code
+}
+
+/// The same result as `insertq dst, src, len, index`. Changes no other register and no flag.
+#[cfg(windows)]
+fn insertq_stub(dst: u8, src: u8, len: u8, index: u8) -> Vec<u8> {
+    let spare = (0..3).find(|r| *r != dst && *r != src).unwrap_or(0);
+    let shift = |group: u8, by: u8| [0x66, 0x0F, 0x73, 0xC0 | group << 3 | spare, by];
+    let mut code = vec![0x48, 0x8D, 0x64, 0x24, 0xE0]; // lea rsp, [rsp-20h]
+    code.extend(sse(0xF3, 0x7F, spare, None)); // movdqu [rsp], spare
+    code.extend(sse(0xF3, 0x7E, spare, Some(src))); // movq spare, src
+    code.extend(shift(6, 64 - len)); // psllq
+    code.extend(shift(2, 64 - len - index)); // psrlq
+    // pand dst, [rip+mask]
+    let mut and = sse(0x66, 0xDB, dst, Some(0));
+    if let Some(modrm) = and.last_mut() {
+        *modrm = (dst & 7) << 3 | 5;
+    }
+    code.extend(and);
+    let mask_at = code.len();
+    code.extend([0; 4]);
+    code.extend(sse(0x66, 0xEB, dst, Some(spare))); // por dst, spare
+    code.extend(sse(0xF3, 0x6F, spare, None)); // movdqu spare, [rsp]
+    code.extend([0x48, 0x8D, 0x64, 0x24, 0x20, 0xC3]); // lea rsp, [rsp+20h]; ret
+    code.resize(code.len().next_multiple_of(16), 0xCC);
+    let to_mask = (code.len() - mask_at - 4) as u32;
+    code[mask_at..mask_at + 4].copy_from_slice(&to_mask.to_le_bytes());
+    code.extend((!(field_mask(len) << index)).to_le_bytes());
+    code.extend([0; 8]);
+    code
+}
+
+/// Turns the title's `insertq` into calls where the processor lacks it (all of Intel's). Each run is an
+/// exception otherwise, of about a microsecond. Returns how many were changed: all, or none for another image.
+///
+/// The list and the idea are by Lewis Wood (`r01_qfv`, GPL-3.0-or-later), checked against the image.
+///
+/// # Safety
+/// `base` is the mapped image described by `info`, and no title code is running in it yet.
+#[cfg(windows)]
+pub(crate) unsafe fn patch_insertq(base: usize, info: &larp_pe::ImageInfo) -> anyhow::Result<usize> {
+    // CPUID 0x8000_0001, ECX bit 6: SSE4a.
+    let native = std::arch::x86_64::__cpuid(0x8000_0000).eax >= 0x8000_0001
+        && std::arch::x86_64::__cpuid(0x8000_0001).ecx & (1 << 6) != 0;
+    let original = |&(_, dst, src, len, index): &(usize, u8, u8, u8, u8)| {
+        let mut code = sse(0xF2, 0x78, dst, Some(src));
+        code.extend([len, index]);
+        code
+    };
+    let in_code = |at: usize| {
+        info.sections.iter().any(|s| {
+            s.characteristics & SCN_MEM_EXECUTE != 0
+                && at >= s.rva as usize
+                && at + 7 <= s.rva as usize + s.virtual_size as usize
+        })
+    };
+    // SAFETY: seven bytes inside a mapped section.
+    let here = |at: usize, code: &[u8]| unsafe { std::slice::from_raw_parts((base + at) as *const u8, code.len()) } == code;
+    if native || !INSERTQ_SITES.iter().all(|site| in_code(site.0) && here(site.0, &original(site))) {
+        return Ok(0);
+    }
+    let len = INSERTQ_SITES.len() * INSERTQ_STUB;
+    let block = crate::tls::near_block(base, info.size_of_image as usize, len)?;
+    for (i, &(_, dst, src, len, index)) in INSERTQ_SITES.iter().enumerate() {
+        let stub = insertq_stub(dst, src, len, index);
+        debug_assert!(stub.len() <= INSERTQ_STUB);
+        // SAFETY: this stub's own part of the fresh block.
+        unsafe { std::ptr::copy_nonoverlapping(stub.as_ptr(), block.add(i * INSERTQ_STUB), stub.len()) };
+    }
+    let mut old = 0;
+    // SAFETY: the fresh block.
+    if unsafe { VirtualProtect(block as _, len, PAGE_EXECUTE_READ, &mut old) } == 0 {
+        anyhow::bail!("VirtualProtect(insertq stubs) failed: {}", std::io::Error::last_os_error());
+    }
+    for (i, site) in INSERTQ_SITES.iter().enumerate() {
+        let at = base + site.0;
+        let from = original(site);
+        let mut to = vec![0xE8];
+        to.extend(i32::try_from((block as usize + i * INSERTQ_STUB) as i64 - (at + 5) as i64)?.to_le_bytes());
+        to.resize(from.len(), 0);
+        fill_nops(&mut to[5..]);
+        // SAFETY: one whole instruction for a call and padding of the same length, before any title code runs.
+        unsafe { crate::detour::patch(at, &from, &to) }.map_err(|e| anyhow::anyhow!("insertq at {:#x}: {e}", site.0))?;
+    }
+    tracing::info!(sites = INSERTQ_SITES.len(), "insertq: replaced by calls");
+    Ok(INSERTQ_SITES.len())
+}
+
 #[cfg(all(test, windows))]
 mod clzero_patch_tests {
     use super::*;
@@ -1413,5 +1541,67 @@ mod clzero_patch_tests {
             }
         }
         unsafe { VirtualFree(page as _, 0, MEM_RELEASE) };
+    }
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+mod insertq_patch_tests {
+    use super::*;
+
+    /// Runs `code` with xmm0 to xmm15 set, and returns them with the flags before and after.
+    fn run(code: *const u8, regs: &[[u64; 2]; 16]) -> ([[u64; 2]; 16], u64, u64) {
+        let mut out = [[0; 2]; 16];
+        let (before, after): (u64, u64);
+        // SAFETY: the stub returns, keeps the stack and changes the registers named here only.
+        unsafe {
+            std::arch::asm!(
+                "movdqu xmm0, [{i}]", "movdqu xmm1, [{i}+16]", "movdqu xmm2, [{i}+32]", "movdqu xmm3, [{i}+48]",
+                "movdqu xmm4, [{i}+64]", "movdqu xmm5, [{i}+80]", "movdqu xmm6, [{i}+96]", "movdqu xmm7, [{i}+112]",
+                "movdqu xmm8, [{i}+128]", "movdqu xmm9, [{i}+144]", "movdqu xmm10, [{i}+160]", "movdqu xmm11, [{i}+176]",
+                "movdqu xmm12, [{i}+192]", "movdqu xmm13, [{i}+208]", "movdqu xmm14, [{i}+224]", "movdqu xmm15, [{i}+240]",
+                "stc", "pushfq", "pop {b}", "call {f}", "pushfq", "pop {a}",
+                "movdqu [{o}], xmm0", "movdqu [{o}+16], xmm1", "movdqu [{o}+32], xmm2", "movdqu [{o}+48], xmm3",
+                "movdqu [{o}+64], xmm4", "movdqu [{o}+80], xmm5", "movdqu [{o}+96], xmm6", "movdqu [{o}+112], xmm7",
+                "movdqu [{o}+128], xmm8", "movdqu [{o}+144], xmm9", "movdqu [{o}+160], xmm10", "movdqu [{o}+176], xmm11",
+                "movdqu [{o}+192], xmm12", "movdqu [{o}+208], xmm13", "movdqu [{o}+224], xmm14", "movdqu [{o}+240], xmm15",
+                i = in(reg) regs.as_ptr(), o = in(reg) out.as_mut_ptr(), f = in(reg) code,
+                b = out(reg) before, a = out(reg) after,
+                out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _, out("xmm5") _,
+                out("xmm6") _, out("xmm7") _, out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _,
+                out("xmm12") _, out("xmm13") _, out("xmm14") _, out("xmm15") _,
+            );
+        }
+        (out, before, after)
+    }
+
+    #[test]
+    fn each_stub_gives_the_emulated_result_and_keeps_everything_else() {
+        let page = crate::tls::near_block(run as *const () as usize & !0xffff, 0x1_0000, 4096).unwrap();
+        let mut old = 0;
+        // SAFETY: the fresh block.
+        assert_ne!(unsafe { VirtualProtect(page as _, 4096, PAGE_EXECUTE_READWRITE, &mut old) }, 0);
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for &(at, dst, src, len, index) in &INSERTQ_SITES {
+            let stub = insertq_stub(dst, src, len, index);
+            assert!(stub.len() <= INSERTQ_STUB);
+            // SAFETY: inside the block, which nothing runs meanwhile.
+            unsafe {
+                std::ptr::copy_nonoverlapping(stub.as_ptr(), page, stub.len());
+                FlushInstructionCache(GetCurrentProcess(), page as _, stub.len());
+            }
+            for _ in 0..200 {
+                let regs: [[u64; 2]; 16] = std::array::from_fn(|_| [random(), random()]);
+                let mut want = regs;
+                want[dst as usize] = [insertq(regs[dst as usize][0], regs[src as usize][0], len, index), 0];
+                let (got, before, after) = run(page, &regs);
+                assert_eq!((got, after), (want, before), "{at:#x}");
+            }
+        }
     }
 }

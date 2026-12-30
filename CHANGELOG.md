@@ -21,6 +21,8 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Less grain in contact shading,** the soft darkening in corners and gaps. The game samples it once for each pixel, so it shimmers. Now it takes four samples. In our test that left 28% of the grain at the same brightness, for about 0.1 ms a frame. Nothing is kept from earlier frames. (based on Tequila, @recompdev; after larp-more-better [#1126](https://github.com/larp-more-better/larp-more-better/pull/1126), @brunofgmag)
 - **Fixed a rule in six shaders for ray-traced sun shadows.** In some screen tiles it reached only one pixel in 32. Now all of them follow the game's rule. Such tiles seem to be rare.
 - Fixed the test that sorts water tiles by whether lamps reach them. It was the wrong way round.
+- **Fixed lamps that were left out in narrow strips of the picture** at sizes that 32 does not divide, such as 1280x720 and 1920x1080 before upscaling. In our tests with made-up lamps this fixed 76 of 77 affected cells at 1280x720. We have not compared it in the game. (Darner `7ff8c26`, @trustno1-coder)
+- **Calmer bounced light far away.** Every 32 frames, distant surfaces dropped the light they had stored and flickered. They now keep half of it, so shadows still fade quickly. In our calculation the flicker falls from 41 to 10%. (based on Tequila `87203799`, @recompdev)
 - Seven shaders for light, clouds and reflections no longer store an invalid value where the console stores 0. We found this in the code and have not seen it in the game.
 - **The settings of the light probes can no longer be erased by accident.** The game clears a list and relies on its end being respected. Here the clearing could run on into data behind it. This may fix pitch-black rooms with glaring lights. Our version changes only the lists that have such data behind them. (Darner #1196, @NotGomenesai; Tequila [#57](https://github.com/recompdev/tequila/pull/57), @ssobii2)
 - Fixed half shadows that were too bright for lamps with screen-space shadows. Our shaders store the right value at once, so no extra pass is needed. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
@@ -77,11 +79,12 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Stability and speed
 
 - **Seven places where the game closed itself no longer do so.** It stopped when a list of objects was full, when memory was asked for too early during startup, when a mission script lacked a list, and after a few very slow frames in a row. Many teleports in a row or too many jobs at once could end it too. An object that finds no place is now left out, and the lists for teleports and jobs are larger. We made all seven happen with the game's own code, and it goes on with each fix.
-- **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
+- **Eleven shaders do the same work in fewer steps,** for sun shadows, bounced light, reflections, clouds, ray tracing, roads and water. They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
 - **Two threads can no longer wait on the same signal.** The game keeps 40 signals and 16 locks for its threads. With more than 31 signals in use it could hand one out twice. It now marks the right one, and waits when none is free.
 - **Unpacked textures are saved on more PCs.** They are kept on the drive, so that the processor does not unpack them again. This stopped below 12 to 16 GB of free space, and saved textures were deleted. Now 4 to 8 GB are enough.
 - **The most detailed textures unpack faster.** In our test, textures in the BC7 format took 16 to 30% less time, with the same result. The gain in the game is not measured.
 - **Shorter freeze when water first appears.** Two shaders for Ray Reconstruction were prepared at that moment, for 40 to 80 ms in our logs. They are now made in the background at the start.
+- **Less processor work in two busy functions of the game.** One hands out memory for each frame, the other clears a table that is nearly always empty. Both gave the same results in our tests. The gain in the game is not measured.
 - A changed setting no longer closes the game after the launcher has ended.
 - DLSS frame generation pauses while the window is minimized, and no longer turns off and on with each change of focus. This is tested in a simulation only, as our card does not support it officially.
 - The warning about low memory now names what runs out: the Windows limit for RAM and page file together.
@@ -89,6 +92,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **The list of visible objects can no longer overflow.** With more than 47,500 objects or 5,500 groups in view, the game wrote past its end or searched forever. What finds no room is now left out. (based on Darner, @trustno1-coder; after @grosterr and @sanleesam, reported by @0-afk620)
 - **A save is tried again for up to a second** when another program, such as a virus scanner, holds its files. Before, that save was lost. (Tequila `a6f7b60`, @recompdev)
 - XeSS frame generation can be turned off and on in F10 without a restart. (vodka-rdna `56b14f0`, @hombx; Vodka Continued `ed0915b`, @Sinkleberg)
+- One processor instruction that Intel processors do not have is now replaced once at the start, in 19 places. Before, each use stopped the thread for a moment. (list by Lewis Wood; Vodka Continued #679, @Sanjxz)
 - Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)
 - The game keeps running when Windows refuses a new thread. (Vodka Continued `80d95ec`, @rodziggy)
 - A save in progress is finished before a graphics failure closes the game. (Vodka Continued #208, @Selene0623; original by @iTwiixZ)

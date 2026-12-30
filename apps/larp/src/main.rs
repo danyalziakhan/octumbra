@@ -24,6 +24,7 @@ mod shader;
 mod subrender;
 mod shader_manifest;
 mod startup;
+mod title_work;
 mod translate;
 mod tree_detail;
 mod tree_keys;
@@ -346,7 +347,6 @@ fn main() -> Result<()> {
     // Logs the whole marker so link-time optimisation cannot drop its text.
     tracing::info!(
         version = VERSION,
-        base = env!("CARGO_PKG_VERSION"),
         build = std::hint::black_box(BUILD_ID),
         "Octumbra build"
     );

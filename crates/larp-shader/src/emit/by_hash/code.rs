@@ -259,6 +259,214 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0x7E20_0280, // v_mov_b32 v16, 0
         ],
     },
+    // CS_IrradianceCache_ShadeVerify (5a51983c7d66607b). Each loop reads the plane it uses, in place of
+    // planes 1 to 7 before the loops. The output is the same.
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x73bc,
+        to: 0x73f4,
+        every_host: false,
+        words: &[], // s_nop
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x74e0,
+        to: 0x7564,
+        every_host: false,
+        words: &[
+            0xBF0A_8857, // s_cmp_lt_u32 s87, 8
+            0x8514_8057, // s_cselect_b32 s20, s87, 0
+            0x8F14_8514, // s_lshl_b32 s20, s20, 5
+            0x8114_6814, // s_add_i32 s20, s20, s104
+            0xB794_00A0, // s_addk_i32 s20, 0xa0
+            0xF408_0402, // s_load_dwordx4 s[16:19], s[4:5], +0x320
+            0xFA00_0320,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0xF428_0308, // s_buffer_load_dwordx4 s[12:15], s[16:19], s20
+            0x2800_0000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+        ],
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x7564,
+        to: 0x7594,
+        every_host: false,
+        words: &[
+            0xD507_004E, // v_mul_legacy_f32 v78, -v73, s13
+            0x2000_1B49,
+            0xBF80_0000, // s_nop
+            0xBF80_0000, // s_nop
+            0x8157_8157, // s_add_i32 s87, s87, 1
+            0xD52B_004E, // v_fmac_f32 v78, -v72, s12
+            0x2000_1948,
+            0xBF09_4057, // s_cmp_ge_u32 s87, s64
+            0xD52B_004E, // v_fmac_f32 v78, -v71, s14
+            0x2000_1D47,
+            0xD503_804E, // v_add_f32 v78, v78, s15 clamp
+            0x0000_1F4E,
+        ],
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x7808,
+        to: 0x788c,
+        every_host: false,
+        words: &[
+            0xBF0A_8846, // s_cmp_lt_u32 s70, 8
+            0x8514_8046, // s_cselect_b32 s20, s70, 0
+            0x8F14_8514, // s_lshl_b32 s20, s20, 5
+            0x8114_6814, // s_add_i32 s20, s20, s104
+            0xB794_00A0, // s_addk_i32 s20, 0xa0
+            0xF408_0402, // s_load_dwordx4 s[16:19], s[4:5], +0x320
+            0xFA00_0320,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0xF428_0308, // s_buffer_load_dwordx4 s[12:15], s[16:19], s20
+            0x2800_0000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+        ],
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x788c,
+        to: 0x78bc,
+        every_host: false,
+        words: &[
+            0xD507_004E, // v_mul_legacy_f32 v78, -v73, s13
+            0x2000_1B49,
+            0xBF80_0000, // s_nop
+            0xBF80_0000, // s_nop
+            0x8146_8146, // s_add_i32 s70, s70, 1
+            0xD52B_004E, // v_fmac_f32 v78, -v72, s12
+            0x2000_1948,
+            0xBF09_2146, // s_cmp_ge_u32 s70, s33
+            0xD52B_004E, // v_fmac_f32 v78, -v71, s14
+            0x2000_1D47,
+            0xD503_804E, // v_add_f32 v78, v78, s15 clamp
+            0x0000_1F4E,
+        ],
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x7a20,
+        to: 0x7aa4,
+        every_host: false,
+        words: &[
+            0xBF0A_8846, // s_cmp_lt_u32 s70, 8
+            0x8514_8046, // s_cselect_b32 s20, s70, 0
+            0x8F14_8514, // s_lshl_b32 s20, s20, 5
+            0x8114_6814, // s_add_i32 s20, s20, s104
+            0xB794_00A0, // s_addk_i32 s20, 0xa0
+            0xF408_0402, // s_load_dwordx4 s[16:19], s[4:5], +0x320
+            0xFA00_0320,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0xF428_0308, // s_buffer_load_dwordx4 s[12:15], s[16:19], s20
+            0x2800_0000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+        ],
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x7aa4,
+        to: 0x7ad4,
+        every_host: false,
+        words: &[
+            0xD507_004E, // v_mul_legacy_f32 v78, -v73, s13
+            0x2000_1B49,
+            0xBF80_0000, // s_nop
+            0xBF80_0000, // s_nop
+            0x8146_8146, // s_add_i32 s70, s70, 1
+            0xD52B_004E, // v_fmac_f32 v78, -v72, s12
+            0x2000_1948,
+            0xBF09_2146, // s_cmp_ge_u32 s70, s33
+            0xD52B_004E, // v_fmac_f32 v78, -v71, s14
+            0x2000_1D47,
+            0xD503_804E, // v_add_f32 v78, v78, s15 clamp
+            0x0000_1F4E,
+        ],
+    },
+    // The light grid (5ad3a82b1c3cc63a, pixel). It tests a lamp against a tile of 32x32 pixels, but
+    // took the picture's size divided by the number of tiles as the tile's size. Where 32 does not
+    // divide the size, lamps were missing in strips of up to 16 pixels. The edges now follow the
+    // true size and end at the picture's edge. The other words are moved over two nops at the start.
+    // Adapted from trustno1-coder's 7ff8c26d in Darner (GPL-3.0-or-later).
+    Code {
+        len: 47232,
+        fnv: 0xe7e7_54db_dba2_9163,
+        from: 0x0,
+        to: 0xf4,
+        every_host: true,
+        words: &[
+            0xBFA0_0003, // s_inst_prefetch 0x0003
+            0xBEB0_0309, // s_mov_b32 s48, s9
+            0xBEB1_0380, // s_mov_b32 s49, 0
+            0xBE89_0380, // s_mov_b32 s9, 0
+            0xF408_0818, // s_load_dwordx4 s[32:35], s[48:49], null
+            0xFA00_0000,
+            0xF408_0418, // s_load_dwordx4 s[16:19], s[48:49], 0x000060
+            0xFA00_0060,
+            0xF408_0704, // s_load_dwordx4 s[28:31], s[8:9], 0x0000a0
+            0xFA00_00A0,
+            0xF40C_0004, // s_load_dwordx8 s[0:7], s[8:9], 0x000140
+            0xFA00_0140,
+            0xF408_0A04, // s_load_dwordx4 s[40:43], s[8:9], 0x000040
+            0xFA00_0040,
+            0xF408_0504, // s_load_dwordx4 s[20:23], s[8:9], 0x000080
+            0xFA00_0080,
+            0x7E00_0F02, // v_cvt_u32_f32 v0, v2
+            0xBEFC_030A, // s_mov_b32 m0, s10
+            0x7E04_02FF, // v_mov_b32 v2, 0x400
+            0x0000_0400,
+            0xC8A2_0002, // v_interp_mov_f32 v40, p0, attr0.x
+            0x7E02_0F03, // v_cvt_u32_f32 v1, v3
+            0x7E0C_0D00, // v_cvt_f32_u32 v6, v0
+            0xBE8A_047E, // s_mov_b64 s[10:11], exec
+            0x7E08_0D01, // v_cvt_f32_u32 v4, v1
+            0x060A_0CF2, // v_add_f32 v5, 1.0, v6
+            0x0616_08F2, // v_add_f32 v11, 1.0, v4
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0xF428_0308, // s_buffer_load_dwordx4 s[12:15], s[16:19], 0x000028
+            0xFA00_0028,
+            0xF428_0908, // s_buffer_load_dwordx4 s[36:39], s[16:19], 0x000010
+            0xFA00_0010,
+            0xF424_0B08, // s_buffer_load_dwordx2 s[44:45], s[16:19], 0x000044: width and height
+            0xFA00_0044,
+            0xF428_0408, // s_buffer_load_dwordx4 s[16:19], s[16:19], 0x00001c
+            0xFA00_001C,
+            0xE000_2000, // buffer_load_format_x v26, v2, s[40:43], 0 idxen
+            0x800A_1A02,
+            0xF428_060A, // s_buffer_load_dwordx4 s[24:27], s[20:23], 0x00050c
+            0xFA00_050C,
+            0xF000_1308, // image_load v[16:17], v[0:1], s[0:7] dmask:0x3
+            0x0000_1000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0x7E0E_562C, // v_rcp_iflag_f32 v7, s44 (was the number of tiles, s24)
+            0x7E04_562D, // v_rcp_iflag_f32 v2, s45 (was s25)
+            0x7E48_0C1A, // v_cvt_f32_u32 v36, s26
+            0x0E0E_0EFF, // v_mul_legacy_f32 v7, 32.0, v7
+            0x4200_0000,
+            0x0E04_04FF, // v_mul_legacy_f32 v2, 32.0, v2
+            0x4200_0000,
+            0x7E3A_5724, // v_rcp_iflag_f32 v29, v36
+            0x0E58_0F06, // v_mul_legacy_f32 v44, v6, v7
+            0xD507_802A, // v_mul_legacy_f32 v42, v5, v7 clamp
+            0x0002_0F05,
+            0xE030_200C, // buffer_load_dword v7, v40, s[32:35], 0 idxen offset:12
+            0x8008_0728,
+            0x0E56_0504, // v_mul_legacy_f32 v43, v4, v2
+            0xD507_8029, // v_mul_legacy_f32 v41, v11, v2 clamp
+            0x0002_050B,
+            0xE034_2080, // buffer_load_dwordx2 v[38:39], v40, s[32:35], 0 idxen offset:128
+            0x8008_2628,
+        ],
+    },
     // rr-raw:end
     // CS_TemporalResolve2_Water (9a33a94e28209a2f). Nerr/larp-nerr
     // f73e22b, via aqu1nex (VODKA #533). Full resolution dispatches

@@ -364,7 +364,7 @@ fn face_rig_supported(amd: bool, wine: bool, wave: u32, null: u32, heap_view: u3
 /// the one here.
 const ROADS: &[(ReplacementKey, [u8; 16])] = &[
     ((ReplacementHash(0xd4f7_cbbb_f181_e452), "pixel"), [
-        0x36, 0xd5, 0xfa, 0x16, 0x4c, 0x68, 0xb0, 0x8f, 0x98, 0x6c, 0x51, 0xf0, 0x30, 0xb8, 0x62, 0x65,
+        0x85, 0xfd, 0xb1, 0x09, 0x39, 0xbe, 0x05, 0xec, 0x07, 0xef, 0x7b, 0x4d, 0x89, 0xc6, 0x91, 0x99,
     ]),
 ];
 
@@ -453,7 +453,7 @@ static FORMS: [Form; 1] = [
 ];
 
 /// The container digest of the bundled `34fb51b8a0312e82`.
-pub(crate) const BOUNCED_LIGHT: [u8; 16] = 0x0f92_9a82_4454_5e09_1ecc_9b81_105e_5930_u128.to_be_bytes();
+pub(crate) const BOUNCED_LIGHT: [u8; 16] = 0x0c17_43d1_fd06_b8a9_935b_03b7_7ccd_54e7_u128.to_be_bytes();
 /// Its form for raw reflections.
 static RAW_BOUNCED_LIGHT: &[u8] = include_bytes!("../../../shaders/forms/34fb51b8a0312e82.raw.compute.dxil");
 

@@ -464,7 +464,15 @@ void main(uint3 dtid : SV_DispatchThreadID)
             float roughMod4 = select(isMat1Or2 & (cbMain400.x > 0.0f), mad(cbMain400.y, 1.0f - rough4, rough4), rough4);
 
             specHistFactor = specHistScale * roughMod4;
-            effHistCount = min((int)max(1.0f, 16.0f * conf * specHistFactor), histCount);
+
+            // rough4 is the age of the pixel's probe, 0 when the probe reports a change. Far away its place in the cycle of
+            // 32 frames lands on another surface, which is no change of light. So matte light keeps at least half of its
+            // history where a pixel covers more than 5 to 13 cm. All of it would leave shadows behind for longer.
+            // Adapted from Tequila 87203799 by recompdev (GPL-3.0-or-later).
+            float pixelSize = linearZ * (2.0f * screenParams.z) * length(float3(cam8.z, cam24.y, cam40.x));
+            float farAway = select(isMat1Or2, 0.0f, saturate((pixelSize - 0.05f) * 12.5f));
+            float diffHistFactor = max(specHistFactor, 0.5f * farAway * specHistScale);
+            effHistCount = min((int)max(1.0f, 16.0f * conf * diffHistFactor), histCount);
             int clampedHist = min(select(isMat1Or2, maxHistB, maxHistA), effHistCount);
             blendFactor = 1.0f - (1.0f / (float)clampedHist);
 

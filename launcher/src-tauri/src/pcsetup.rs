@@ -31,7 +31,7 @@ pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 // Pin one digest over the sorted release manifest (name, NUL, binary SHA-256), including
 // the guarded variant. Regenerate with bundled_shader_fingerprint when shipping changed
 // replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "663a9815809d1e8da87d233b5bdbdae091cac4bd8d859bd38d3b79e014e02e0b";
+const SHADER_PACK_SHA256: &str = "da1b5ef8690afc3be67f983cc2255ee8afae4db684312ce37f8f509fcf3a9ffb";
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     shader_fingerprint_with(dir, names, |_| None)

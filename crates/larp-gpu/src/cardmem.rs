@@ -392,7 +392,7 @@ const PROTECT_NEAR: [u32; 5] = [0, 1, 3, 2, 2];
 pub fn ask_texture_cut_mode(mode: u32) {
     let mode = u64::from(mode.min(2));
     if TEXTURE_CUT_MODE.swap(mode, Relaxed) != mode {
-        tracing::info!(mode, "card memory: what a shortage cuts (0 protects near textures, 1 as 0.9.2, 2 custom)");
+        tracing::info!(mode, "card memory: what a shortage cuts (0 protects near textures, 1 cuts all, 2 custom)");
     }
 }
 
@@ -409,7 +409,7 @@ pub fn ask_texture_cut(group: usize, cut: Option<u32>) {
     let Some(slot) = TEXTURE_CUTS.get(group) else { return };
     let cut = u64::from(cut.unwrap_or(PROTECT_NEAR[group]).min(3));
     if slot.swap(cut, Relaxed) != cut {
-        tracing::info!(group, cut, "card memory: how a shortage cuts a distance group of textures (0 as 0.9.2, 1 later, 2 never, 3 once)");
+        tracing::info!(group, cut, "card memory: how a shortage cuts a distance group of textures (0 standard, 1 later, 2 never, 3 once)");
     }
 }
 

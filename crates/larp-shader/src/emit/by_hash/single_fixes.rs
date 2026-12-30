@@ -155,4 +155,70 @@ mod tests {
             assert!(!count.every_host && !read.every_host, "{fnv:#018x}");
         }
     }
+
+    /// Runs the first words of the light grid's program for one tile and gives its left, right, top
+    /// and bottom edge as parts of the picture.
+    fn light_grid_edges(size: [u32; 2], tile: [u32; 2]) -> [f32; 4] {
+        const FNV: u64 = 0xe7e7_54db_dba2_9163;
+        let rule = CODE.iter().find(|r| r.len == 47232 && r.fnv == FNV).unwrap();
+        assert_eq!(rule.words.len() * 4, rule.to - rule.from);
+        let code: Vec<u8> = rule.words.iter().chain(&[0xbf81_0000]).flat_map(|w| w.to_le_bytes()).collect();
+        // The view's constants are in s16 until the program loads others over them.
+        let (mut view, mut s, mut v) = (true, [0u32; 128], [0f32; 256]);
+        for i in crate::gfx10::decode(&code).unwrap() {
+            let text = i.text(true).replace(',', "");
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let read = |name: &str, v: &[f32; 256]| match name.strip_prefix('v') {
+                Some(n) => v[n.parse::<usize>().unwrap()],
+                None => match name.strip_prefix("lit(0x") {
+                    Some(n) => f32::from_bits(u32::from_str_radix(n.trim_end_matches(')'), 16).unwrap()),
+                    None => name.parse().unwrap(),
+                },
+            };
+            let to = words.get(1).and_then(|r| r.strip_prefix('v')).and_then(|r| r.parse::<usize>().ok());
+            match (words[0], to) {
+                ("s_buffer_load_dwordx2", _) if words[2] == "s[16:19]" && words[3] == "0x000044" => {
+                    assert!(view && words[1] == "s[44:45]");
+                    s[44..46].copy_from_slice(&size.map(|n| (n as f32).to_bits()));
+                }
+                ("s_buffer_load_dwordx4", _) if words[1] == "s[16:19]" => view = false,
+                ("v_cvt_f32_u32", Some(to)) if ["v0", "v1"].contains(&words[2]) => {
+                    v[to] = tile[usize::from(words[2] == "v1")] as f32;
+                }
+                ("v_rcp_iflag_f32", Some(to)) if words[2].starts_with('s') => {
+                    v[to] = 1.0 / f32::from_bits(s[words[2][1..].parse::<usize>().unwrap()]);
+                }
+                ("v_add_f32", Some(to)) => v[to] = read(words[2], &v) + read(words[3], &v),
+                ("v_mul_legacy_f32", Some(to)) => {
+                    let x = read(words[2], &v) * read(words[3], &v);
+                    v[to] = if words.last() == Some(&"clamp") { x.clamp(0.0, 1.0) } else { x };
+                }
+                _ => {}
+            }
+        }
+        [v[44], v[42], v[43], v[41]]
+    }
+
+    #[test]
+    fn a_tile_of_the_light_grid_covers_its_own_pixels() {
+        for size in [[1472, 832], [1280, 720], [1920, 1080], [1968, 1104], [2960, 1664], [3440, 1440]] {
+            let count = size.map(|n: u32| n.div_ceil(32));
+            for x in 0..count[0] {
+                for y in 0..count[1] {
+                    let edges = light_grid_edges(size, [x, y]);
+                    let right = [(x, 0), (x + 1, 0), (y, 1), (y + 1, 1)]
+                        .map(|(n, axis)| (n * 32).min(size[axis]) as f32 / size[axis] as f32);
+                    for (edge, right) in edges.into_iter().zip(right) {
+                        assert!((edge - right).abs() < 1e-6, "{size:?} tile {x} {y}: {edge} for {right}");
+                    }
+                    // Where 32 divides the size, the edges are the title's own to the last bit.
+                    if size == [1472, 832] {
+                        let part = |n: u32, of: u32| n as f32 * (1.0 / of as f32);
+                        let title = [part(x, count[0]), part(x + 1, count[0]), part(y, count[1]), part(y + 1, count[1])];
+                        assert_eq!(edges.map(f32::to_bits), title.map(f32::to_bits), "tile {x} {y}");
+                    }
+                }
+            }
+        }
+    }
 }

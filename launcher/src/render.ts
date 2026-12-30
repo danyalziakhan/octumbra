@@ -190,9 +190,9 @@ function titleLevel(key: string): string {
   return def?.consoleLevels?.[isSeriesS() ? 0 : 1] ?? def?.startChoice ?? 'default'
 }
 
-/** Three settings start with what the card and the console give. */
+/** Three settings start with a choice of their own, two of them by the card. */
 function cardChoice(key: string): string | undefined {
-  if (key === 'upscaler_mode') return defaultUpscalerMode(state.config.launch.console)
+  if (key === 'upscaler_mode') return defaultUpscalerMode
   if (key === 'upscaler' || key === 'frame_generator') return isNvidiaGpu() ? 'dlss' : 'fsr'
   return undefined
 }
@@ -221,6 +221,8 @@ function settingValue(key: string, source: 'effective' | 'saved' = 'effective'):
   const value = state.pendingSettingWrites[key] ?? state.values[key] ?? titleLevel(key)
   // Imported NVIDIA profiles use Auto (FSR) on known non-NVIDIA GPUs. Keep the INI intact for Undo and reset.
   if (source === 'effective' && key === 'frame_generator' && value === 'dlss' && !!state.hardware && !isNvidiaGpu()) return 'fsr'
+  // On by default, but only an NVIDIA card has them.
+  if (source === 'effective' && (key === 'ray_reconstruction' || key === 'raw_reflections') && !!state.hardware && !isNvidiaGpu()) return 'off'
   return value
 }
 
@@ -235,6 +237,8 @@ function isLaunchModified(key: keyof LaunchOptions): boolean {
 
 function isFieldModified(key: string): boolean {
   if (key === 'resolution') return state.config.launch.resolution !== state.boot.defaultLaunch.resolution
+  // PS5 Pro is the default. It is stored as Series X with levels of its own.
+  if (key === 'console') return consoleColumn() !== 2
   const def = state.definitions.get(key)
   if (def && !def.launchOnly) return isTitleModified(key)
   return isLaunchModified(key as keyof LaunchOptions)

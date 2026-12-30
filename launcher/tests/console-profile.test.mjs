@@ -4,7 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { launcherScript, modules, statements } from './launcher-source.mjs'
-import { defaultUpscalerMode, launchFields, outputSize, parentOf, segmentedTitleControls } from '../src/controls.ts'
+import { launchFields, outputSize, parentOf, segmentedTitleControls } from '../src/controls.ts'
 
 const source = modules.find(m => m.fileName === 'console-profile.ts')
 const names = ['olderRtx', 'rrStarts', 'rrInt8Usable', 'rrInt8Active', 'int8Loaded', 'runtimeInstallStatus', 'runtimePercent', 'drawRuntimeProgress', 'frameGenProvider', 'warnNeuralRendering', 'launchHook', 'selectedLaunchHook', 'unlockerRelevant', 'selectedFrameGenProvider', 'neuralRenderingWarning', 'settingValue', 'dlssFgStackState', 'graphicsSummary',
@@ -34,7 +34,7 @@ function fixture(arch = 'ampere') {
     values: { frame_rate: '40', motion_blur: 'on', depth_of_field: 'off', hdr: 'on', gamma: '10', panel_scale: '75%' },
     hdrSliderFields: [], writes: [], pendingSettingWrites: {}, packages: [], runtimesChecked: true,
     listSeparator: () => ', ', esc: String, icons: {}, launchFields, consoleField: launchFields.find(f => f.key === 'console'),
-    isLaunchModified: () => false, defaultUpscalerMode, outputSize, segmentedTitleControls,
+    isLaunchModified: () => false, defaultUpscalerMode: 'ultra quality', outputSize, segmentedTitleControls,
     isNvidiaGpu: () => arch !== 'rdna3', isBusyProcess: () => false, getFieldDimState: () => ({ disabled: false }),
     compactGpuName: String, renderResolutionSelectHtml: () => app.defaultResolutionLabel(),
     refreshSettingsViewPreservingFocus() {}, saveConfig: async () => {},
@@ -54,9 +54,8 @@ test('each console sets every engine tweak to its own level and nothing else, on
       app.applyConsoleProfile(id)
       assert.equal(app.activeConsoleProfile(), id)
       assert.equal(app.config.launch.console, id === 'series-s' ? 'series-s' : 'series-x')
-      const { upscaler_mode, ...written } = app.writes.at(-1)
-      // Auto gave Quality on Series S. It is written down so that Series X does not change it.
-      assert.equal(app.values.upscaler_mode, 'quality')
+      const written = app.writes.at(-1)
+      assert.equal(app.values.upscaler_mode, undefined)
       assert.deepEqual(Object.keys(written).sort(), Object.keys(levels).sort())
       for (const [key, value] of Object.entries(written)) assert.equal(value, levels[key][column[id]], key)
       for (const [key, value] of Object.entries(personal)) assert.equal(app.values[key], value, key)
@@ -98,7 +97,7 @@ test('undo keeps a tweak that was changed after the console choice', () => {
   assert.equal(app.settingValue('rt_directional_shadows'), levels.rt_directional_shadows[0])
 })
 
-test('a console choice keeps the player settings and the size and mode that Auto gave', () => {
+test('a console choice keeps the player settings and the size that Auto gave', () => {
   const player = { ray_reconstruction: 'off', raw_reflections: 'off', reflex: 'off',
     texture_cut_nearest: 'standard', vignette: '20%', color_filter: '70%', motion_blur: 'off', draw_scale: '92%' }
   const app = fixture()
@@ -108,7 +107,6 @@ test('a console choice keeps the player settings and the size and mode that Auto
     app.applyConsoleProfile(id)
     assert.equal(app.activeConsoleProfile(), id)
     assert.equal(app.config.launch.resolution, '2560x1440')
-    assert.equal(app.values.upscaler_mode, 'quality')
     for (const [key, value] of Object.entries(player)) assert.equal(app.values[key], value, key)
   }
   const once = fixture()

@@ -118,6 +118,7 @@ fn fit_stamp_uses_saved_features_and_is_quiet_with_headroom() {
     hw.display_width = Some(2560);
     hw.display_height = Some(1440);
     config.launch.card_budget = Some(6900);
+    config.launch.console = "series-s".into();
     let tight = build(&config, &hw);
     assert!(tight.contains("Config fit: tight"), "{tight}");
     assert!(tight.contains("upscaler_mode=default"));
@@ -146,7 +147,7 @@ fn fit_stamp_uses_saved_features_and_is_quiet_with_headroom() {
     assert!(!fits.contains("Config fit:"));
     assert!(fits.contains("\"verdict\":\"fits\""));
 
-    fs::write(settings::path(&config.paths.data_dir), "").unwrap();
+    fs::write(settings::path(&config.paths.data_dir), "ray_reconstruction = off\n").unwrap();
     assert!(build(&config, &hw).contains("dlss_preset=M"));
     config.launch.dlss_int8 = "m-perf".into();
     assert!(build(&config, &hw).contains("dlss_int8=m-perf"));
@@ -281,7 +282,7 @@ fn report_uses_validated_settings_and_verified_release_stamp_without_running_it(
         "Test GPU",
         "UMD 32.0.15.7216",
         "8192",
-        "series-s",
+        "series-x",
         "upscaler_mode",
         "native",
         "\"gameDisplay\":\"specific\"",
@@ -431,10 +432,10 @@ fn a_report_keeps_the_failed_attempt_and_its_choices_apart_from_later_ones() {
     config.launch.mfg_unlocker = base.join("private-dll-name.dll");
     let mut history = History::default();
 
-    // A crashes as a Series X with DLSS.
+    // A crashes as a Series S with DLSS.
     let a = history.begin(Kind::Play);
     let mut launch = config.launch.clone();
-    launch.console = "series-x".into();
+    launch.console = "series-s".into();
     history.snapshot(a, &launch, Some(&overrides("dlss")));
     play_line(
         &mut history,
@@ -460,7 +461,7 @@ fn a_report_keeps_the_failed_attempt_and_its_choices_apart_from_later_ones() {
         Outcome::Failed("The game closed unexpectedly (0xC0000005)".into()),
     );
 
-    // B is stopped from the launcher as a Series S with TAA, mouse adjusted.
+    // B is stopped from the launcher as a Series X with TAA, mouse adjusted.
     let b = history.begin(Kind::Play);
     history.snapshot(b, &config.launch, Some(&overrides("taa")));
     history.adjusted(b, "LARP_MOUSE_RAW_THREAD=0 (TrueKeys)");
@@ -491,7 +492,7 @@ fn a_report_keeps_the_failed_attempt_and_its_choices_apart_from_later_ones() {
         a_head.ends_with(", failed: The game closed unexpectedly (0xC0000005)"),
         "{a_head}"
     );
-    assert!(a_part.contains("  Launch settings: as current except console=\"series-x\"\n"));
+    assert!(a_part.contains("  Launch settings: as current except console=\"series-s\"\n"));
     assert!(a_part.contains(r#"  Game overrides: as current except upscaler="dlss""#));
     assert!(!a_part.contains("Adjusted for this launch"));
     assert!(text.contains("Attempts (current session): 2\n"));

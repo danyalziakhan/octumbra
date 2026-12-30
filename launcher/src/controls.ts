@@ -1197,15 +1197,13 @@ const renderScales = new Map([
   ['balanced', 0.58], ['performance', 0.5], ['ultra performance', 1 / 3],
 ])
 
-export function defaultUpscalerMode(profile: string): string {
-  return profile === 'series-s' ? 'quality' : 'performance'
-}
+export const defaultUpscalerMode = 'ultra quality'
 
 // Preview the requested size. F9 reports the actual dispatch after any backend fallback.
 export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean, display?: Display, ultrawide = false): string {
   const output = outputSize(profile, resolution, display, ultrawide)
   const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'fsr') : upscaler
-  const effective = mode === 'default' || mode === 'auto' ? defaultUpscalerMode(profile)
+  const effective = mode === 'default' || mode === 'auto' ? defaultUpscalerMode
     : mode === 'native' && !allowsNative(profile, output, upscaler, nvidia) ? 'quality' : mode
   const scale = renderScales.get(effective)
   if (!scale || !/^\d+x\d+$/.test(output) || !['dlss', 'fsr', 'xess'].includes(backend)) return ''

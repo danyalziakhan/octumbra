@@ -470,6 +470,7 @@ function resetFixture() {
     flushSettingWrites: () => calls.push({ ...state.pendingSettingWrites }), drawSettingsTabContent() {},
     remapActionMoved: () => false, stageRemapReset() {},
   }
+  state.defaultConsole = 'ps5-pro'
   runInNewContext(launcherScript(handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), state)
   return { state, calls, changed: () => [...state.changedSettings(settingsSections())].sort() }
 }
@@ -508,12 +509,26 @@ for (const key of ['ray_reconstruction', 'raw_reflections', 'neural_rendering', 
   })
 }
 
+test('Ray Reconstruction and raw reflections start on, and read as off on a card that cannot use them', () => {
+  const { state } = resetFixture()
+  for (const key of ['ray_reconstruction', 'raw_reflections']) {
+    state.definitions.get(key).startChoice = 'on'
+    state.isNvidiaGpu = () => true
+    state.hardware = { vendorId: 0x10de }
+    assert.equal(state.settingValue(key), 'on')
+    state.isNvidiaGpu = () => false
+    state.hardware = { vendorId: 0x1002 }
+    assert.equal(state.settingValue(key), 'off')
+    assert.equal(state.settingValue(key, 'saved'), 'on')
+  }
+})
+
 test('Advanced reset gives every engine tweak the level of the default console and preserves other edits', async () => {
   const { state, calls } = resetFixture()
   state.settingsTab = 'advanced'
   state.confirmSection = async () => true
   state.consoleProfileEdit = id => {
-    assert.equal(id, 'series-s')
+    assert.equal(id, 'ps5-pro')
     return { settings: { bvh_quality: 'low', timecycle_quality: 'low' } }
   }
   Object.assign(state.values, { bvh_quality: 'ultra', reflex: 'boost' })

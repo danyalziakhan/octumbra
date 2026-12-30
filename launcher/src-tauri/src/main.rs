@@ -251,10 +251,18 @@ fn save_config(
     Ok(())
 }
 
+fn saved_console(state: &Launcher) -> anyhow::Result<String> {
+    Ok(Config::read_saved(&state.base)?.map_or_else(|| config::LaunchOptions::default().console, |c| c.launch.console))
+}
+
 #[tauri::command]
 fn load_settings(state: State<'_, Launcher>, data_dir: PathBuf) -> Reply<Values> {
     let _lock = state.settings_io.lock().unwrap();
-    reply(config::data_dir(&data_dir).and_then(|dir| settings::load(&dir)))
+    reply(config::data_dir(&data_dir).and_then(|dir| {
+        let mut values = settings::first_levels(&dir, &saved_console(&state)?)?;
+        values.extend(settings::load(&dir)?);
+        Ok(values)
+    }))
 }
 
 #[tauri::command]
@@ -281,7 +289,9 @@ fn save_settings(state: State<'_, Launcher>, data_dir: PathBuf, changes: Values)
             let path = bindings::resolve_path(&config.paths.bindings, &config.paths.game_dir, &dir, &state.base);
             bindings::check_assigned_keys(&path, &changes)?;
         }
-        settings::save(&dir, &changes)
+        let mut values = settings::first_levels(&dir, &saved_console(&state)?)?;
+        values.extend(changes);
+        settings::save(&dir, &values)
     }))
 }
 

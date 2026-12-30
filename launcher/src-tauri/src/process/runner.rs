@@ -209,8 +209,9 @@ impl Runner {
         let mut first = planned(&ctx, &config, &root, kind, false)?;
         self.check_cancelled()?;
         let overrides = if kind == Kind::Play {
-            let changes = ctx.settings_changes(&config, changes);
-            Some(settings::save(&config.paths.data_dir, &changes)?)
+            let mut values = settings::first_levels(&config.paths.data_dir, &config.launch.console)?;
+            values.extend(ctx.settings_changes(&config, changes));
+            Some(settings::save(&config.paths.data_dir, &values)?)
         } else {
             None
         };
@@ -653,7 +654,7 @@ fn a_stop_during_the_checks_keeps_the_last_failed_attempt() {
         crate::diagnostics::report_for_tests(&Config::default(), temp.path(), &history)
     };
     let mut launch = Config::default().launch;
-    launch.console = "series-x".into();
+    launch.console = "series-s".into();
     {
         let mut history = runner.history.lock().unwrap();
         let first = history.begin(Kind::Play);
@@ -673,7 +674,7 @@ fn a_stop_during_the_checks_keeps_the_last_failed_attempt() {
     assert!(text.contains(", stopped from the launcher\n"));
     assert!(text.contains("Last failed attempt: #1 Play, "));
     assert!(text.contains("failed: The graphics driver stopped responding.\n"));
-    assert!(text.contains("  Launch settings: as current except console=\"series-x\"\n"));
+    assert!(text.contains("  Launch settings: as current except console=\"series-s\"\n"));
 
     // A real error before the process starts is still a failure.
     let operation = runner.reserve(Kind::Play).unwrap();

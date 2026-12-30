@@ -1,7 +1,7 @@
 import { refreshDisplays } from '../../displays'
 import { checkExtraVariables } from '../../extra-variables'
 import { flashSaved } from '../../feedback'
-import { clearConsoleUndo, consoleProfileEdit } from '../../console-profile'
+import { clearConsoleUndo, consoleProfileEdit, defaultConsole } from '../../console-profile'
 import { flushSettingWrites, saveConfig, setTheme } from '../../persistence'
 import { isFieldModified, resetValue } from '../../render'
 import { state } from '../../state'
@@ -89,7 +89,7 @@ export async function resetActiveSettingsTab(hooks: ResetHooks): Promise<void> {
   if (section.id === 'advanced') {
     clearConsoleUndo()
     // The console goes back to its default as well, so take the levels of that one.
-    const { settings } = consoleProfileEdit(state.boot.defaultLaunch.console)
+    const { settings } = consoleProfileEdit(defaultConsole)
     Object.assign(state.values, settings)
     Object.assign(state.pendingSettingWrites, settings)
   }

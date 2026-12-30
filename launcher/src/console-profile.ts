@@ -1,4 +1,4 @@
-import { defaultUpscalerMode, outputSize } from './controls'
+import { outputSize } from './controls'
 import { flushSettingWrites, saveConfig } from './persistence'
 import { consoleColumn, isTitleModified, resetValue, settingValue } from './render'
 import { state } from './state'
@@ -8,6 +8,7 @@ import { views } from './views'
 type Edit = { launch: Partial<LaunchOptions>; settings: Values }
 
 const consoles = ['series-s', 'series-x', 'ps5-pro']
+export const defaultConsole = 'ps5-pro'
 
 export function activeConsoleProfile(): string {
   return consoles[consoleColumn()]
@@ -22,15 +23,13 @@ export function consoleProfileEdit(id: string): Edit {
   return { launch: { console: id === 'ps5-pro' ? 'series-x' : id }, settings }
 }
 
-// Auto resolution and Auto upscaling mode follow the console. Write down what they give now, so
-// that a console choice changes neither.
-function keepAutoChoices({ launch, settings }: Edit): void {
+// Auto resolution follows the console. Write down what it gives now, so that a console choice does not change it.
+function keepAutoResolution({ launch }: Edit): void {
   const { console: from, resolution, ultrawide } = state.config.launch
   const to = launch.console ?? from
   if (to === from) return
   const size = outputSize(from, resolution, state.hardware, ultrawide)
   if (outputSize(to, resolution, state.hardware, ultrawide) !== size) launch.resolution = size
-  if (['default', 'auto'].includes(settingValue('upscaler_mode'))) settings.upscaler_mode = defaultUpscalerMode(from)
 }
 
 function applyEdit({ launch, settings }: Edit, label: string): void {
@@ -69,7 +68,7 @@ export function clearConsoleUndo(): void {
 export function applyConsoleProfile(id: string): void {
   if (!consoles.includes(id) || state.hardwarePending || !state.settingsLoaded) return
   const edit = consoleProfileEdit(id)
-  keepAutoChoices(edit)
+  keepAutoResolution(edit)
   const undo = savedValues(edit)
   applyEdit(edit, 'Console quality')
   lastChoice = { dataDir: state.config.paths.dataDir, undo, chosen: savedValues(edit) }

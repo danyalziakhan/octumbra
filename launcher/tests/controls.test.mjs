@@ -137,15 +137,15 @@ test('Auto with Ultrawide previews the native display size and its Series S nati
   assert.equal(preview('series-s', 'native', wide, true), preview('series-s', 'quality', wide, true))
 })
 
-test('Auto follows the console for all host backends while explicit Performance and TAAU stay separate', () => {
+test('Auto is Ultra Quality on both consoles while explicit Performance and TAAU stay separate', () => {
   for (const [backend, nvidia] of [['dlss', true], ['fsr', false], ['xess', false], ['default', true], ['default', false]]) {
     for (const profile of ['series-x', 'series-s', 'series-x']) {
       const seriesS = profile === 'series-s'
       const preview = (resolution, mode) => renderDimensions(profile, resolution, mode, backend, nvidia)
       for (const mode of ['default', 'auto']) {
-        assert.equal(preview('default', mode), seriesS ? '1280×720' : '1920×1088')
-        assert.equal(preview('1920x1080', mode), seriesS ? '1280×720' : '960×544')
-        assert.equal(preview('3840x2160', mode), seriesS ? '2560×1440' : '1920×1088')
+        assert.equal(preview('default', mode), seriesS ? '1472×832' : '2960×1664')
+        assert.equal(preview('1920x1080', mode), '1472×832')
+        assert.equal(preview('3840x2160', mode), '2960×1664')
         assert.equal(renderDimensions(profile, '1920x1080', mode, 'off', nvidia), '')
       }
       assert.equal(preview('1920x1080', 'performance'), '960×544')
@@ -155,7 +155,7 @@ test('Auto follows the console for all host backends while explicit Performance 
   }
 })
 
-test('an upscaling mode never chosen follows the console without overwriting the saved choice', async () => {
+test('an upscaling mode never chosen is Ultra Quality without overwriting the saved choice', async () => {
   const names = ['renderUpscalerModeSelectHtml', 'displayChoice', 'isAutoDefault', 'choicesFor', 'nativeAvailable',
     'formatChoiceLabel', 'settingValue', 'titleLevel', 'isSeriesS', 'setLaunchOptionValue', 'launchChoiceLabel', 'resetValue', 'cardChoice', 'vendor', 'consoleColumn']
   const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
@@ -174,10 +174,7 @@ test('an upscaling mode never chosen follows the console without overwriting the
   assert.ok(hint.trim())
   for (const profile of ['series-x', 'series-s', 'series-x']) {
     state.setLaunchOptionValue('console', profile)
-    const seriesS = profile === 'series-s'
-    const [value, label] = seriesS ? ['quality', 'Quality'] : ['performance', 'Performance']
-    const size = seriesS ? '1280×720' : '960×544'
-    assert.ok(html.includes(`value="${value}" selected>${esc(label)} · \u2066${size}\u2069</option>`))
+    assert.ok(html.includes('value="ultra quality" selected>Ultra Quality · \u20661472×832\u2069</option>'))
     assert.equal(values.upscaler_mode, undefined)
   }
   values.upscaler_mode = 'performance'
@@ -654,7 +651,7 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
   const refine = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'refineFailureNotice')
   const state = {
     launchFields, defaultUpscalerMode, config: { launch: { gpuCrashDiagnostics: false, console: 'series-x' } },
-    setupChecks: [{ title: 'Pagefile', fix: true }], isBulkSetupFix: () => true, settingValue: () => 'default',
+    setupChecks: [{ title: 'Pagefile', fix: true }], isBulkSetupFix: () => true, settingValue: key => key === 'upscaler_mode' ? 'performance' : 'default',
   }
   runInNewContext(launcherScript(refine.getText()), state)
   const notice = (message, kind = 'play') => state.refineFailureNotice({ kind, message, startupError: null })
@@ -698,7 +695,7 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
   assert.match(notice('Out of VRAM').text, /To reduce GPU memory pressure: .*Texture Detail/)
   assert.equal(notice('Out of VRAM').actions[0].action, 'notice-open-graphics')
   assert.doesNotMatch(notice('Out of VRAM').text, /lower Upscaler Mode/)
-  state.config.launch.console = 'series-s'
+  state.settingValue = () => 'default'
   assert.match(notice('Out of VRAM').text, /lower Upscaler Mode/)
   state.settingValue = key => key === 'upscaler' ? 'off' : 'quality'
   assert.doesNotMatch(notice('Out of VRAM').text, /lower Upscaler Mode/)

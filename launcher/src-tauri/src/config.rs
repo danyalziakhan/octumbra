@@ -129,9 +129,9 @@ fn text_or_empty<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<St
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
-            console: "series-s".into(),
+            console: "series-x".into(),
             resolution: DEFAULT.into(),
-            skip_intro: true,
+            skip_intro: false,
             stream_budget: None,
             card_budget: None,
             kept_mips_mb: None,
@@ -1046,7 +1046,7 @@ mod tests {
         .unwrap();
         let loaded = Config::load(dir.path()).unwrap();
         loaded.validate().unwrap();
-        assert_eq!(loaded.launch.console, "series-s");
+        assert_eq!(loaded.launch.console, "series-x");
         assert_eq!(loaded.launch.resolution, DEFAULT);
         assert_eq!(loaded.launch.prepare_mode, "full");
         assert_eq!(loaded.launch.dlss_preset, DEFAULT);

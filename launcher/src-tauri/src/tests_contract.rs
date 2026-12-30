@@ -60,7 +60,7 @@ fn empty_config_has_the_windows_wire_defaults() {
             "bindings": "", "shaderReplace": "", "modsDir": ""
         },
         "launch": {
-            "console": "series-s", "resolution": "default", "skipIntro": true,
+            "console": "series-x", "resolution": "default", "skipIntro": false,
             "streamBudget": null, "cardBudget": null, "keptMipsMb": null,
             "ultimateEdition": false, "bonusPack": false,
             "dlssPreset": "default", "rrPreset": "auto", "dlssInt8": "off", "rrInt8": "mixed", "rt": "hardware",

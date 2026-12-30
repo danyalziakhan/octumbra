@@ -48,7 +48,7 @@ import {
   runRuntimeAction,
 } from './pages/system'
 import { changePath, pickPath, refreshReady, resolveCoreMismatch } from './paths'
-import { applyConsoleProfile } from './console-profile'
+import { applyConsoleProfile, defaultConsole } from './console-profile'
 import { refreshSettings, saveTitleSetting, setTheme } from './persistence'
 import { el, formatTimestamp, resetValue, shaderFolderIssue } from './render'
 import { loadPreparation, beginGame, beginPreparation, finishPreparation, noteGameStart } from './preparation'
@@ -163,7 +163,7 @@ function wireEvents(): void {
         } else if (kind === 'remap') {
           resetRemapAction(key)
         } else if (key === 'console') {
-          applyConsoleProfile(state.boot.defaultLaunch.console)
+          applyConsoleProfile(defaultConsole)
         } else if (key === 'mfgUnlocker') {
           await changePath('mfgUnlocker', '')
         } else {

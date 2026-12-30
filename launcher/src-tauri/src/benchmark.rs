@@ -283,12 +283,27 @@ fn cache_ready(root: &Path) -> bool {
 
 pub fn overview(base: &Path, control: &Control, cache_dir: &Path) -> Overview {
     let active = control.active.load(Ordering::Acquire);
-    let mut runs: Vec<_> = directories(&base.join("benchmarks"))
+    let found: Vec<(PathBuf, Metadata)> = directories(&base.join("benchmarks"))
         .into_iter()
         .filter_map(|path| {
-            let mut meta: Metadata = read_json(&path.join("octumbra.json"))?;
-            let saved = report::<Report>(&path);
-            if !active && meta.status == "running" {
+            let meta = read_json(&path.join("octumbra.json"))?;
+            Some((path, meta))
+        })
+        .collect();
+    // An older run can still say "running" after a crash. Only the newest one is in flight.
+    let flying = found
+        .iter()
+        .filter(|(_, meta)| active && meta.status == "running")
+        .max_by_key(|(_, meta)| meta.started)
+        .map(|(path, _)| path.clone());
+    let mut runs: Vec<_> = found
+        .into_iter()
+        .filter_map(|(path, mut meta)| {
+            let running = flying.as_ref() == Some(&path);
+            // VIrage replaces run.json in flight. Windows refuses that while the file is open
+            // here, and VIrage then stops with "Access is denied".
+            let saved = if running { None } else { report::<Report>(&path) };
+            if !running && meta.status == "running" {
                 meta.status = "interrupted".to_owned();
             }
             let id = path.file_name()?.to_str()?.to_owned();
@@ -964,6 +979,51 @@ mod tests {
                 .contains("runner-errors.log")
         );
         assert!(report::<Outcome>(&base.path().join("benchmarks/run-0")).is_none());
+    }
+
+    #[test]
+    fn results_of_the_run_in_flight_are_not_read() {
+        let base = tempfile::tempdir().unwrap();
+        let control = Control::default();
+        for (started, status) in [(1, "running"), (2, "complete"), (3, "running")] {
+            let dir = base.path().join("benchmarks").join(format!("run-{started}"));
+            fs::create_dir_all(dir.join("result")).unwrap();
+            let meta = Metadata {
+                batch: "test".into(),
+                variant: 0,
+                repeat: 1,
+                warmup: false,
+                warmed: false,
+                started,
+                duration: None,
+                track: "jason-house".into(),
+                status: status.into(),
+                message: None,
+                settings: Values::new(),
+                octumbra: "test".into(),
+                virage: VERSION.into(),
+                adapter: None,
+            };
+            write_metadata(&dir, &meta).unwrap();
+            fs::write(
+                dir.join("result/run.json"),
+                r#"{"track":{"sha256":"a"},"passes":[{"name":"p","summary":null}]}"#,
+            )
+            .unwrap();
+        }
+        let shown = |active: bool| -> Vec<_> {
+            control.active.store(active, Ordering::Release);
+            overview(base.path(), &control, base.path())
+                .runs
+                .into_iter()
+                .map(|run| (run.meta.started, run.meta.status, run.passes.len()))
+                .collect()
+        };
+        let finished = [(2, "complete".to_owned(), 1), (1, "interrupted".to_owned(), 1)];
+        assert_eq!(shown(true)[0], (3, "running".to_owned(), 0));
+        assert_eq!(shown(true)[1..], finished);
+        assert_eq!(shown(false)[0], (3, "interrupted".to_owned(), 1));
+        assert_eq!(shown(false)[1..], finished);
     }
 
     #[cfg(windows)]

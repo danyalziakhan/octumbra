@@ -121,7 +121,7 @@ export function graphicsSummary(): string {
   return [
     engineOverrides().length ? 'Custom' : consoleField.choices!.find(([id]) => id === profile)![1],
     provider === 'off' ? 'TAAU' :
-      formatChoiceLabel(provider) + ' ' + formatChoiceLabel(mode === 'default' ? defaultUpscalerMode(state.config.launch.console) : mode),
+      formatChoiceLabel(provider) + ' ' + formatChoiceLabel(mode === 'default' ? defaultUpscalerMode : mode),
     formatChoiceLabel(outputSize(state.config.launch.console, state.config.launch.resolution, state.hardware, state.config.launch.ultrawide)),
   ].join(', ')
 }

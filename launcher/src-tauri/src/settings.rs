@@ -160,6 +160,14 @@ pub fn load(data_dir: &Path) -> Result<Values> {
     Ok(parse(&read_optional(&path(data_dir))?))
 }
 
+/// The engine tweaks of a player without a settings file. PS5 Pro is Series X with levels of its own.
+pub fn first_levels(data_dir: &Path, console: &str) -> Result<Values> {
+    if console != "series-x" || path(data_dir).try_exists()? {
+        return Ok(Values::new());
+    }
+    Ok(title::CONSOLE_LEVELS.iter().map(|(key, levels)| ((*key).into(), levels[2].into())).collect())
+}
+
 pub(crate) use crate::budget::vram::VramObserved;
 
 pub(crate) fn load_vram_observed(data_dir: &Path) -> Option<VramObserved> {
@@ -433,6 +441,17 @@ fn save_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_without_a_settings_file_starts_with_the_levels_of_ps5_pro() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = first_levels(temp.path(), "series-x").unwrap();
+        assert_eq!(first.len(), title::CONSOLE_LEVELS.len());
+        assert_eq!(first["rt_local_shadows"], "medium");
+        assert!(first_levels(temp.path(), "series-s").unwrap().is_empty());
+        save(temp.path(), &Values::from([("frame_rate".into(), "40".into())])).unwrap();
+        assert!(first_levels(temp.path(), "series-x").unwrap().is_empty());
+    }
 
     #[test]
     fn reads_and_rewrites_bom_prefixed_first_ini_key() {

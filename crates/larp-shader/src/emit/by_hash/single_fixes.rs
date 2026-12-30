@@ -37,6 +37,25 @@ const ROAD_NORMALS: [u64; 41] = [
     0xf6f8_ce9d_dc56_4d30,
 ];
 
+/// Products of 0 and infinity or NaN. The console's `v_mul_legacy_f32` gives 0, a plain multiply NaN.
+const EXACT_PRODUCTS: [(u64, &[usize]); 7] = [
+    // Deferred lighting divides the diffuse color by 1 - reflectance and multiplies it back.
+    (0xeb85_ee57_dc64_978f, &[0x0fd8, 0x0fdc, 0x0fe0]),
+    (0x5a53_c4e2_b914_4bea, &[0x10c8, 0x10cc, 0x10d0]),
+    (0xe719_b4c6_e4da_60b5, &[0x0fd8, 0x0fdc, 0x0fe0]),
+    // A layer with a weight of 0 whose normal is NaN, as with constant texture coordinates.
+    (0xf24d_ca16_05df_76a6, LAYER_WEIGHTS),
+    (0x07f1_c16d_f26b_ed93, LAYER_WEIGHTS),
+    // CS_SkyRadianceCache_Camera_BlurAndApply: the map coordinate of a direction of zero.
+    (0x7ec3_2976_ba4a_1227, &[0x06a4, 0x06a8]),
+    // The reflection filter weighs an infinite color with 1 / infinity.
+    (0x4031_c6c0_5fa7_ec48, &[0x0278, 0x027c, 0x0280, 0x0284, 0x0288]),
+];
+const LAYER_WEIGHTS: &[usize] = &[
+    0x3580, 0x3590, 0x35a8, 0x5e8c, 0x607c, 0x60f4, 0x6274, 0x6278, 0x68dc, 0x68e0, 0x68e4, 0x68e8,
+    0x68ec, 0x68f0, 0x6bd0, 0x6bd4, 0x7108, 0x710c, 0x7110,
+];
+
 const NUMBER_TAG: u64 = 0x4f43_4649_5800_0001;
 const LIT_TAG: u64 = 0x4f43_4649_5800_0002;
 #[cfg(test)]
@@ -45,6 +64,7 @@ thread_local! {
     pub(crate) static PLAIN_ROADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 const ROAD_TAG: u64 = 0x4f43_4649_5800_0003;
+const EXACT_TAG: u64 = 0x4f43_4649_5800_0004;
 
 thread_local! {
     static NUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -71,6 +91,10 @@ pub(in crate::emit) fn lit_store(hash: u64, offset: usize) -> bool {
     LIT_STORES.iter().any(|(h, at)| *h == hash && at.contains(&offset))
 }
 
+pub(in crate::emit) fn exact_product(hash: u64, offset: usize) -> bool {
+    EXACT_PRODUCTS.iter().any(|(h, at)| *h == hash && at.contains(&offset))
+}
+
 pub(crate) fn road_normals(hash: u64) -> bool {
     #[cfg(test)]
     if PLAIN_ROADS.get() {
@@ -93,7 +117,12 @@ pub(super) fn feed(hash: u64, f: &mut Feed) -> bool {
     if road {
         f.u64(ROAD_TAG);
     }
-    number || lit.is_some() || road
+    let exact = EXACT_PRODUCTS.iter().find(|e| e.0 == hash);
+    if let Some((_, at)) = exact {
+        f.u64(EXACT_TAG);
+        f.list(at, |f, &at| f.usize(at));
+    }
+    number || lit.is_some() || road || exact.is_some()
 }
 
 #[cfg(test)]

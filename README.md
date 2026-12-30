@@ -14,7 +14,7 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 - **Fewer white specks on worn floors and seats.** A bright ray could stay in the reflections as a speck for several frames. It is now averaged with the same surface around it. Faint specks can remain.
 - **Smoother ray-traced lamp shadows.** The filter never blurs wider than we measured in the game, so there is less grain and contact shadows stay sharp.
 - **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list. Settings and levels that change nothing are gone from the menus.
-- **Faster startup and more map zoom.** A loaded save starts without the camera flight, and the pause menu map can zoom farther out and closer in.
+- **Faster startup and more map zoom.** A loaded save can start without the camera flight, and the pause menu map can zoom farther out and closer in.
 - **Keys you expect on a PC.** Nitro, horn, radio stations and melee have keys of their own, 1 to 6 choose weapons on foot, and hints show the key you set.
 - Less work for the graphics card and the processor with the same output.
 - First-person view only in vehicles, as an option.
@@ -71,11 +71,11 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **Selene0623**, after **iTwiixZ**, and **druideirabr**: safer saves and crash reports.
   - **Ibn_batutta**, **Ibn_razzi** and **corych**: memory fixes and savings in processor time.
   - **Sanjxz**: ray tracing and reflection fixes, one of them after work by **gamingwithhomie** and **ZakME**.
-  - **Sinkleberg**, after work by **sh4rron**: less video memory for ray tracing.
+  - **Sinkleberg**, after work by **sh4rron**: less video memory for ray tracing, and fixes for menu clicks and frame generation.
   - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
   - **Ibn_batutta**, **zDiazG**, **hombx**, **Nikita** and **rodziggy**: controller, keyboard and mouse fixes.
-- **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, the shader that our contact shading is based on, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **ssobii2** found with it that a clear could erase the settings of the light probes.
-- **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections.
+- **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, the shader that our contact shading is based on, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **BadmanMassive**, **PengVIn** and **Kelvaroq** found crashes with vehicles, people and models. **ssobii2** found with it that a clear could erase the settings of the light probes.
+- **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object, two crashes and the overflow of the list of visible objects, the last after **grosterr** and **sanleesam**. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections.
 - **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections.
 - **[VIrage](https://github.com/VIrage-bench/VIrage)** is the benchmark that the launcher downloads.
 

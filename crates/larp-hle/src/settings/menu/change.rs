@@ -32,7 +32,7 @@ pub(super) fn default_value(s: &State, opt: &Opt) -> Option<f64> {
     let def = opt.def;
     match def.target {
         Target::Upscaler => Some(f64::from(larp_gpu::dlss::default_upscaler())),
-        Target::UpscalerScale => Some(f64::from(larp_gpu::dlss::default_scale(crate::console::current()))),
+        Target::UpscalerScale => Some(f64::from(larp_gpu::dlss::DEFAULT_SCALE)),
         Target::FrameGenerator => {
             Some(s.menu.frame_gen.auto.unwrap_or(larp_gpu::dlssfg::Backend::Dlss).setting())
         }

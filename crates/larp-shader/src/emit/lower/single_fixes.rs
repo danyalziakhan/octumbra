@@ -2,6 +2,23 @@
 use super::*;
 
 impl Lower<'_> {
+    /// The console's product of `a` and `b` for a listed instruction: 0 if one of them is 0, also
+    /// against infinity and NaN. The compare is with -0.0. That is the same test, but
+    /// `simplify_legacy_muls` does not know it and so keeps the guard.
+    pub(super) fn exact_product(&mut self, inst: &Inst, a: V, b: V) -> Option<V> {
+        use crate::emit::by_hash;
+        if !by_hash::single_fixes::exact_product(by_hash::current_hash(), inst.machine.offset) {
+            return None;
+        }
+        let c = self.cur;
+        let m = &mut self.s.m;
+        let (zero, minus) = (m.f32(0), m.f32(0x8000_0000));
+        let [a_zero, b_zero] = [a, b].map(|x| m.cmp(c, pred::OEQ, x, minus));
+        let either = m.bin(c, Bin::Or, a_zero, b_zero);
+        let product = m.bin(c, Bin::Mul, a, b);
+        Some(m.select(c, either, zero, product))
+    }
+
     /// Replaces the packed byte of a listed store with the byte the lighting reads.
     pub(super) fn lit_store(&mut self, inst: &Inst, vals: &mut [V]) {
         use crate::emit::by_hash;

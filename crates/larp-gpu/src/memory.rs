@@ -78,6 +78,8 @@ struct Memory {
     free: Vec<u32>,
     /// Numbers handed out so far: each hand-out's id (`Numbered::id`).
     handed: u64,
+    /// How often an idle copy was named again. It keeps its number and id.
+    reactivated: u64,
     /// Per host view heap (by address): the first slot of its run, the
     /// hand-out whose view each slot shows (0: the null view), and
     /// `handed` when the run was last brought up to date.
@@ -211,6 +213,7 @@ impl Memory {
             by_shadow: HashMap::new(),
             free: Vec::new(),
             handed: 0,
+            reactivated: 0,
             heaps: HashMap::new(),
             frame: u64::MAX,
             now: crate::frame::current(),
@@ -230,7 +233,7 @@ impl Memory {
         let n = self.entry(page).0;
         if n != 0 {
             if let Some(Some(c)) = self.copies.get(n as usize - 1) {
-                c_used(c, self.now);
+                c_used(&c.used, self.now, &mut self.reactivated);
             }
             return Ok(());
         }
@@ -318,7 +321,7 @@ impl Memory {
             }
         }
         if let Some(Some(c)) = self.copies.get(n) {
-            c_used(c, self.now);
+            c_used(&c.used, self.now, &mut self.reactivated);
         }
         Ok(())
     }
@@ -444,9 +447,12 @@ impl Memory {
     }
 }
 
-/// Notes copy `c` named in frame `now`.
-fn c_used(c: &Numbered, now: u64) {
-    c.used.set(c.used.get().max(now));
+/// Notes a copy named in frame `now`. `reactivated` counts the copies that were idle before.
+fn c_used(used: &std::cell::Cell<u64>, now: u64, reactivated: &mut u64) {
+    if used.get() + IDLE_FRAMES <= now {
+        *reactivated += 1;
+    }
+    used.set(used.get().max(now));
 }
 
 fn memory() -> std::sync::MutexGuard<'static, Option<Memory>> {
@@ -641,7 +647,8 @@ pub(crate) fn ready(
     // it has not brought up to date, or not declared written, would be read
     // as it stands and its stores never looked for. Keyed by hand-out (a
     // number given back and handed out again is another copy), and looked
-    // over only when numbers were handed out since the list last looked.
+    // over only when numbers were handed out or idle copies were named again
+    // since the list last looked.
     // Keys: bits 63 and 62 set, then the kind in bits 61..59, apart from
     // textures' and the others'.
     //
@@ -657,8 +664,9 @@ pub(crate) fn ready(
     let key = |kind: usize, value: u64| 3 << 62 | kind << 59 | (value as usize & ((1 << 59) - 1));
     let looks = [(0, 2, true), (1, 3, writes)];
     let now = m.now;
+    let revision = m.handed + m.reactivated;
     for (epoch, each, wanted) in looks {
-        if !wanted || !list.first_use(key(epoch, m.handed)) {
+        if !wanted || !list.first_use(key(epoch, revision)) {
             continue;
         }
         let count = |w: usize, bytes: u64| {
@@ -669,14 +677,15 @@ pub(crate) fn ready(
             WHOLE[W_LISTS].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         for c in m.copies.iter().flatten() {
-            if !list.first_use(key(each, c.id)) {
-                continue;
-            }
             let (start, len) = c.span();
+            // An idle copy keeps its keys. This list may name it later.
             if c.used.get() + IDLE_FRAMES <= now {
-                if each == 2 {
+                if each == 2 && list.first_use(key(4, c.id)) {
                     count(W_IDLE, len);
                 }
+                continue;
+            }
+            if !list.first_use(key(each, c.id)) {
                 continue;
             }
             if each == 2 {
@@ -698,4 +707,23 @@ pub(crate) fn ready(
         list.keep(&m.faults.0);
     }
     Some(Ready { directory: m.directory.2, faults: m.faults.2, base })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_idle_copy_named_again_asks_for_another_look() {
+        let used = std::cell::Cell::new(0);
+        let mut reactivated = 0;
+        c_used(&used, IDLE_FRAMES - 1, &mut reactivated);
+        assert_eq!(reactivated, 0);
+        let now = 2 * IDLE_FRAMES - 1;
+        c_used(&used, now, &mut reactivated);
+        assert_eq!(reactivated, 1);
+        c_used(&used, now, &mut reactivated);
+        c_used(&used, now - 1, &mut reactivated);
+        assert_eq!((reactivated, used.get()), (1, now));
+    }
 }

@@ -116,6 +116,11 @@ fn queue_taa_for_switch(opts: &mut [Opt]) -> bool {
     false
 }
 
+/// XeSS was chosen, but its swap chain is made at a start only.
+fn xess_rate_waits(asked: bool, presents: bool) -> bool {
+    asked && !presents
+}
+
 impl Opt {
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
@@ -183,11 +188,12 @@ impl Opt {
         }
     }
 
-    /// Intel's swap chain generates, so XeSS comes and goes with a start.
+    /// Intel's swap chain generates, so XeSS comes and goes with a start. Once it is there, its
+    /// frames can be switched off and on.
     fn waits_for_xess(&self) -> bool {
         use larp_gpu::dlssfg::{xess_asked, xess_presents};
         match self.def.target {
-            Target::FrameGeneration => xess_presents() || xess_asked(),
+            Target::FrameGeneration => xess_rate_waits(xess_asked(), xess_presents()),
             Target::FrameGenerator => {
                 xess_presents() || self.wanted.is_some_and(|i| self.def.choices[i].text == "xess")
             }
@@ -204,8 +210,7 @@ impl Opt {
             }
             Some(i) => self.def.choices[i].text.to_owned(),
             None if self.def.target == Target::UpscalerScale => {
-                let scale = larp_gpu::dlss::default_scale(crate::console::current());
-                format!("default ({})", self.number(f64::from(scale)))
+                format!("default ({})", self.number(f64::from(larp_gpu::dlss::DEFAULT_SCALE)))
             }
             None if self.def.target.layer_default() == Some("match trigger strength") => "Match trigger strength".to_owned(),
             None if let Some(ours) = layer_default(self.def) => format!("default ({ours})"),
@@ -260,14 +265,14 @@ pub fn first_person_fov() -> Option<f32> {
 }
 
 /// Read once by `apps/larp`, before the title starts.
-static FASTER_STARTUP: AtomicBool = AtomicBool::new(true);
+static FASTER_STARTUP: AtomicBool = AtomicBool::new(false);
 /// Out and in, in tenths of the title's own limit.
 static MAP_ZOOM: [AtomicU8; 2] = [AtomicU8::new(10), AtomicU8::new(10)];
 /// Who asks for raw reflections at the next start: [`RAW_FROM_VARIABLE`] and [`RAW_FROM_FILE`].
 static RAW_FROM: AtomicU8 = AtomicU8::new(0);
 /// `LARP_RR_RAW` is set to a value that turns them on.
 const RAW_FROM_VARIABLE: u8 = 1;
-/// The settings file has them on, whether or not the variable wins over it.
+/// The settings file has them on or leaves them at the default, whether or not the variable wins over it.
 const RAW_FROM_FILE: u8 = 2;
 
 /// Whether the camera flight after loading a save is left out. `apps/larp` reads it before the title runs.
@@ -565,12 +570,12 @@ fn ours(def: &Setting, value: Option<f64>) {
         // Read once, with the first sampler and with the device.
         Target::TextureSharpness => larp_gpu::ask_texture_sharpness(value.unwrap_or(0.0) as u32),
         Target::AnisotropicFiltering => larp_gpu::ask_aniso16(value != Some(0.0)),
-        Target::FasterStartup => FASTER_STARTUP.store(value != Some(0.0), Ordering::Relaxed),
+        Target::FasterStartup => FASTER_STARTUP.store(value == Some(1.0), Ordering::Relaxed),
         Target::MapZoomOut | Target::MapZoomIn => MAP_ZOOM[usize::from(def.target == Target::MapZoomIn)]
             .store((value.unwrap_or(1.0) * 10.0).round() as u8, Ordering::Relaxed),
         // Read once, with the first geometry.
         Target::SmallGeometryBlocks => larp_gpu::pieces::ask_small_geometry_blocks(value == Some(1.0)),
-        Target::RawReflections => larp_gpu::rrraw::ask(value == Some(1.0)),
+        Target::RawReflections => larp_gpu::rrraw::ask(value != Some(0.0)),
         Target::FirstPerson => crate::firstperson::set(value),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
         // Read once, at the first translation.
@@ -813,7 +818,7 @@ pub fn load(path: PathBuf) {
     let text = match read_ini(&path) {
         Ok(Some(text)) => text,
         Ok(None) => {
-            let text = file::default_text(console_level);
+            let text = file::default_text(first_level);
             match save_ini(&path, None, &text) {
                 Ok(()) => say!(
                     "settings       {} written with its defaults",
@@ -938,7 +943,7 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
 fn note_raw(raw: &Opt) {
     let on = |value: f64| value != 0.0;
     let variable = raw.env.as_ref().is_some_and(|(_, value)| on(*value));
-    let file = raw.wanted.is_some_and(|i| on(raw.def.choices[i].value));
+    let file = raw.wanted.is_none_or(|i| on(raw.def.choices[i].value));
     let from = u8::from(variable) * RAW_FROM_VARIABLE + u8::from(file) * RAW_FROM_FILE;
     RAW_FROM.store(from, Ordering::Relaxed);
 }
@@ -1399,6 +1404,14 @@ unsafe fn log_picture(block: *const u8, opts: &[Opt]) {
 fn console_level(key: &str) -> Option<&'static str> {
     let at = usize::from(crate::console::current() == crate::console::Console::SeriesX);
     larp_game::settings::console_levels(key).map(|levels| levels[at])
+}
+
+/// The levels a new settings file starts with. PS5 Pro is Series X with levels of its own.
+fn first_level(key: &str) -> Option<&'static str> {
+    match crate::console::current() {
+        crate::console::Console::SeriesX => larp_game::settings::console_levels(key).map(|levels| levels[2]),
+        crate::console::Console::SeriesS => console_level(key),
+    }
 }
 
 /// Logs once whether the title itself started with the levels of [`console_level`].
@@ -2075,6 +2088,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn xess_frames_can_be_switched_once_xess_presents() {
+        assert!(!xess_rate_waits(true, true));
+        assert!(xess_rate_waits(true, false), "chosen for the next start");
+        assert!(!xess_rate_waits(false, false), "another generator");
+    }
+
+    #[test]
     fn taa_off_survives_boot_and_live_upscaler_switches() {
         let file = file::File::parse("taa = 0\n");
         let mut opts = options(Path::new("settings.ini"), &file);
@@ -2183,11 +2203,11 @@ mod tests {
 
     #[test]
     fn engine_tweaks_take_no_default_and_a_new_file_names_the_level() {
-        let text = file::default_text(console_level);
+        let text = file::default_text(first_level);
         let engine = text.split("[engine]").nth(1).unwrap();
         assert!(!engine.contains("default"), "{engine}");
         for (key, _) in larp_game::settings::CONSOLE_LEVELS {
-            assert!(engine.contains(&format!("\n{key} = {}\n", console_level(key).unwrap())), "{key}");
+            assert!(engine.contains(&format!("\n{key} = {}\n", first_level(key).unwrap())), "{key}");
         }
         let opts = options(Path::new("settings.ini"), &file::File::parse("[engine]\nmirror_quality = default\n"));
         assert!(opts.iter().all(|o| o.def.key != "mirror_quality" || o.wanted.is_none()));
@@ -2241,7 +2261,7 @@ mod tests {
             opt.written()
         };
         assert_eq!(read(""), None);
-        assert_eq!(read(&file::default_text(console_level)), None);
+        assert_eq!(read(&file::default_text(first_level)), None);
         for reset in ["default", "Auto"] {
             assert_eq!(read(&format!("upscaler_mode = performance\nupscaler_mode = {reset}\n")), None);
         }
@@ -2420,7 +2440,7 @@ mod tests {
                     assert_eq!(larp_gpu::parse_texture_sharpness(choice.text), Some(choice.value as u32));
                 }
             }
-            assert!(file::default_text(console_level).contains(&format!("{} = {default}\n", def.key)));
+            assert!(file::default_text(first_level).contains(&format!("{} = {default}\n", def.key)));
         }
     }
 
@@ -2528,14 +2548,16 @@ mod tests {
         let cases = [
             ("raw_reflections = on\nray_reconstruction = on\n", None, file, true),
             ("raw_reflections = on\nray_reconstruction = on\nupscaler = dlss\n", None, file, true),
-            ("raw_reflections = on\n", None, file, false),
+            ("", None, file, true),
+            ("ray_reconstruction = off\n", None, file, false),
+            ("raw_reflections = off\n", None, 0, false),
             ("raw_reflections = on\nray_reconstruction = on\nupscaler = fsr\n", None, file, false),
-            ("ray_reconstruction = on\nupscaler = dlss\n", None, 0, false),
+            ("ray_reconstruction = on\nupscaler = dlss\n", None, file, true),
             // What is no value of the variable leaves the choice to the file.
-            ("ray_reconstruction = on\n", Some("arm"), 0, false),
-            ("ray_reconstruction = on\n", Some("nonsense"), 0, false),
+            ("raw_reflections = off\n", Some("arm"), 0, false),
+            ("raw_reflections = off\n", Some("nonsense"), 0, false),
             ("raw_reflections = on\nray_reconstruction = on\n", Some("arm"), file, true),
-            ("ray_reconstruction = on\n", Some("1"), variable, true),
+            ("raw_reflections = off\n", Some("1"), variable, true),
             ("raw_reflections = on\nray_reconstruction = on\n", Some("on"), variable | file, true),
             ("raw_reflections = on\nray_reconstruction = on\n", Some("0"), file, false),
         ];
@@ -2581,7 +2603,7 @@ mod tests {
             return;
         }
         use larp_gpu::rrraw::{ArmReport, TitleMode, arm, running, status};
-        let file = file::File::parse("[picture]\n");
+        let file = file::File::parse("[picture]\nraw_reflections = off\n");
         let opts = options(Path::new("settings.ini"), &file);
         let opt = |target| opts.iter().find(|o| o.def.target == target).unwrap();
         let when = |target| opt(target).when(true);
@@ -2648,7 +2670,7 @@ mod tests {
             .map(|s| s.key)
             .collect();
         assert!(picture.contains(&"frame_warp") && picture.contains(&"frame_warp_reach"));
-        let text = file::default_text(console_level);
+        let text = file::default_text(first_level);
         assert!(text.contains("frame_warp = off\n") && text.contains("frame_warp_reach = 1.9\n"));
         let warp = SETTINGS.iter().find(|d| d.target == Target::FrameWarp).unwrap();
         assert_eq!(warp.when, When::Now);
@@ -2687,7 +2709,7 @@ mod tests {
         let def = SETTINGS.iter().find(|d| d.target == Target::PanelScale).unwrap();
         assert_eq!(parse(def, "50%"), None);
         assert_eq!(parse(def, "default"), Some(None));
-        assert!(file::default_text(console_level).contains("panel_scale = 100%\n"));
+        assert!(file::default_text(first_level).contains("panel_scale = 100%\n"));
         for (text, factor) in [
             ("120", 1.2), ("120%", 1.2), ("1.2", 1.2), (" 75 % ", 0.75),
             ("0.75", 0.75), ("200", 2.0), ("2", 2.0), ("200%", 2.0),
@@ -2710,7 +2732,7 @@ mod tests {
         assert_eq!(parse(def, "0"), Some(Some(2)));
         assert_eq!(parse(def, "default"), Some(None));
         assert_eq!(parse(def, "sometimes"), None);
-        assert!(file::default_text(console_level).contains("perf_alerts = problems\n"));
+        assert!(file::default_text(first_level).contains("perf_alerts = problems\n"));
 
         // The advisor's mode is global: check it in a child of its own.
         const CHILD: &str = "LARP_TEST_PERF_ALERTS";
@@ -2848,7 +2870,7 @@ mod tests {
     #[test]
     fn hdr_paper_white_setting_reaches_the_hud_at_once() {
         let def = SETTINGS.iter().find(|d| d.target == Target::HdrPaperWhite).unwrap();
-        assert!(file::default_text(console_level).contains("hdr_paper_white = 150\n"));
+        assert!(file::default_text(first_level).contains("hdr_paper_white = 150\n"));
         assert_eq!(parse(def, "190"), None);
         if std::env::var_os("LARP_HDR_PAPER_WHITE").is_some() || std::env::var_os("DARNER_HDR_PAPER_WHITE").is_some() {
             return;
@@ -2867,7 +2889,7 @@ mod tests {
         assert!(!def.target.in_block());
         assert_eq!(def.when, When::Now);
         assert_eq!(parse(def, "default"), Some(None));
-        assert!(file::default_text(console_level).contains("; Not set. Add `first_person_fov = `"));
+        assert!(file::default_text(first_level).contains("; Not set. Add `first_person_fov = `"));
         assert_eq!(file::values(def), "default, 70 to 120");
         for (i, value) in (70..=120).enumerate() {
             assert_eq!(parse(def, &value.to_string()), Some(Some(i)));

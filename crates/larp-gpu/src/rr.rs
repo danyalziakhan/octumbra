@@ -1,5 +1,5 @@
 //! DLSS Ray Reconstruction (`NVSDK_NGX_Feature_RayReconstruction = 13`) in place of
-//! DLSS Super Resolution when `LARP_RR=1` or `settings.ini` enables `ray_reconstruction`.
+//! DLSS Super Resolution unless `LARP_RR=0` or `settings.ini` turns `ray_reconstruction` off.
 //!
 //! Converts the title's G-buffer targets into linear diffuse albedo (`RGBA16F`),
 //! integrated specular albedo (`RGBA16F`, `EnvBRDFApprox2`), and world-space normals + linear
@@ -143,7 +143,7 @@ pub(crate) fn own_choice() -> bool {
         2 => true,
         _ => {
             static ENV: OnceLock<bool> = OnceLock::new();
-            *ENV.get_or_init(|| env_flag("LARP_RR").or_else(|| env_flag("DARNER_RR")).unwrap_or(false))
+            *ENV.get_or_init(|| env_flag("LARP_RR").or_else(|| env_flag("DARNER_RR")).unwrap_or(true))
         }
     }
 }
@@ -533,6 +533,8 @@ pub(crate) fn title_mode() -> bool {
 #[derive(Default)]
 pub(crate) struct Camera {
     pub frame: u64,
+    /// The scene's depth, which says whose G-buffer belongs to the picture.
+    pub depth: gbuffer::Depth,
     /// The camera the raw reflections were traced with, before any other.
     pub raw: Option<View>,
     pub title: Option<crate::dlssfg::View>,
@@ -811,7 +813,7 @@ pub(crate) fn gather(
     if flags & FFX_HDR == 0 {
         return fallback("colour input is not HDR");
     }
-    let bound = if let Some(bound) = gbuffer::latest_for(render) {
+    let bound = if let Some(bound) = gbuffer::latest_for(render, camera.depth) {
         bound
     } else if let Some(other) = gbuffer::latest() {
         return fallback(&format!(

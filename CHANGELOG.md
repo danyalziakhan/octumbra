@@ -16,10 +16,13 @@ Code from other projects keeps its GPL-3.0-or-later license.
 ## Shadows and light
 
 - **Smoother ray-traced lamp shadows.** There is less grain at their soft edges. We measured how wide the game blurs and never go wider, so contact shadows stay sharp. Very soft shadows end up a little sharper than the game's. New parts of the picture get more samples until they settle. (based on Vodka Continued `83340ca`, @ClemEsBot1)
+- **Calmer light in rooms with a mirror.** The game draws the room in the mirror at the size of the picture. Ray Reconstruction then got the surfaces of the mirror in place of those you see. It now gets the ones that belong to the picture. In our recording of one shop, the light on a vase varied by 1.5% in place of 5.6%.
+- **Things that stand still no longer count as moving.** The game gives some loose objects, such as shoes in a shop, a speed while they lie still. Their light was then averaged over fewer frames, so it changed in patches. The speed now comes from where the object is drawn.
 - **Less grain in contact shading,** the soft darkening in corners and gaps. The game samples it once for each pixel, so it shimmers. Now it takes four samples. In our test that left 28% of the grain at the same brightness, for about 0.1 ms a frame. Nothing is kept from earlier frames. (based on Tequila, @recompdev; after larp-more-better [#1126](https://github.com/larp-more-better/larp-more-better/pull/1126), @brunofgmag)
-- **The settings of the light probes can no longer be erased by accident.** The game clears a list and relies on its end being respected. Here the clearing could run on into data behind it. This may fix pitch-black rooms with glaring lights. Our version changes only the lists that have such data behind them. (Darner #1196, @NotGomenesai; Tequila [#57](https://github.com/recompdev/tequila/pull/57), @ssobii2)
 - **Fixed a rule in six shaders for ray-traced sun shadows.** In some screen tiles it reached only one pixel in 32. Now all of them follow the game's rule. Such tiles seem to be rare.
 - Fixed the test that sorts water tiles by whether lamps reach them. It was the wrong way round.
+- Seven shaders for light, clouds and reflections no longer store an invalid value where the console stores 0. We found this in the code and have not seen it in the game.
+- **The settings of the light probes can no longer be erased by accident.** The game clears a list and relies on its end being respected. Here the clearing could run on into data behind it. This may fix pitch-black rooms with glaring lights. Our version changes only the lists that have such data behind them. (Darner #1196, @NotGomenesai; Tequila [#57](https://github.com/recompdev/tequila/pull/57), @ssobii2)
 - Fixed half shadows that were too bright for lamps with screen-space shadows. Our shaders store the right value at once, so no extra pass is needed. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
 - Fixed a fault in the shader that prepares lamp shadows, with our own code. It left out the lower half of each 8x8 pixel tile. (larp-more-better [#830](https://github.com/larp-more-better/larp-more-better/pull/830), @MaximiliumM)
 - Fixed dark squares in ray-traced lamp shadows. The lighting read a wrong value from the shadow texture. (Jaxe [#364](https://github.com/JaxeMaster/Jaxe/pull/364), @Dexterzoo)
@@ -44,7 +47,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **The console presets now use the real levels of the consoles.** We read all 66 engine tweaks for **Series S**, **PS5 / Series X** and **PS5 Pro** from the game's own list and checked the Series X levels in the running game. The earlier PS5 Pro preset was higher than the console in 12 of them.
 - **Removed quality levels that change nothing, and 20 settings the game never reads.** We followed each setting to the code that uses it.
 - **Sun shadows** and **See-through shadows** now show where a higher level has the lower quality. The game's Medium sun shadows are below Low, and its Ultra see-through shadows are below High.
-- Added **Faster startup**, on by default. It skips the camera flight between loading a save and playing.
+- Added **Faster startup**. It skips the camera flight between loading a save and playing.
 - Added **Max map zoom out** and **Max map zoom in**. They let the pause menu map zoom up to 100% farther out and closer in. The original limits are the default.
 - **DLSS INT8** for RTX 20 and 30 cards is now two settings. **DLSS RR INT8** speeds up Ray Reconstruction and is on by default. **DLSS SR INT8** is for upscaling.
 - **Draw distance, traffic and pedestrian density** move in steps of 5%.
@@ -61,9 +64,9 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 - **The area drawn in full detail stays in place while the camera stands still.** The game calculates its far corners too roughly. In our test with the game's own code they jumped by hundreds of units from frame to frame. We now solve them exactly. In the game, the area's edges moved by at most 0.03 degrees in place of 0.48. We saw no difference in the picture.
 - **Decals now match the game in two rare cases** where color or surface direction was slightly off. In our tests the largest error in color fell from 17 steps of 255 to less than one. Metal decals with a very bright color can no longer store an invalid value either.
-- **Fixed stains and markings of one object that could appear on the object below it,** in tiles of 8 by 8 pixels. Our version compares the whole tile at once. In our test on the graphics card it sorted 852,421 made-up tiles without an error and took no longer than before. (Tequila `54a1893c`, @recompdev; original in Darner `637c992`, @TrustNo1)
 - The widths of hair strands are now copied together with their colors, before the game can write the next frame over them.
 - Fixed textures that could keep a black block when a part of them arrived during the copy.
+- **Fixed stains and markings of one object that could appear on the object below it,** in tiles of 8 by 8 pixels. Our version compares the whole tile at once. In our test on the graphics card it sorted 852,421 made-up tiles without an error and took no longer than before. (Tequila `54a1893c`, @recompdev; original in Darner `637c992`, @TrustNo1)
 - **Trees** on High or Ultra now keep their branches farther out. Before, trees could vanish between their last model and the flat stand-in. (larp-more-better [`8e44352`](https://github.com/larp-more-better/larp-more-better/commit/8e4435261e))
 - Fixed far trees and plants that vanished for a single frame. (larp-more-better [#571](https://github.com/larp-more-better/larp-more-better/pull/571), @manupa14)
 - Fixed dark specks on 41 more road materials under headlights. (Vodka Continued `34d9910`, @ClemEsBot1; original by @rison1337)
@@ -71,14 +74,19 @@ Code from other projects keeps its GPL-3.0-or-later license.
 
 ## Stability and speed
 
-- **Five places where the game closed itself no longer do so.** It stopped when a list of objects was full, when memory was asked for too early during startup, when a mission script lacked a list, and after a few very slow frames in a row. An object that finds no place is now left out. We made all five happen with the game's own code, and it goes on with each fix.
+- **Seven places where the game closed itself no longer do so.** It stopped when a list of objects was full, when memory was asked for too early during startup, when a mission script lacked a list, and after a few very slow frames in a row. Many teleports in a row or too many jobs at once could end it too. An object that finds no place is now left out, and the lists for teleports and jobs are larger. We made all seven happen with the game's own code, and it goes on with each fix.
 - **Seven shaders for sun shadows, bounced light, reflections, clouds and ray tracing do the same work in fewer steps.** They read data together in place of one after another, or stop once the result is certain. We compared their output with the old one on the graphics card. The gain in the game is not measured.
 - **Two threads can no longer wait on the same signal.** The game keeps 40 signals and 16 locks for its threads. With more than 31 signals in use it could hand one out twice. It now marks the right one, and waits when none is free.
+- **Unpacked textures are saved on more PCs.** They are kept on the drive, so that the processor does not unpack them again. This stopped below 12 to 16 GB of free space, and saved textures were deleted. Now 4 to 8 GB are enough.
+- **The most detailed textures unpack faster.** In our test, textures in the BC7 format took 16 to 30% less time, with the same result. The gain in the game is not measured.
 - **Shorter freeze when water first appears.** Two shaders for Ray Reconstruction were prepared at that moment, for 40 to 80 ms in our logs. They are now made in the background at the start.
 - A changed setting no longer closes the game after the launcher has ended.
 - DLSS frame generation pauses while the window is minimized, and no longer turns off and on with each change of focus. This is tested in a simulation only, as our card does not support it officially.
 - The warning about low memory now names what runs out: the Windows limit for RAM and page file together.
+- **Five more crashes no longer happen,** in the loading of data, vehicles, people and models. We made each one happen with the game's own code first. (Darner `7e3f237` and `aa6a3bd`, @trustno1-coder; Tequila `d85c28a`, @BadmanMassive, and `b8632e4`, @dd-drs, after PengVIn and Kelvaroq)
+- **The list of visible objects can no longer overflow.** With more than 47,500 objects or 5,500 groups in view, the game wrote past its end or searched forever. What finds no room is now left out. (based on Darner, @trustno1-coder; after @grosterr and @sanleesam, reported by @0-afk620)
 - **A save is tried again for up to a second** when another program, such as a virus scanner, holds its files. Before, that save was lost. (Tequila `a6f7b60`, @recompdev)
+- XeSS frame generation can be turned off and on in F10 without a restart. (vodka-rdna `56b14f0`, @hombx; Vodka Continued `ed0915b`, @Sinkleberg)
 - Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)
 - The game keeps running when Windows refuses a new thread. (Vodka Continued `80d95ec`, @rodziggy)
 - A save in progress is finished before a graphics failure closes the game. (Vodka Continued #208, @Selene0623; original by @iTwiixZ)
@@ -88,6 +96,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - Less graphics card work for meshes on bones, with the same output. (Tequila `341218a1`, @recompdev)
 - Less processor work for each frame and while textures stream in. (Vodka Continued `6334aec`, `7d1de71`, `ac2521e`, `3437750`, `f8e9d46`, `28fc09b`, `59dd1cb`, `bd8518e`, `5c0a93b`, @Ibn_razzi)
 - Ready textures no longer wait for ones still being unpacked. (Vodka Continued `4e882ee`, @Ibn_batutta)
+- Finished graphics memory is used again before new memory is taken. (Vodka Continued `7ed7f93`, @Sinkleberg)
 - **Prepare shaders** reads only the files that hold shaders. (Vodka Continued `fc63987`, @ClemEsBot1)
 
 ## Controllers, keyboard and mouse
@@ -102,15 +111,16 @@ The controller changes are not tested locally with a controller, but they are ve
 - **Keys for the next and the previous radio station,** period and comma by default. They change the station in a vehicle without opening the radio menu, and turn the radio on when it is off. The game has controls for this but does nothing with them, so each key asks the radio directly. In the open radio menu the mouse wheel changes the station too.
 - **Hints show the key you set** for nitro, the horn, melee, leaning and the radio stations, also after a change in F10. A hint that is already on the screen changes the next time the game draws it. Without a key, the game's own button stays.
 - **You can choose the keys to lean forward and back on motorcycles.** They stay on Shift and Ctrl by default. A key of your own presses no controller button while you drive and leaves gas and brake alone.
+- F5 no longer turns the driving keys off without a message. The key is free for other uses.
 - **Short presses on a controller are no longer lost when a frame takes long.** The game reads a controller once a frame, so a quick press could fall in between. A button that is still held when F10 closes does not count as a new press. (Tequila `191058d`, @recompdev)
 - **PlayStation controllers are read while vibration and lights are sent.** Before, input waited for each of these reports. A report that fails is sent again. (Tequila `dbc058a`, @recompdev)
 - **Vibration in the triggers of Xbox controllers** that have it. A stop that the controller refuses is tried again, so it does not go on vibrating. (Vodka Continued `cc2caf1` and `cfd3298`, @Ibn_batutta)
-- The right stick turns the camera again after the mouse was moved. (Vodka Continued `d136bc7`, @Ibn_batutta)
 - **Button choices for cars, boats, aircraft and drones** work on a controller with mouse and keyboard support turned off. (Vodka Continued `8b8e0e6`, @ClemEsBot1)
+- The right stick turns the camera again after the mouse was moved. (Vodka Continued `d136bc7`, @Ibn_batutta)
 - The mouse steers the weapon and radio wheel with `NativeAim = 0` too. (Vodka Continued `5cc8df9`, @Nikita-Pugach)
 - Keys on the map act where the mouse points. (Vodka Continued `eddcb41`, @zDiazG)
 - Vehicle camera centering stays off with mouse and keyboard support turned off. (Vodka Continued `f620639`, @hombx)
-- F5 no longer turns the driving keys off without a message. The key is free for other uses.
+- A click in a game menu confirms the row it was made on, also when the mouse moves on. (Vodka Continued `f651f05`, @Sinkleberg)
 - One unreadable line in `bindings.ini` no longer blocks every change made in the game. If you break a line while playing, F10 names it. (Vodka Continued `1059d8d`, @rodziggy)
 - Text input for Chinese, Japanese or Korean no longer opens over the game. (Vodka Continued `9c23353`, @rodziggy)
 

@@ -726,6 +726,13 @@ fn landed_on(queue: usize, zones: &OnList, sent: Sending) {
     }
 }
 
+/// The programs of the title's bounced light. [`report`] names each of them, however light it is.
+const BOUNCED_LIGHT: [&str; 18] = [
+    "b538852f58c99307", "39f0e9aeb156a61c", "3c689ab2500fde4d", "75aa1158d1443760", "cb6adcc6da2613ff", "aff1236477734c5c",
+    "66d8f8f6a74feddb", "306e8053bb5c7b83", "9ac4b1d124bf5473", "f22a76fcb967ee59", "3adb6fc86da11a5b", "ffdb43445541c981",
+    "6bb493a39685ddcc", "51b2cf55e244b3f5", "8cb27ccf2d50c606", "17e736204a05a105", "2dc364df5d3278b8", "940c2635dc1312f4",
+];
+
 /// What the card's time by what ran holds of one kind of work on one queue
 /// since the last report: its stretches, their ticks, the longest one's.
 #[derive(Default, Clone, Copy)]
@@ -964,6 +971,12 @@ pub(crate) fn report() {
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     let heaviest: Vec<String> =
         all.iter().take(40).map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})")).collect();
+    let light: Vec<String> = all
+        .iter()
+        .filter(|(.., name)| BOUNCED_LIGHT.iter().any(|program| name.contains(program)))
+        .map(|(ms, n, longest, name)| format!("{name} {ms:.4} ({n:.1}, {longest:.3})"))
+        .collect();
+    tracing::info!("bounced light (LARP_CARD_TIMES), as ms a frame (stretches a frame, the longest in ms): {}", light.join("; "));
     let mut last_stage: Vec<(String, f64)> = last_stage.into_iter().collect();
     last_stage.sort_by(|a, b| b.1.total_cmp(&a.1));
     let draws: Vec<String> = last_stage.iter().take(30).map(|(name, ms)| format!("{name} {ms:.3}")).collect();

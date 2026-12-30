@@ -31,8 +31,8 @@
 //! used closed pairs. Recency starts in generation order on each launch.
 //! With plain zlib on, hosts with 16 GiB of RAM or less stop new records at
 //! the budget. `LARP_DSTORAGE_ZLIB_ROTATE=0/1` forces stop/rotate.
-//! Both leave `LARP_KEEP_MIN_FREE_MB` free on the cache volume (default 10%
-//! of capacity, clamped to 12-16 GiB, minimum override 2 GiB).
+//! Both leave `LARP_KEEP_MIN_FREE_MB` free on the cache volume (default 5%
+//! of capacity, clamped to 4-8 GiB, minimum override 2 GiB).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -436,7 +436,7 @@ fn retention_floor(raw: Option<&str>, volume: u64) -> u64 {
     raw.and_then(|s| s.trim().parse::<u64>().ok())
         .and_then(|mb| mb.checked_mul(1 << 20))
         .filter(|&bytes| bytes >= 2 << 30)
-        .unwrap_or_else(|| (volume / 10).clamp(12 << 30, 16 << 30))
+        .unwrap_or_else(|| (volume / 20).clamp(4 << 30, 8 << 30))
 }
 
 fn disk_budget(free: u64, floor: u64) -> u64 {
@@ -2299,7 +2299,7 @@ mod tests {
         assert_eq!(parse_zlib_cap_bytes(Some(" 64 ")), Some(64 << 20));
         assert_eq!(parse_zlib_cap_bytes(Some("18446744073709551615")), Some(u64::MAX));
         for raw in [None, Some("0"), Some("2047"), Some("bad"), Some("18446744073709551615")] {
-            assert_eq!(retention_floor(raw, 0), 12 << 30);
+            assert_eq!(retention_floor(raw, 0), 4 << 30);
         }
         assert_eq!(retention_floor(Some(" 2048 "), 500 << 30), 2 << 30);
         assert_eq!(retention_floor(Some("8192"), 500 << 30), 8 << 30);
@@ -2320,10 +2320,10 @@ mod tests {
         assert_eq!(parse_cap_bytes(Some("256")), Some(256 << 30));
         assert_eq!(default_zlib_cap(0, 100 << 30, 12 << 30), 4 << 30);
         assert_eq!(default_zlib_cap(2 << 30, 9 << 30, 12 << 30), 0);
-        assert_eq!(retention_floor(None, 80 << 30), 12 << 30);
-        assert_eq!(retention_floor(None, 150 << 30), 15 << 30);
-        assert_eq!(retention_floor(None, 1024 << 30), 16 << 30);
-        assert_eq!(retention_floor(Some("4096"), 1024 << 30), 4 << 30);
+        assert_eq!(retention_floor(None, 60 << 30), 4 << 30);
+        assert_eq!(retention_floor(None, 120 << 30), 6 << 30);
+        assert_eq!(retention_floor(None, 1024 << 30), 8 << 30);
+        assert_eq!(retention_floor(Some("3072"), 1024 << 30), 3 << 30);
 
         let dir = TempDir::new("auto-budget");
         let mut store = Store::new(&dir.0, DEFAULT_CAP_GB << 30);

@@ -10,6 +10,15 @@ use windows_sys::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler;
 const CASE: &str = "LARP_TITLE_STOP_CASE";
 const STOPPED: i32 = EXCEPTION_BREAKPOINT;
 const FAULTED: i32 = EXCEPTION_ACCESS_VIOLATION;
+/// A failed check, and a call that was not over after 5 s.
+const DIFFERS: i32 = 101;
+const HANGS: i32 = 102;
+/// Printed by the cases that start with a normal part, which has to pass without the answer as well.
+const NORMAL_DONE: &str = "the normal part is done";
+const WITH_NORMAL: [&str; 12] = [
+    "jobs", "waited", "queues", "request", "vehicle", "vehicle_part", "active", "writhes", "model", "visible",
+    "visible_batch", "visible_batches",
+];
 
 std::arch::global_asm!(
     // Goes on at rcx in the frame of the stall check, which ends with its own epilogue and `ret`.
@@ -50,13 +59,15 @@ fn run(case: &str, answered: bool) -> i32 {
     if answered && code != 0 {
         println!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
     }
+    if WITH_NORMAL.contains(&case) {
+        assert!(String::from_utf8_lossy(&child.stdout).contains(NORMAL_DONE), "{case} differs in its normal part");
+    }
     code
 }
 
 #[test]
 #[ignore = "needs the title's program in LARP_TEST_IMAGE"]
 fn the_title_stops_without_the_answers_and_goes_on_with_them() {
-    const DIFFERS: i32 = 101;
     let cases = [
         ("pool", false, STOPPED), ("pool", true, 0),
         ("stall", false, STOPPED), ("stall", true, 0),
@@ -64,7 +75,21 @@ fn the_title_stops_without_the_answers_and_goes_on_with_them() {
         ("list", false, FAULTED), ("list", true, 0),
         ("placed", false, STOPPED), ("placed", true, 0),
         ("waits", false, DIFFERS), ("waits", true, 0),
-        ("items", true, 0),
+        ("calls", false, STOPPED), ("calls", true, 0),
+        ("items", true, 0), ("sizes", true, 0),
+        ("jobs", false, STOPPED), ("jobs", true, 0),
+        ("waited", false, STOPPED), ("waited", true, 0),
+        ("queues", false, FAULTED), ("queues", true, 0),
+        ("request", false, FAULTED), ("request", true, 0),
+        ("vehicle", false, FAULTED), ("vehicle", true, 0),
+        ("vehicle_part", false, FAULTED), ("vehicle_part", true, 0),
+        ("active", false, FAULTED), ("active", true, 0),
+        ("writhes", false, FAULTED), ("writhes", true, 0),
+        ("model", false, FAULTED), ("model", true, 0),
+        ("visible", false, DIFFERS), ("visible", true, 0),
+        ("visible_batch", false, DIFFERS), ("visible_batch", true, 0),
+        ("visible_batches", false, HANGS), ("visible_batches", true, 0),
+        ("visible_threads", true, 0),
         ("corners", true, 0),
         // Stops that are not ours stay: a pool that was set up and is full, and a set-up that left nothing.
         ("full", true, STOPPED), ("unset", true, STOPPED),
@@ -92,13 +117,28 @@ fn child() {
     unsafe {
         AddVectoredExceptionHandler(1, Some(crate::crash::handler));
         if answered == "true" {
-            assert_eq!(enable_title_stops(TITLE_HASH, base, true), [true; 7]);
+            assert_eq!(enable_title_stops(TITLE_HASH, base, true), [true; 15]);
         }
         match case {
             "pool" => pool(base),
             "placed" => placed(base),
             "items" => items(base),
+            "sizes" => sizes(base),
+            "jobs" => jobs(base, answered == "true"),
+            "waited" => waited(base, answered == "true"),
+            "queues" => queues(base),
+            "request" => request(base),
+            "vehicle" => vehicle(base, false),
+            "vehicle_part" => vehicle(base, true),
+            "active" => active(base),
+            "writhes" => writhes(base),
+            "model" => model(base),
+            "visible" => visible(base),
+            "visible_batch" => visible_batch(base),
+            "visible_batches" => visible_batches(base),
+            "visible_threads" => visible_threads(base),
             "waits" => waits(base),
+            "calls" => calls(base),
             "corners" => {
                 assert!(crate::view_corners::exact_view_corners(TITLE_HASH, base));
                 crate::view_corners::tests::compare_with_the_title(base);
@@ -129,6 +169,41 @@ unsafe fn code(at: usize, new: &[u8]) {
     unsafe {
         let old = std::slice::from_raw_parts(at as *const u8, new.len()).to_vec();
         crate::detour::patch(at, &old, new).unwrap();
+    }
+}
+
+/// Sends the title's function at `at` to one of ours.
+unsafe fn send(at: usize, to: usize) {
+    let mut jump = vec![0x48, 0xb8]; // mov rax, to; jmp rax
+    jump.extend_from_slice(&to.to_le_bytes());
+    jump.extend_from_slice(&[0xff, 0xe0]);
+    // SAFETY: as `code`.
+    unsafe { code(at, &jump) };
+}
+
+/// Lets the title's functions at `rvas` do nothing.
+unsafe fn idle(base: usize, rvas: &[usize]) {
+    for rva in rvas {
+        // SAFETY: as `code`.
+        unsafe { code(base + rva, &[0xc3]) };
+    }
+}
+
+/// In place of the imported `memcpy` and `memmove`, forward and with whatever length the title gives.
+extern "system" fn copy(to: *mut u8, from: *const u8, len: usize) -> *mut u8 {
+    // SAFETY: the title's own copy. A length that is none has to fault.
+    unsafe {
+        std::arch::asm!("rep movsb", inout("rdi") to => _, inout("rsi") from => _, inout("rcx") len => _);
+    }
+    to
+}
+
+const COPIES: [usize; 2] = [0x5f4_0560, 0x5f4_0570];
+
+unsafe fn bind_copies(base: usize) {
+    for rva in COPIES {
+        // SAFETY: as `code`.
+        unsafe { send(base + rva, copy as *const () as usize) };
     }
 }
 
@@ -210,6 +285,60 @@ unsafe fn waits(base: usize) {
     }
 }
 
+/// Numbers of the postponed calls, as they ran.
+static RAN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+extern "system" fn call_runs(payload: *const usize) {
+    // SAFETY: the number that `call_copied` put into the ring.
+    RAN.lock().unwrap().push(unsafe { *payload });
+}
+
+extern "system" fn call_copied(to: *mut usize, from: *const usize) {
+    // SAFETY: the ring's place and the caller's number.
+    unsafe { *to = *from };
+}
+
+/// In place of the title's heap, which does not clear what it gives out either.
+extern "system" fn aligned(_align: usize, size: usize) -> *mut u128 {
+    vec![u128::from_ne_bytes([0xcc; 16]); size.div_ceil(16)].leak().as_mut_ptr()
+}
+
+extern "system" fn plain(size: usize) -> *mut u128 {
+    aligned(16, size)
+}
+
+/// More postponed calls than 511 before their task runs. Each must run once, in order, and not before.
+unsafe fn calls(base: usize) {
+    // SAFETY: the title's functions that make the ring, fill it and run it, with a call of four words as they expect.
+    unsafe {
+        send(base + 0x4f9_7130, plain as *const () as usize);
+        send(base + 0x4d9_c140, aligned as *const () as usize);
+        // Three settings registered behind the ring count as done.
+        for guard in [0x76d_52c0, 0x76d_5368, 0x76d_5410] {
+            put(base + guard, i32::MIN);
+        }
+        let make: extern "system" fn() = std::mem::transmute(base + 0x266_95c0);
+        let push: extern "system" fn(usize, *const [usize; 4]) = std::mem::transmute(base + 0x24_25d0);
+        let run_all: extern "system" fn() = std::mem::transmute(base + 0x53f_8f60);
+        make();
+        let ring: usize = get(base + 0x98f_6088);
+        let mut first = 0;
+        // Enough in all for the indexes to start over twice.
+        for count in [511, 2_000, 32_767, 1, 32_767, 5_000] {
+            let numbers = first..first + count;
+            for number in numbers.clone() {
+                let runs = call_runs as *const () as usize;
+                let copied = call_copied as *const () as usize;
+                push(ring, &[&raw const number as usize, runs, copied, base + 0x4380]);
+            }
+            assert!(RAN.lock().unwrap().is_empty(), "a call ran before its turn");
+            run_all();
+            assert!(std::mem::take(&mut *RAN.lock().unwrap()).into_iter().eq(numbers));
+            first += count;
+        }
+    }
+}
+
 /// The title's look-up of a size, with a table that names the pool.
 unsafe fn items(_base: usize) {
     for (size, room) in [(40_000, 60_000), (61_000, 61_000), (0, 0)] {
@@ -217,6 +346,18 @@ unsafe fn items(_base: usize) {
         let table = [entry.as_ptr()];
         assert_eq!(items_room(table.as_ptr() as usize, 1, 0xfd0c_01ef, 1), room);
         assert_eq!(items_room(table.as_ptr() as usize, 1, 0x1234, 1), 1);
+    }
+}
+
+/// The same look-up for the jobs. A queue takes 2,048 of them, so the pool stays below that.
+unsafe fn sizes(_base: usize) {
+    for (size, jobs, waited) in [(448, 1_792, 1_792), (900, 2_000, 3_600), (3_000, 3_000, 12_000), (0, 0, 0)] {
+        let entry = [0xd984_b168u32 as u64 | size << 32, 0];
+        let table = [entry.as_ptr()];
+        assert_eq!(jobs_room(table.as_ptr() as usize, 1, 0xd984_b168, 1), jobs);
+        let entry = [0x1174_1695u32 as u64 | size << 32, 0];
+        let table = [entry.as_ptr()];
+        assert_eq!(waited_room(table.as_ptr() as usize, 1, 0x1174_1695, 1), waited);
     }
 }
 
@@ -345,5 +486,550 @@ unsafe fn list_entries(base: usize) {
         assert_eq!(step(0, 0), 0);
         assert_eq!(step(0, 5), 0);
         assert!(title_stops_notice().unwrap().contains("0 2 times"));
+    }
+}
+
+/// A pool's size in the title's table, as [`JOBS_RVA`] and [`WAITED_RVA`] ask for it.
+#[repr(C)]
+struct Size {
+    pool: u32,
+    places: u32,
+    next: usize,
+}
+
+const QUEUE: usize = 2_048;
+
+/// The job system without its workers: both pools made by the title, and one empty queue. Jobs get a place and a turn
+/// in the queue by the title's own code, and `run_jobs` runs them by it.
+struct Jobs {
+    base: usize,
+    queue: *mut u32,
+}
+
+impl Jobs {
+    unsafe fn make(base: usize, jobs: u32, waited: u32) -> Self {
+        // SAFETY: the title's functions and words, with a heap of ours and waits that return at once.
+        unsafe {
+            bind_copies(base);
+            idle(base, &[0x4fc_99c0, 0x4fd_9dd0, 0x4fd_9d80, 0x4f4_b620, 0x92_eca0]);
+            send(base + 0x4f9_7130, plain as *const () as usize);
+            send(base + 0x4fa_c3c0, given as *const () as usize);
+            put(thread_block() + 8, 1u8);
+            put(thread_block() + 0x1450, u32::MAX);
+            let second = Box::leak(Box::new(Size { pool: 0x1174_1695, places: waited, next: 0 }));
+            let first = Size { pool: 0xd984_b168, places: jobs, next: &raw const *second as usize };
+            let buckets = Box::leak(Box::new([Box::leak(Box::new(first)) as *const Size]));
+            put(base + 0xabb_eef0, Box::leak(Box::new([0, buckets.as_ptr() as usize, 1])).as_ptr());
+            for make in [0x5b7_b060, 0x5b7_b0e0] {
+                let make: extern "system" fn() = std::mem::transmute(base + make);
+                make();
+            }
+            // The tail, a number for each place, then the jobs.
+            let queue = aligned(16, 0x6008).cast::<u32>();
+            put(base + 0x71b_fd00 + 8, queue);
+            let this = Self { base, queue };
+            this.empty_queue();
+            this
+        }
+    }
+
+    unsafe fn empty_queue(&self) {
+        // SAFETY: the queue made above.
+        unsafe {
+            self.queue.write(0);
+            for i in 0..QUEUE {
+                self.queue.add(2 + i).write(i as u32);
+            }
+        }
+    }
+
+    /// Hands in a job that notes `number` when it runs. `flags` with 0x10 asks for a handle to wait for.
+    unsafe fn hand_in(&self, number: &usize, flags: u32) -> u32 {
+        let (runs, copied) = (call_runs as *const () as usize, call_copied as *const () as usize);
+        let call = [&raw const *number as usize, runs, copied, self.base + 0x4380];
+        let mut asked = [0u32; 10];
+        asked[2] = flags;
+        let mut handle = 0;
+        // SAFETY: the title's function, with a call and options as its callers give them.
+        unsafe {
+            let hand_in: extern "system" fn(usize, *mut u32, *const [usize; 4], *const [u32; 10]) =
+                std::mem::transmute(self.base + 0x5_48c0);
+            hand_in(0, &mut handle, &call, &asked);
+        }
+        std::hint::black_box(handle)
+    }
+
+    /// Runs what is in the queue and gives back how many it were.
+    unsafe fn run_all(&self) -> usize {
+        // SAFETY: the queue's entries, which are jobs, and the title's function that a worker calls with each.
+        unsafe {
+            let run: extern "system" fn(usize) -> u8 = std::mem::transmute(self.base + 0x256_fa70);
+            let count = self.queue.read() as usize;
+            for i in 0..count {
+                assert_eq!(self.queue.add(2 + i).read(), i as u32 + 1);
+                assert_eq!(run(self.queue.byte_add(0x2008).cast::<usize>().add(i).read_unaligned()), 1);
+            }
+            self.empty_queue();
+            count
+        }
+    }
+
+    unsafe fn taken(&self, pool: usize) -> u32 {
+        // SAFETY: the count of a pool that the title made.
+        unsafe { get(get::<usize>(self.base + pool) + 0x10) }
+    }
+}
+
+const JOB_POOL: usize = 0x764_a8f0;
+const WAITED_POOL: usize = 0x98f_14e8;
+
+extern "system" fn given(_heap: usize, size: usize, align: usize) -> *mut u128 {
+    aligned(align, size)
+}
+
+/// As many jobs at once as the title has places for, then more. Each must run once.
+unsafe fn jobs(base: usize, answered: bool) {
+    // SAFETY: as `Jobs`.
+    unsafe {
+        let jobs = Jobs::make(base, 448, 1_024);
+        let numbers: Vec<usize> = (0..1_792).collect();
+        for (i, count) in [448, 1, if answered { 1_792 } else { 449 }, 448].into_iter().enumerate() {
+            if i == 2 {
+                println!("{NORMAL_DONE}");
+            }
+            for number in &numbers[..count] {
+                jobs.hand_in(number, 0);
+            }
+            assert_eq!(jobs.taken(JOB_POOL) as usize, count);
+            assert!(RAN.lock().unwrap().is_empty());
+            assert_eq!(jobs.run_all(), count);
+            assert!(std::mem::take(&mut *RAN.lock().unwrap()).into_iter().eq(0..count));
+            assert_eq!(jobs.taken(JOB_POOL), 0);
+        }
+    }
+}
+
+/// The same for jobs that somebody waits for. Their handles stay until they are given back, which nobody does here.
+unsafe fn waited(base: usize, answered: bool) {
+    // SAFETY: as `Jobs`.
+    unsafe {
+        let jobs = Jobs::make(base, 448, 100);
+        let numbers: Vec<usize> = (0..400).collect();
+        for part in [0..100, if answered { 100..400 } else { 100..101 }] {
+            let handles: std::collections::BTreeSet<_> =
+                numbers[part.clone()].iter().map(|n| jobs.hand_in(n, 0x10)).collect();
+            assert_eq!(handles.len(), part.len(), "a handle was given out twice");
+            assert_eq!(jobs.taken(WAITED_POOL) as usize, part.end);
+            jobs.run_all();
+            assert!(std::mem::take(&mut *RAN.lock().unwrap()).into_iter().eq(part));
+            println!("{NORMAL_DONE}");
+        }
+    }
+}
+
+/// Takes out what waits in the upload queues. Three queues in turn first, as the title does it. Then the last queue of
+/// a list while another list still holds one.
+unsafe fn queues(base: usize) {
+    #[repr(C)]
+    struct Queue {
+        room: u32,
+        count: u32,
+        first: u32,
+        _gap: u32,
+        items: *const *const usize,
+        owner: usize,
+        listed: u32,
+    }
+    extern "system" fn uploads(item: *const usize, _about: usize) -> u8 {
+        // SAFETY: the item's number behind its table.
+        RAN.lock().unwrap().push(unsafe { *item.add(1) });
+        1
+    }
+    const LISTED: usize = 0x763_a938;
+    // SAFETY: the title's function with a list as it keeps one, at the end of readable memory.
+    unsafe {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        bind_copies(base);
+        let table: &'static [usize; 3] = Box::leak(Box::new([0, 0, uploads as *const () as usize]));
+        let queue = |numbers: &[usize]| {
+            let items: Vec<*const usize> = numbers
+                .iter()
+                .map(|&n| {
+                    let mut item = [0usize; 0x20];
+                    item[..2].copy_from_slice(&[table.as_ptr() as usize, n]);
+                    Box::leak(Box::new(item)).as_ptr()
+                })
+                .collect();
+            let count = items.len() as u32;
+            let items = items.leak().as_ptr();
+            let queue = Queue { room: count, count, first: 0, _gap: 0, items, owner: 0, listed: 1 };
+            Box::leak(Box::new(queue)) as *mut Queue
+        };
+        let memory = VirtualAlloc(std::ptr::null(), 0x2_0000, MEM_RESERVE, PAGE_READWRITE);
+        let list = VirtualAlloc(memory, 0x1_0000, MEM_COMMIT, PAGE_READWRITE).cast::<u32>();
+        let take_out: extern "system" fn(*mut u32) = std::mem::transmute(base + 0x53f_ea70);
+        let run = |queues: &[*mut Queue], listed: u8| {
+            list.add(1).write(queues.len() as u32);
+            for (i, queue) in queues.iter().enumerate() {
+                list.add(2).cast::<*mut Queue>().add(i).write(*queue);
+            }
+            put(base + LISTED, listed);
+            take_out(list);
+            for &queue in queues {
+                assert_eq!(((*queue).count, (*queue).listed), (0, 0));
+            }
+            assert_eq!(list.add(1).read(), 0);
+            assert_eq!(get::<u8>(base + LISTED), listed - queues.len() as u8);
+            std::mem::take(&mut *RAN.lock().unwrap())
+        };
+        assert_eq!(run(&[queue(&[1, 2, 3]), queue(&[4]), queue(&[5, 6])], 3), [1, 4, 5, 2, 6, 3]);
+        assert_eq!(run(&[queue(&[7])], 1), [7]);
+        println!("{NORMAL_DONE}");
+        assert_eq!(run(&[queue(&[8, 9])], 2), [8, 9]);
+    }
+}
+
+/// Looks at a list of requests whose objects are ready, not ready, or go away meanwhile.
+unsafe fn request(base: usize) {
+    #[repr(C)]
+    struct Pool {
+        storage: usize,
+        size: u32,
+        count: u32,
+        used: u32,
+        _gap: u32,
+        make: usize,
+        free: u64,
+        handles: usize,
+    }
+    // SAFETY: the title's words and function. What it calls answers with constants, and nothing locks.
+    unsafe {
+        idle(base, &[0x4b40, 0x4d9_dab0, 0x52e_2b10, 0x4ef_6280, 0x13b_42f0]);
+        code(base + 0x50e_a240, &[0xb0, 1, 0xc3]);
+        code(base + 0x4dd_7540, &[0x31, 0xc0, 0xc3]);
+        let part = [0u8; 0x400];
+        send(base + 0x4fd_f400, answers_part as *const () as usize);
+        PART.store(part.as_ptr() as usize, Ordering::Relaxed);
+        // What it calls between its two looks at the object takes the object of request 5 away.
+        send(base + 0x13b_4310, empties as *const () as usize);
+        let look: extern "system" fn(usize) = std::mem::transmute(base + 0x1ec_84f0);
+        // The top bit of the object's flags: not ready yet.
+        let (ready, not_ready, entity) = ([0u8; 0x40], [0x80u8; 0x40], [0u8; 0x100]);
+        let run = |requests: &[(u32, &[u8; 0x40])]| {
+            let mut storage = vec![[0u64; 7]; requests.len()];
+            let mut handles = vec![0u32; requests.len()];
+            let mut listed: Vec<usize> = Vec::new();
+            for (place, (kind, object)) in storage.iter_mut().zip(requests) {
+                place[0] = u64::from(*kind);
+                place[2] = object.as_ptr() as u64;
+                place[5] = entity.as_ptr() as u64;
+                listed.push(place.as_ptr() as usize);
+            }
+            let pool = Pool {
+                storage: storage.as_ptr() as usize, size: 56, count: requests.len() as u32, used: requests.len() as u32,
+                _gap: 0, make: 0, free: 0xff_fffe, handles: handles.as_mut_ptr() as usize,
+            };
+            put(base + 0x761_2d88, &raw const pool);
+            put(base + 0x761_2db4, requests.len() as u32);
+            put(base + 0x761_2db8, listed.as_mut_ptr());
+            put(base + 0x761_2dc0, requests.len() as u32);
+            look(0);
+            let left = get::<u32>(base + 0x761_2dc0) as usize;
+            assert_eq!(get::<u32>(&raw const pool.used as usize) as usize, left);
+            listed[..left].iter().map(|&at| get::<u32>(at)).collect::<Vec<_>>()
+        };
+        assert!(run(&[(1, &ready)]).is_empty());
+        assert_eq!(run(&[(1, &not_ready)]), [1]);
+        assert_eq!(run(&[(1, &ready), (2, &not_ready), (3, &ready), (4, &not_ready)]), [4, 2]);
+        println!("{NORMAL_DONE}");
+        assert_eq!(run(&[(1, &not_ready), (5, &ready), (2, &ready)]), [1, 5]);
+    }
+}
+
+static PART: AtomicUsize = AtomicUsize::new(0);
+
+extern "system" fn answers_part(_handle: u32) -> usize {
+    PART.load(Ordering::Relaxed)
+}
+
+extern "system" fn empties(request: *mut u64, _: u32) {
+    // SAFETY: the request that the title looks at.
+    unsafe {
+        if request.read_volatile() as u32 == 5 {
+            request.add(2).write_volatile(0);
+        }
+    }
+}
+
+/// One entity with one part of number `column`, `stride` bytes each, kept in the pool at `pool` of `pools`.
+/// Its handle finds the part, and `NO_PART` in its place in the table finds none.
+unsafe fn one_part(words: [usize; 3], column: usize, pool: usize, part: usize) -> &'static mut [u16; 0x100] {
+    let table = Box::leak(Box::new([NO_PART; 0x100]));
+    table[column] = 0;
+    let pools = Box::leak(Box::new([0usize; 0x100]));
+    pools[pool / 8] = part;
+    // SAFETY: the title's words for the parts of a kind of entity.
+    unsafe {
+        put(words[0], 0x80u32);
+        put(words[1], table.as_ptr());
+        put(words[2], pools.as_ptr());
+    }
+    table
+}
+
+const NO_PART: u16 = 0xffff;
+
+/// An entity as the title aligns it, with its handle and its kind.
+#[repr(C, align(16))]
+struct Entity([u8; 0x100]);
+
+fn entity(handle: u32) -> Entity {
+    let mut entity = Entity([0; 0x100]);
+    entity.0[0x30] = 3;
+    entity.0[0x9c..0xa0].copy_from_slice(&handle.to_le_bytes());
+    entity
+}
+
+/// Whether the search wants a vehicle: one that fits, one that does not, then one without what is looked at.
+unsafe fn vehicle(base: usize, part_without: bool) {
+    // SAFETY: the title's words and function, with the flags that lead straight to the component.
+    unsafe {
+        let mut seats = [0usize; 16];
+        let part = Box::leak(Box::new([0usize; 0x100]));
+        part[0x650 / 8] = seats.as_ptr() as usize;
+        let words = [0xabb_eecc, 0xabb_eed8, 0xabb_eee8].map(|rva| base + rva);
+        let table = one_part(words, 0x46, 0x460, part.as_ptr() as usize);
+        type Wanted = extern "system" fn(*const Entity, u32, u32, u8, u8, u8, u8, u8, u8, u8) -> u8;
+        let wanted: Wanted = std::mem::transmute(base + 0x4be_ba70);
+        let vehicle = entity(0x6_0000);
+        let ask = || wanted(&vehicle, 1, 1, 0, 0, 1, 1, 0, 0, 1);
+        (seats[4], seats[9], seats[7]) = (5, 5, 6);
+        std::hint::black_box(&mut seats);
+        assert_eq!(ask(), 1);
+        seats[9] = 7;
+        std::hint::black_box(&mut seats);
+        assert_eq!(ask(), 0);
+        println!("{NORMAL_DONE}");
+        if part_without {
+            put(&raw mut part[0x650 / 8] as usize, 0usize);
+        } else {
+            put(&raw mut table[0x46] as usize, NO_PART);
+        }
+        assert_eq!(ask(), 0);
+    }
+}
+
+unsafe fn active(base: usize) {
+    // SAFETY: the title's words and function.
+    unsafe {
+        let part = Box::leak(Box::new([0u8; 0x100]));
+        let words = [0xabb_e024, 0xabb_e030, 0xabb_e040].map(|rva| base + rva);
+        let table = one_part(words, 0xd, 0xd0, part.as_ptr() as usize);
+        let inactive: extern "system" fn(*const Entity) -> u8 = std::mem::transmute(base + 0x69_af10);
+        let entity = entity(0x8_0000);
+        for (flags, answer) in [(0u8, 1), (1, 0), (0xfe, 1), (0xff, 0)] {
+            put(&raw mut part[0x20] as usize, flags);
+            assert_eq!(inactive(&entity), answer);
+        }
+        println!("{NORMAL_DONE}");
+        put(&raw mut table[0xd] as usize, NO_PART);
+        assert_eq!(inactive(&entity), 1);
+    }
+}
+
+unsafe fn writhes(base: usize) {
+    // SAFETY: the title's words and function.
+    unsafe {
+        let part = Box::leak(Box::new([0u8; 0x1000]));
+        let words = [0xabb_eecc, 0xabb_eed8, 0xabb_eee8].map(|rva| base + rva);
+        let table = one_part(words, 0x25, 0x250, part.as_ptr() as usize);
+        let writhes: extern "system" fn(*const Entity) -> u8 = std::mem::transmute(base + 0x44f_4190);
+        let entity = entity(0x6_0000);
+        for (flags, answer) in [(0u8, 0), (0x40, 1), (0xbf, 0), (0xff, 1)] {
+            put(&raw mut part[0xe5d] as usize, flags);
+            assert_eq!(writhes(&entity), answer);
+        }
+        assert_eq!(writhes(std::ptr::null()), 0);
+        println!("{NORMAL_DONE}");
+        put(&raw mut table[0x25] as usize, NO_PART);
+        assert_eq!(writhes(&entity), 0);
+    }
+}
+
+/// Whether a model is there: by the table, by its bit, by neither, and for "no model".
+unsafe fn model(base: usize) {
+    // SAFETY: the title's words and function. The look-up it asks last answers "none".
+    unsafe {
+        let (mut table, bits) = ([u32::MAX; 64], [1u32 << 6, 0]);
+        table[5] = 9;
+        put(base + 0xabc_c598, table.as_ptr());
+        put(base + 0xabc_c5a0, bits.as_ptr());
+        code(base + 0x4da_2430, &[0x31, 0xc0, 0xc3]);
+        let loaded: extern "system" fn(u32) -> u8 = std::mem::transmute(base + 0x4e6_8560);
+        assert_eq!([5, 6, 7, 0x1000_0005, 0x2000_0007].map(|model| loaded(model)), [1, 1, 0, 1, 0]);
+        println!("{NORMAL_DONE}");
+        assert_eq!(loaded(0x0fff_ffff), 0);
+        assert_eq!(loaded(0xffff_ffff), 0);
+    }
+}
+
+const RECORDS_END: usize = RECORDS + RECORDS_MOST * 32;
+
+/// The list's words with `used` records and `batches` batches in it.
+unsafe fn fill_visible(base: usize, used: usize, batches: u32) {
+    // SAFETY: the title's words.
+    unsafe {
+        put(base + RECORDS_NEXT, base + RECORDS + used * 32);
+        put(base + BATCHES_USED, batches);
+    }
+}
+
+unsafe fn visible_used(base: usize) -> usize {
+    // SAFETY: the list's next pointer.
+    unsafe { get::<usize>(base + RECORDS_NEXT).wrapping_sub(base + RECORDS) / 32 }
+}
+
+/// Shows an object by the title's function. What it does with the finished record behind that is left out.
+unsafe fn showing(base: usize) -> extern "system" fn(*const u32) -> usize {
+    // SAFETY: the title's function.
+    unsafe {
+        idle(base, &[0x4f2_ab60]);
+        std::mem::transmute(base + SHOW_RVA)
+    }
+}
+
+fn object() -> [u32; 64] {
+    let mut object = [0; 64];
+    object[0xa4 / 4] = 0x7ffe; // No model of its own to look up.
+    object
+}
+
+unsafe fn visible(base: usize) {
+    const { assert!(RECORDS_END == RECORDS_NEXT) };
+    // SAFETY: the title's list and function.
+    unsafe {
+        let show = showing(base);
+        let objects = [object(); 4];
+        for (first, count) in [(0, 3), (RECORDS_MOST - 1, 1)] {
+            fill_visible(base, first, 0);
+            for (i, object) in objects[..count].iter().enumerate() {
+                show(object.as_ptr());
+                let record: [usize; 4] = get(base + RECORDS + (first + i) * 32);
+                assert_eq!(record[..2], [object.as_ptr() as usize, 0x1_3dcc_cccd]);
+                assert_ne!(record[3], 0);
+            }
+            assert_eq!(visible_used(base), first + count);
+        }
+        println!("{NORMAL_DONE}");
+        for object in &objects {
+            show(object.as_ptr());
+            assert_eq!(visible_used(base), RECORDS_MOST);
+        }
+        assert!(title_stops_notice().unwrap().contains("full list 4 times"));
+    }
+}
+
+/// A job that adds to the list, and a batch of `count` records that start with `first`.
+unsafe fn job_and_batch(base: usize, first: usize, count: usize) -> ([usize; 1], Vec<[usize; 4]>) {
+    let settings = vec![0usize; 0x2_8598 / 8].leak();
+    settings[NEXT_AT / 8] = base + RECORDS_NEXT;
+    settings[NEXT_AT / 8 + 2] = base + BATCHES;
+    settings[NEXT_AT / 8 + 3] = base + BATCHES_USED;
+    let mut batch = vec![[0usize; 4]; count + 1];
+    batch[0][0] = 320 | count << 32;
+    for i in 0..count {
+        // The records begin 16 bytes into the batch.
+        batch[i][2..].fill(first + i);
+        batch[i + 1][..2].fill(first + i);
+    }
+    ([settings.as_ptr() as usize], batch)
+}
+
+const BATCHES: usize = BATCHES_USED - BATCHES_MOST * 16;
+
+type ShowBatch = extern "system" fn(*const usize, *mut u32) -> usize;
+
+unsafe fn visible_batch(base: usize) {
+    // SAFETY: the title's list and function.
+    unsafe {
+        bind_copies(base);
+        let show: ShowBatch = std::mem::transmute(base + SHOW_BATCH_RVA);
+        // The records in use before, those of the batch, and those that must be kept.
+        const MOST: usize = RECORDS_MOST;
+        for (used, count, kept) in
+            [(0, 3, 3), (7, 0, 0), (100, 320, 320), (MOST - 10, 10, 10), (MOST - 5, 10, 5), (MOST, 10, 0)]
+        {
+            if kept < count {
+                println!("{NORMAL_DONE}");
+            }
+            fill_visible(base, used, 2);
+            std::ptr::write_bytes((base + BATCHES) as *mut u8, 0, 0x100);
+            let (job, mut batch) = job_and_batch(base, 1_000, count);
+            show(job.as_ptr(), batch.as_mut_ptr().cast());
+            assert_eq!(visible_used(base), used + kept);
+            for i in 0..kept {
+                assert_eq!(get::<[usize; 4]>(base + RECORDS + (used + i) * 32), [1_000 + i; 4]);
+            }
+            let noted: [usize; 2] = get(base + BATCHES + 2 * 16);
+            let added = kept != 0;
+            assert_eq!(noted, if added { [base + RECORDS + used * 32, kept] } else { [0, 0] });
+            assert_eq!(get::<u32>(base + BATCHES_USED), 2 + u32::from(added));
+        }
+        assert!(title_stops_notice().unwrap().contains("full list 15 times"));
+    }
+}
+
+/// The last place for a batch, and a batch behind it.
+unsafe fn visible_batches(base: usize) {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(5));
+        std::process::exit(HANGS);
+    });
+    // SAFETY: the title's list and function.
+    unsafe {
+        bind_copies(base);
+        let show: ShowBatch = std::mem::transmute(base + SHOW_BATCH_RVA);
+        fill_visible(base, 0, BATCHES_MOST as u32 - 1);
+        for _ in 0..3 {
+            let (job, mut batch) = job_and_batch(base, 1, 4);
+            show(job.as_ptr(), batch.as_mut_ptr().cast());
+            assert_eq!((visible_used(base), get::<u32>(base + BATCHES_USED)), (4, BATCHES_MOST as u32));
+            println!("{NORMAL_DONE}");
+        }
+    }
+}
+
+/// Eight threads show more than there is room for, one by one and in batches.
+unsafe fn visible_threads(base: usize) {
+    // SAFETY: the title's list and functions.
+    unsafe {
+        bind_copies(base);
+        let show = showing(base);
+        let show_batch: ShowBatch = std::mem::transmute(base + SHOW_BATCH_RVA);
+        let objects = [object(); 8];
+        for _ in 0..20 {
+            fill_visible(base, 0, 0);
+            std::ptr::write_bytes((base + BATCHES) as *mut u8, 0, BATCHES_MOST * 16);
+            std::ptr::write_bytes((base + RECORDS) as *mut u8, 0, RECORDS_MOST * 32);
+            let before = LEFT_OUT.load(Ordering::Relaxed);
+            std::thread::scope(|s| {
+                for (i, object) in objects.iter().enumerate() {
+                    let at = object.as_ptr() as usize;
+                    s.spawn(move || {
+                        for _ in 0..200 {
+                            let (job, mut batch) = job_and_batch(base, 1, 20 + i);
+                            show_batch(job.as_ptr(), batch.as_mut_ptr().cast());
+                            for _ in 0..20 {
+                                show(at as *const u32);
+                            }
+                        }
+                    });
+                }
+            });
+            let asked: usize = (0..8).map(|i| 200 * (40 + i)).sum();
+            let left_out = (LEFT_OUT.load(Ordering::Relaxed) - before) as usize;
+            assert_eq!((visible_used(base), left_out), (RECORDS_MOST, asked - RECORDS_MOST));
+            assert!((0..RECORDS_MOST).all(|i| get::<usize>(base + RECORDS + i * 32) != 0));
+        }
     }
 }

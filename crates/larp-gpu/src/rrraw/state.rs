@@ -3531,6 +3531,7 @@ pub(crate) mod tests {
         if !alone("LARP_TEST_RR_RAW_STAND_DOWN", &[]) {
             return;
         }
+        crate::rr::ask(Some(false));
         stand_down("too early");
         assert!(!reset_wanted(), "an unarmed run has nothing to end");
         assert_eq!((history_epoch(), running(), ever_armed()), (0, false, false));

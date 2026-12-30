@@ -18,6 +18,7 @@ use crate::object::{
 };
 use crate::queue::Written;
 use crate::resource::PAGEABLE_IIDS;
+use crate::rrraw::record::trace::{self, Place};
 
 const ALLOCATOR_IIDS: [Iid; 4] = [
     guid(
@@ -1452,6 +1453,18 @@ const UAV_BARRIER: Barrier = Barrier {
     last: 0,
 };
 
+/// The legacy barriers for the probe trace, without transitions: those become texture barriers and are seen there.
+#[cold]
+fn traced_barriers(barriers: &[Barrier]) -> Vec<trace::Order> {
+    use trace::Order;
+    let order = |b: &Barrier| match b.kind {
+        1 => Some(Order::Alias { before: Place::of(b.first), after: Place::of(b.second as This) }),
+        2 => Some(Order::Alias { before: Place::default(), after: Place::of(b.first) }),
+        _ => None,
+    };
+    barriers.iter().filter_map(order).collect()
+}
+
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     let _zone = larp_tracy::zone_fine!("list: barrier");
@@ -1464,6 +1477,9 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
     {
         // SAFETY: the title passes `count` barriers.
         let barriers = unsafe { std::slice::from_raw_parts(barriers, count as usize) };
+        if trace::on() {
+            trace::ordered(list, traced_barriers(barriers));
+        }
         LEGACY.with_borrow_mut(|host| {
             host.clear();
             host.extend(barriers.iter().filter_map(|b| host_barrier(list, b)));
@@ -1666,10 +1682,13 @@ extern "system" fn copy_buffer_region(
     if let Some(list) = recording_host(this)
         && let Some(to) = buffer_range(dst, dst_offset, len)
         && let Some(from) = buffer_range(src, src_offset, len)
-        && !crate::rt::size_copied(list, to as usize, from as usize, len)
-        && !copy_owned(list, to as u64, from as u64, len)
     {
-        list.defer_copy(to, from, len as usize, crate::host::StepFrom::CopyRegion);
+        if trace::on() {
+            trace::copied(list, "copy", Place::part(dst, dst_offset, len), Place::part(src, src_offset, len));
+        }
+        if !crate::rt::size_copied(list, to as usize, from as usize, len) && !copy_owned(list, to as u64, from as u64, len) {
+            list.defer_copy(to, from, len as usize, crate::host::StepFrom::CopyRegion);
+        }
     }
 }
 
@@ -1692,6 +1711,9 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
     let Some(list) = recording_host(this) else {
         return;
     };
+    if trace::on() {
+        trace::copied(list, "copy", Place::of(dst), Place::of(src));
+    }
     if let (Some(to), Some(from)) = (
         crate::resource::host_resource(dst),
         crate::resource::host_resource(src),
@@ -1823,6 +1845,13 @@ pub(super) fn copy_texture_region_snapshot(
     }) else {
         return;
     };
+    if trace::on() {
+        let place = |at: &CopyLocation| match at.kind {
+            COPY_FOOTPRINT => Place::part(at.resource, at.footprint.offset, at.footprint.bytes().unwrap_or(0)),
+            _ => Place::of(at.resource),
+        };
+        trace::copied(list, "copy", place(&dst), place(&src));
+    }
     let Some(to) = crate::resource::host_resource(dst.resource) else {
         // Texture to buffer: a read back. The list copies the texels
         // into a host buffer of ours; once it has run they go to the
@@ -2222,6 +2251,9 @@ extern "system" fn resolve(
         if unlike(dst, src) {
             return;
         }
+        if trace::on() {
+            trace::copied(list, "resolve", Place::of(dst), Place::of(src));
+        }
         uses(list, dst, RESOLVE_DEST);
         uses(list, src, RESOLVE_SOURCE);
         crate::texture::host_written(dst);
@@ -2305,6 +2337,9 @@ extern "system" fn clear_rtv(
     });
     #[cfg(feature = "diagnostics")]
     crate::passrec::clear(list, record.resource as usize, || format!("colour to {color:?}, {count} rectangles"));
+    if trace::on() {
+        trace::cleared(list, "clear", record.resource);
+    }
     const RENDER_TARGET: u32 = 0x4;
     let rtv = host.rtv(0, Some(texture), record.desc().as_ref());
     list.note_gpu_work();
@@ -2356,6 +2391,9 @@ extern "system" fn clear_dsv(
     crate::passrec::clear(list, record.resource as usize, || {
         format!("depth flags {flags:#x} to {depth} stencil {stencil}, {count} rectangles")
     });
+    if trace::on() {
+        trace::cleared(list, "clear", record.resource);
+    }
     const DEPTH_WRITE: u32 = 0x10;
     uses(list, record.resource, DEPTH_WRITE);
     if crate::resource::depth_and_unordered(record.resource) {
@@ -2378,8 +2416,13 @@ extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags:
     if let Some(list) = recording_host(this)
         && dst != 0
         && src != 0
-        && !copy_owned(list, dst, src, len)
     {
+        if trace::on() {
+            trace::copied(list, "copy", Place::memory(dst, len), Place::memory(src, len));
+        }
+        if copy_owned(list, dst, src, len) {
+            return;
+        }
         let len = len as usize;
         list.defer(move || {
             if crate::texture::committed(src as *const u8, len)
@@ -3402,6 +3445,9 @@ extern "system" fn write64(this: This, address: u64, value: u64, _flush: u32, fl
 /// submissions are sent ahead (`crate::host::late`): a submission that
 /// runs at once has nothing in the air for a queue to wait behind.
 fn write_value(this: This, address: u64, what: Written, bytes: usize) {
+    if trace::on() && let Some(list) = recording_host(this) {
+        trace::value_written(list, address, bytes as u64);
+    }
     if address != 0 && crate::host::late() && recording_host(this).is_some() && waited(address, bytes) {
         crate::queues::write(crate::queues::WRITE_WAITED);
         end_at_write(this, address, what, bytes);

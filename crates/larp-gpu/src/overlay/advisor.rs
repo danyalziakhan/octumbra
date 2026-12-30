@@ -1140,6 +1140,7 @@ mod tests {
             console: Console::SeriesS,
             output: (1920, 1080),
             preset: Some("K".into()),
+            settings: vram::Settings { upscaler_mode: "quality".into(), ..Default::default() },
             ..Default::default()
         };
         let budget = 6900 << 20;

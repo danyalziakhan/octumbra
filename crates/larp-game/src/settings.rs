@@ -181,7 +181,7 @@ impl Target {
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => None,
             Target::Sharpening => Some("0.2"),
-            Target::RayReconstruction => Some("off"),
+            Target::RayReconstruction => Some("on"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
             Target::NeuralRenderingPasses => Some("1x"),
@@ -209,9 +209,9 @@ impl Target {
             Target::TextureSharpness => Some("sharp"),
             Target::AnisotropicFiltering => Some("on"),
             Target::SmallGeometryBlocks => Some("off"),
-            Target::FasterStartup => Some("on"),
+            Target::FasterStartup => Some("off"),
             Target::MapZoomOut | Target::MapZoomIn => Some("1x"),
-            Target::RawReflections => Some("off"),
+            Target::RawReflections => Some("on"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
             Target::Controller(ControllerOption::Connection) => Some("auto"),
@@ -1249,7 +1249,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_mode",
         page: Page::Picture,
         label: "Upscaler mode",
-        about: "Series S defaults to Quality (1280x720 at 1920x1080), Series X to Performance. Native DLAA on Series S is experimental up to 2560x1440.",
+        about: "Ultra Quality is the default (1472x832 at 1920x1080). Native DLAA on Series S is experimental up to 2560x1440.",
         target: Target::UpscalerScale,
         choices: &[
             c("native", 1.0),
@@ -3258,8 +3258,7 @@ mod tests {
         let mode = SETTINGS.iter().find(|s| s.key == "upscaler_mode").unwrap();
         assert!(lines(mode.about, 74) <= 2);
         assert_eq!(mode.target.layer_default(), None);
-        assert!(mode.about.contains("Series S defaults to Quality"));
-        assert!(mode.about.contains("Series X to Performance"));
+        assert!(mode.about.contains("Ultra Quality is the default"));
         assert!(mode.is_default_value("Auto") && mode.is_default_value("default"));
         assert!(!mode.is_default_value("performance"));
         assert!(!SETTINGS.iter().find(|s| s.key == "perf_alerts").unwrap().is_default_value("problems"));
@@ -3507,9 +3506,9 @@ mod tests {
     }
 
     #[test]
-    fn faster_startup_is_on_and_the_map_keeps_its_zoom_until_changed_for_the_next_start() {
+    fn faster_startup_is_off_and_the_map_keeps_its_zoom_until_changed_for_the_next_start() {
         for (key, target, choices, default) in [
-            ("faster_startup", Target::FasterStartup, SWITCH, "on"),
+            ("faster_startup", Target::FasterStartup, SWITCH, "off"),
             ("map_zoom_out", Target::MapZoomOut, MAP_ZOOMS, "1x"),
             ("map_zoom_in", Target::MapZoomIn, MAP_ZOOMS, "1x"),
         ] {

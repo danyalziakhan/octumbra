@@ -7021,6 +7021,11 @@ impl<'a> Lower<'a> {
         if self.same_fsrc(inst, 0, 1) {
             return self.s.m.bin(c, Bin::Mul, a, a);
         }
+        // rr-raw:begin
+        if let Some(product) = self.exact_product(inst, a, b) {
+            return product;
+        }
+        // rr-raw:end
         let fast_mul = super::shader_opt() & super::FAST_MUL_LEGACY != 0;
         let a_non_fin = self.s.m.may_be_non_finite(a, 3);
         let b_non_fin = self.s.m.may_be_non_finite(b, 3);

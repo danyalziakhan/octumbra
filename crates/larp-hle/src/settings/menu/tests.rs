@@ -412,7 +412,7 @@ fn waits_for_restart(key: &str, at: usize) {
 }
 
 #[test]
-fn upscaler_mode_follows_the_console_until_it_is_chosen_or_reset() {
+fn upscaler_mode_is_ultra_quality_until_it_is_chosen_or_reset() {
     use crate::console::{self, Console};
     if !isolated(&[]) { return }
     let mut s = open_menu();
@@ -424,14 +424,9 @@ fn upscaler_mode_follows_the_console_until_it_is_chosen_or_reset() {
     let i = s.opts.iter().position(|o| o.def.target == OptionTarget::UpscalerScale).unwrap();
     s.opts[i].env = None;
 
-    for (profile, label) in [
-        (Console::SeriesX, "default (performance)"),
-        (Console::SeriesS, "default (quality)"),
-        (Console::SeriesX, "default (performance)"),
-    ] {
+    for profile in [Console::SeriesX, Console::SeriesS] {
         console::set(profile);
-        assert_eq!(s.opts[i].text(None), label);
-
+        assert_eq!(s.opts[i].text(None), "default (ultra quality)");
         assert_eq!(s.opts[i].text(s.opts[i].wanted), "performance");
     }
     console::set(Console::SeriesS);
@@ -450,8 +445,8 @@ fn upscaler_mode_follows_the_console_until_it_is_chosen_or_reset() {
     assert_eq!(s.opts[i].when(s.live), When::Reset);
     for choice in [None, performance, None] {
         change(&mut s, i, choice);
-        // A reset writes what the console starts with.
-        let choice = choice.or_else(|| s.opts[i].def.choice_index("quality"));
+        // A reset writes the start choice.
+        let choice = choice.or_else(|| s.opts[i].def.choice_index("ultra quality"));
         assert_eq!(s.opts[i].running, choice);
         let saved = std::fs::read_to_string(&s.path).unwrap();
         assert!(saved.contains("upscaler = off"));

@@ -16717,6 +16717,9 @@ impl Host {
             fail_hr(e.code(), format_args!("a host queue could not be told to wait for the other ({e})"));
         }
         waited[queue] = value;
+        if crate::rrraw::record::trace::on() {
+            crate::rrraw::record::trace::waits(queue, value);
+        }
         crate::queues::waited(queue, why);
         crate::cardzones::behind(queue, crate::cardzones::WAIT_OTHER);
         // For the card's clock: the queue stands at this wait once what
@@ -16748,6 +16751,9 @@ impl Host {
         let value = submitted[queue];
         // SAFETY: our queue and its fence.
         unsafe { self.queues[queue].Signal(&self.fences[queue], value) }?;
+        if crate::rrraw::record::trace::on() {
+            crate::rrraw::record::trace::signalled(queue, value);
+        }
         self.signalled[queue].store(value, Ordering::Release);
         Ok(value)
     }
@@ -16766,6 +16772,9 @@ impl Host {
         // the signal is sent.)
         if !lists.is_empty() {
             crate::cardzones::sending(self, queue);
+            if crate::rrraw::record::trace::on() {
+                crate::rrraw::record::trace::sent(queue, lists);
+            }
             // SAFETY: closed lists and our queue.
             unsafe { crate::residency::execute(&self.queues[queue], lists) };
         }
@@ -16804,6 +16813,9 @@ impl Host {
             match action {
                 GroupAction::ExecuteAndSignal(a, b) => {
                     crate::cardzones::sending(self, queue);
+                    if crate::rrraw::record::trace::on() {
+                        crate::rrraw::record::trace::sent(queue, &lists[a..b]);
+                    }
                     // SAFETY: closed lists and our queue.
                     unsafe { crate::residency::execute(&self.queues[queue], &lists[a..b]) };
                     marks.push(self.signal(submitted, queue)?);

@@ -22,6 +22,7 @@ pub mod modules;
 pub mod mouselook;
 pub mod native_actions;
 mod nitro;
+pub mod object_speed;
 mod prompt_keys;
 mod radio;
 pub mod population;

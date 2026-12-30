@@ -2642,6 +2642,12 @@ impl Drop for Held {
     }
 }
 
+/// Where the title keeps a texture's bytes, 0 for none.
+/// `this` is one of our resources that the title holds, or null.
+pub(crate) fn memory_of(this: This) -> u64 {
+    if this.is_null() { 0 } else { resource(this).data() as u64 }
+}
+
 /// Pins a live title texture at `address` if it is still registered in [`TEXTURES`].
 pub(crate) fn held_texture(address: usize) -> Option<Held> {
     if address == 0 {
@@ -2998,6 +3004,15 @@ pub(crate) fn texture_memory(this: This) -> Option<(*const u8, ResourceDesc)> {
     }
     let r = resource(this);
     (r.desc.dimension != BUFFER && !matches!(r.backing, Backing::Handle(_))).then(|| (r.data().cast_const(), r.desc))
+}
+
+/// The title memory of a buffer or texture, its bytes, and whether it is a texture.
+pub(crate) fn memory_range(this: This) -> Option<(u64, u64, bool)> {
+    if let Some((data, bytes)) = buffer_bytes(this) {
+        return Some((data as u64, bytes, false));
+    }
+    let (data, desc) = texture_memory(this)?;
+    Some((data as u64, footprint(&desc)?.size, true))
 }
 
 /// A buffer's host memory and size; `None` for textures.

@@ -356,9 +356,13 @@ pub fn run(
         tracing::info!("script guard off: not the title image it knows");
     }
     // SAFETY: the mapped image for this hash, before any title thread starts.
-    let [objects, stall, memory, lists, placed, items, waits] =
-        unsafe { larp_loader::enable_title_stops(&hash, image.base(), script_guard) };
-    tracing::info!(objects, stall, memory, lists, placed, items, waits, "title stops answered");
+    let [
+        objects, stall, memory, lists, placed, items, waits, calls, jobs, queues, request, vehicle, parts, model, visible,
+    ] = unsafe { larp_loader::enable_title_stops(&hash, image.base(), script_guard) };
+    tracing::info!(
+        objects, stall, memory, lists, placed, items, waits, calls, jobs, queues, request, vehicle, parts, model, visible,
+        "title stops answered"
+    );
     // SAFETY: as above.
     let corners = unsafe { larp_loader::exact_view_corners(&hash, image.base()) };
     tracing::info!(corners, "far corners of the detail area solved in f64");
@@ -432,6 +436,8 @@ pub fn run(
     unsafe { crate::batch_contexts::install(&hash, image.base()) };
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::first_speed::install(&hash, image.base()) };
+    // SAFETY: as above.
+    unsafe { larp_hle::object_speed::install(&hash, image.base()) };
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::joinwake::install(&hash, image.base()) };
     crate::hooks::population(&hash, image.base());
@@ -451,7 +457,6 @@ pub fn run(
     unsafe { larp_gpu::playlog::start(lamps) };
     crate::hooks::letterbox(&hash, image.base(), image.info().size_of_image as usize);
     crate::hooks::rain_height_range(&hash, image.base());
-    crate::hooks::install_instance_list_guard(&hash, image.base(), image.info().size_of_image as usize);
     crate::record_room::install(&hash, image.base());
     crate::weather::install(&hash, image.base());
     crate::rain::install(&hash, image.base(), image.info().size_of_image as usize, crate::weather::installed());

@@ -219,13 +219,8 @@ pub fn native_available() -> bool {
 const NATIVE: f32 = 0.98;
 const QUALITY: f32 = 2.0 / 3.0;
 
-/// The host upscaler's Auto choice, shared with the F10 value label.
-pub const fn default_scale(console: Console) -> f32 {
-    match console {
-        Console::SeriesS => QUALITY,
-        Console::SeriesX => 0.5,
-    }
-}
+/// The host upscaler's Auto choice, shared with the F10 value label: ultra quality on both consoles.
+pub const DEFAULT_SCALE: f32 = 0.77;
 
 fn resolved_scale(scale: f32, console: Console, upscaler: u32, output: Option<(u32, u32)>) -> f32 {
     if console == Console::SeriesS && scale >= NATIVE && (scale != 1.0 || !native_allowed(console, upscaler, output)) {
@@ -240,7 +235,7 @@ fn request_for(console: Console, upscaler: u32, requested: u32, output: Option<(
     if upscaler == OWN {
         return 0;
     }
-    let scale = if requested == DEFAULT { default_scale(console) } else { f32::from_bits(requested) };
+    let scale = if requested == DEFAULT { DEFAULT_SCALE } else { f32::from_bits(requested) };
     let scale = resolved_scale(scale, console, upscaler, output);
     u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
 }
@@ -305,7 +300,7 @@ pub fn missing(upscaler: u32, why: &str) {
 
 /// Asks for a render size of `scale` of the output size (see
 /// [`render_size`]); from any thread, taken at the title's frame
-/// reset. None follows the console, including after an F10 reset.
+/// reset. None is [`DEFAULT_SCALE`], including after an F10 reset.
 pub fn ask_scale(scale: Option<f64>) {
     ASKED_SCALE.store(scale.map_or(DEFAULT, |value| (value as f32).to_bits()), Relaxed);
 }
@@ -2582,14 +2577,19 @@ struct BeerOrder {
     off: [f32; 2],
 }
 
-fn note_beer_order(own: Option<&crate::rrraw::hit::Camera>, title: Option<crate::rrraw::hit::Camera>, render: [u32; 2]) {
+fn note_beer_order(
+    own: Option<&crate::rrraw::hit::Camera>,
+    title: Option<crate::rrraw::hit::Camera>,
+    render: [u32; 2],
+    depth: crate::rr::gbuffer::Depth,
+) {
     static ORDER: Mutex<Option<BeerOrder>> = Mutex::new(None);
     let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
     let o = order.get_or_insert_with(BeerOrder::default);
     o.evaluates += 1;
     o.own_camera += u32::from(own.is_some());
     o.own_surfaces +=
-        u32::from(crate::rr::gbuffer::latest_for(render).is_some_and(|b| b.frame == crate::queue::presented() + 1));
+        u32::from(crate::rr::gbuffer::latest_for(render, depth).is_some_and(|b| b.frame == crate::queue::presented() + 1));
     if let (Some(own), Some(title)) = (own, title) {
         let far = (0..3).map(|i| (own.position[i] - title.position[i]).powi(2)).sum::<f32>().sqrt();
         let facing = (0..3).map(|i| own.view_to_world[2][i] * title.view_to_world[2][i]).sum::<f32>();
@@ -2820,6 +2820,7 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This, epoch: u6
             .filter(|frame| frame.generation == epoch);
         let title_jitter = [read(desc, 0x168), read(desc, 0x16C)];
         let aspect = render[0] as f32 / render[1].max(1) as f32;
+        let scene_depth = crate::rr::gbuffer::Depth::of(title_depth as usize);
         // The trace's own camera, or the title's where this is recorded ahead of the trace.
         let raw_camera = raw_frame.and_then(|frame| {
             let own = crate::resource::host_resource(title_depth)
@@ -2827,7 +2828,7 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This, epoch: u6
             let title = crate::dlssfg::title_camera().and_then(|camera| {
                 crate::rrraw::hit::Camera::from_world(camera.matrix, view_to_clip(planes, fov, aspect, depth_inverted)?)
             });
-            note_beer_order(own.as_ref(), title, render);
+            note_beer_order(own.as_ref(), title, render, scene_depth);
             own.or(title)
         });
         let title = if crate::rr::ready() && crate::rr::title_mode() {
@@ -2842,7 +2843,7 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This, epoch: u6
             None
         };
         let raw_view = raw_camera.as_ref().map(crate::rr::View::from_raw);
-        let camera = crate::rr::Camera { frame: rr_frame, raw: raw_view, title, projection: vtc };
+        let camera = crate::rr::Camera { frame: rr_frame, depth: scene_depth, raw: raw_view, title, projection: vtc };
         let guides = with_rr_masks(masks.unwrap_or_default(), || {
             crate::rr::gather(list, render, ctx.flags, color_res.as_ref(), depth_res.as_ref(), &camera)
         });
@@ -3443,7 +3444,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_follows_the_profile_and_explicit_scales_survive_switches() {
+    fn auto_is_the_same_on_both_consoles_and_explicit_scales_survive_switches() {
         use super::{ASKED_SCALE, DEFAULT, Relaxed, TAKEN, ask_scale, render_size, request_for, upscaler_of};
         // Keep the process-wide console, live selection and mip bias private.
         const CHILD: &str = "LARP_TEST_UPSCALER_PROFILES";
@@ -3468,11 +3469,11 @@ mod tests {
                     TAKEN.store(selection, Relaxed);
                     f32::from_bits(selection as u32)
                 };
-                assert_eq!(take(), if series_s { QUALITY } else { 0.5 });
+                assert_eq!(take(), super::DEFAULT_SCALE);
                 let (w, h, expected) = if series_s {
-                    (1920, 1080, (1280, 720))
+                    (1920, 1080, (1472, 832))
                 } else {
-                    (3840, 2160, (1920, 1088))
+                    (3840, 2160, (2960, 1664))
                 };
                 assert_eq!(render_size(w, h), expected);
                 for explicit in [0.77, 2.0 / 3.0, 0.58, 1.0 / 3.0, 0.5] {
@@ -3486,7 +3487,7 @@ mod tests {
                     assert_eq!(take(), 1.0);
                 }
                 ask_scale(None);
-                assert_eq!(take(), if series_s { QUALITY } else { 0.5 });
+                assert_eq!(take(), super::DEFAULT_SCALE);
                 assert_eq!(render_size(w, h), expected);
             }
         }

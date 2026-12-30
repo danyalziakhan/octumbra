@@ -441,15 +441,12 @@ mod tests {
             assert!(text.contains(field), "{text}");
         }
         assert!(!text.contains("local"));
-        for (console, quality) in [
-            (Console::SeriesS, "quality"),
-            (Console::SeriesX, "performance"),
-        ] {
+        for console in [Console::SeriesS, Console::SeriesX] {
             let text = options("", &[], console)
                 .unwrap()
                 .canonical(device(), Some((1920, 1080)))
                 .unwrap();
-            assert!(text.contains(&format!("\"quality\":\"{quality}\"")));
+            assert!(text.contains(r#""quality":"ultra quality""#) && text.contains(r#""rr":true"#));
         }
     }
 

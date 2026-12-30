@@ -1,5 +1,5 @@
 //! Leaves out the camera flight between loading a save and playing.
-//! Setting `faster_startup`, variable `LARP_FASTER_STARTUP`, on by default.
+//! Setting `faster_startup`, variable `LARP_FASTER_STARTUP`, off by default.
 //!
 //! Image offsets are for title version 1.0.2.1. While the loading screen is up, a script asks for the
 //! scenes a player can come back with (+0x3c19150) and creates one or more (+0x4bf3120). The one that

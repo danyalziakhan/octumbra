@@ -1,4 +1,4 @@
-//! Seven places where the title stops itself, or faults, although it could go on (Series 1.0.2.1).
+//! Fifteen places where the title stops itself, or faults, although it could go on (Series 1.0.2.1).
 //!
 //! 1. World object pool (title+0xc32580). With all places taken it breaks at +0xc32642. It has an exit
 //!    that answers "none", and each caller found handles that answer.
@@ -22,10 +22,33 @@
 //!    another place's bit, so two waits share one event. With none free it takes a place past the end.
 //!    Rewritten in the same bytes: it clears its own bit, and looks again while none is free.
 //!
+//! 8. Postponed calls (ring at title+0x98f6088, made at +0x26695c0 with 512 places). Moving an object between areas
+//!    leaves a call there, and one task runs them all (+0x53f8f60). With 511 waiting the next one breaks at
+//!    +0x2426c2. Made with 32,768 places. Every user reads the size from the ring, whose indexes have 16 bits.
+//!    Running a call at once was dropped: it would overtake older calls for the same object.
+//!
+//! 9. Jobs (pool at title+0x764a8f0, made at +0x5b7b0e0). With no place left a worker looks 10,000 times and breaks at
+//!    +0x54a19. If all workers wait there, no job ends. Made with four times the places, but fewer than the 2,048
+//!    of one queue. The pool of what is waited for (+0x98f14e8) breaks at +0x54d4e, so it grows as well.
+//!
+//! 10. Upload queues (title+0x53feb7b). Behind the last queue the loop goes on while other lists hold one. It then
+//!    takes out a stale entry and moves -8 bytes. Now it leaves with the last queue.
+//! 11. Emptied request (title+0x1ec8c2f). The object of a request can go while the request is looked at, and is read
+//!    all the same. Without one the request now stays for the next look, which has a way for it.
+//! 12. Vehicle search (title+0x4bebb60). A vehicle without the component that is looked at is not wanted.
+//! 13. Parts of an entity (title+0x69af23, +0x44f41a4). Without the component the answers are "inactive" and "no".
+//! 14. Loaded model (title+0x4e685c1). For "no model" an entry 16 GB past the table was read. The answer is "no".
+//! 15. Visible objects (+0x25e6310 for one, +0x4f2aad0 for a batch). Neither looks for the end of the 47,500 records,
+//!    behind which lies the list's next pointer. Batch 5,501 looks for a place forever. What has no room is left out.
+//!
+//! Places 10 and 11 are adapted from Darner, commits 7e3f2378 and aa6a3bd0 (TrustNo1). Places 12 to 14 are from
+//! Tequila, commits d85c28a1 (BadmanMassive) and b8632e4d (PengVIn, Kelvaroq). Place 15 is from Darner (TrustNo1),
+//! after grosterr and @sanleesam, reported by @0-afk620. All GPL-3.0-or-later.
+//!
 //! Places 3 and 4 are answered in the exception handler, which only counts: [`title_stops_notice`] has a
 //! normal thread say it. The others are patched before the title runs.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, EXCEPTION_BREAKPOINT, GetLastError, SetLastError};
@@ -82,6 +105,15 @@ const ITEMS: [u8; 5] = [0xe8, 0x1b, 0xdf, 0x30, 0xff];
 const POOL_SIZE_RVA: usize = 0x50c_ef40;
 const ITEMS_ROOM: u32 = 60_000;
 
+/// The same look-up for the jobs, and for what is waited for.
+const JOBS_RVA: usize = 0x5b7_b100;
+const JOBS: [u8; 5] = [0xe8, 0x3b, 0x3e, 0x55, 0xff];
+const JOBS_MOST: u32 = 2_000;
+const WAITED_RVA: usize = 0x5b7_b080;
+const WAITED: [u8; 5] = [0xe8, 0xbb, 0x3e, 0x55, 0xff];
+/// A handle keeps 17 bits for the place, and the highest values mark an empty list.
+const WAITED_MOST: u32 = 0x1_0000;
+
 /// The function's address, and its bytes from the mask to the exchange: `mov edx,-2; rol edx,cl;
 /// movsxd rdx,edx; and rdx,rax`.
 const TAKES: [usize; 2] = [0x55d_43a0, 0xad_5db0];
@@ -91,6 +123,72 @@ const MASK: [u8; 13] = [0xba, 0xfe, 0xff, 0xff, 0xff, 0xd3, 0xc2, 0x48, 0x63, 0x
 const MASK_NEW: [u8; 13] = [0x73, 0x04, 0xf3, 0x90, 0xeb, 0xee, 0x48, 0x89, 0xc2, 0x48, 0x0f, 0xb3, 0xca];
 const TZCNT: [u8; 5] = [0xf3, 0x48, 0x0f, 0xbc, 0xc8];
 
+/// `mov edx,<bytes>; mov word ptr [rsi+0x16],<places>; cmp rcx,<bytes+0x90>; mov dword ptr [rsi+8],<places twice>`.
+/// A place has 0xa8 bytes, and the third clears each one from +0x90 on.
+const CALLS: [(usize, &[u8], &[u8]); 4] = [
+    (0x266_95e2, &[0xba, 0x00, 0x50, 0x01, 0x00], &[0xba, 0x00, 0x00, 0x54, 0x00]),
+    (0x266_9601, &[0x66, 0xc7, 0x46, 0x16, 0x00, 0x02], &[0x66, 0xc7, 0x46, 0x16, 0x00, 0x80]),
+    (0x266_962f, &[0x48, 0x81, 0xf9, 0x90, 0x50, 0x01, 0x00], &[0x48, 0x81, 0xf9, 0x90, 0x00, 0x54, 0x00]),
+    (0x266_9648, &[0xc7, 0x46, 0x08, 0x00, 0x02, 0x00, 0x02], &[0xc7, 0x46, 0x08, 0x00, 0x80, 0x00, 0x80]),
+];
+
+/// `mov eax,[rsi+4]; dec eax; mov [rsi+4],eax; jmp <loop's test>` becomes
+/// `dec dword [rsi+4]; mov eax,[rsi+4]; jnz <next queue>`, and falls into the function's end.
+const QUEUES_RVA: usize = 0x53f_eb7b;
+const QUEUES: [u8; 10] = [0x8b, 0x46, 0x04, 0xff, 0xc8, 0x89, 0x46, 0x04, 0xeb, 0xaf];
+const QUEUES_NEW: [u8; 10] = [0xff, 0x4e, 0x04, 0x8b, 0x46, 0x04, 0x75, 0xb1, 0x66, 0x90];
+
+/// `mov rax,[rdi+0x10]; mov r12,<mask>; cmp byte [rax+0x28],0; js <end>`. The mask is made from rbp, which
+/// holds 1 << 32 on every way in. That gives the room for the test of the object.
+const REQUEST_RVA: usize = 0x1ec_8c2f;
+const REQUEST: [u8; 24] = [
+    0x48, 0x8b, 0x47, 0x10, 0x49, 0xbc, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0x80, 0x78, 0x28, 0,
+    0x0f, 0x88, 0x0c, 0x01, 0, 0,
+];
+const REQUEST_NEW: [u8; 24] = [
+    0x48, 0x8b, 0x47, 0x10, 0x4c, 0x6b, 0xe5, 0xff, 0x48, 0xff, 0xc8, 0x78, 0x04, 0x80, 0x78, 0x29, 0,
+    0x0f, 0x88, 0x0d, 0x01, 0, 0, 0x90,
+];
+
+/// `mov rax,[rax+0x650]`. The stub leaves for the search's own "not wanted" when either pointer is null.
+const VEHICLE_RVA: usize = 0x4be_bb60;
+const VEHICLE: [u8; 7] = [0x48, 0x8b, 0x80, 0x50, 0x06, 0, 0];
+const VEHICLE_STUB: [u8; 24] = [
+    0x48, 0x85, 0xc0, 0x74, 0x0d, 0x48, 0x8b, 0x80, 0x50, 0x06, 0, 0, 0x48, 0x85, 0xc0, 0x74, 0x01, 0xc3,
+    0x48, 0x83, 0x04, 0x24, 0x4c, 0xc3,
+];
+
+/// `test byte [rax+0x20],1; sete al`.
+const ACTIVE_RVA: usize = 0x69_af23;
+const ACTIVE: [u8; 7] = [0xf6, 0x40, 0x20, 0x01, 0x0f, 0x94, 0xc0];
+const ACTIVE_STUB: [u8; 13] = [0x48, 0x85, 0xc0, 0x74, 0x04, 0xf6, 0x40, 0x20, 0x01, 0x0f, 0x94, 0xc0, 0xc3];
+/// `mov al,[rax+0xe5d]; and al,0x40; shr al,6`.
+const WRITHES_RVA: usize = 0x44f_41a4;
+const WRITHES: [u8; 11] = [0x8a, 0x80, 0x5d, 0x0e, 0, 0, 0x24, 0x40, 0xc0, 0xe8, 0x06];
+const WRITHES_STUB: [u8; 17] =
+    [0x48, 0x85, 0xc0, 0x74, 0x06, 0x8a, 0x80, 0x5d, 0x0e, 0, 0, 0x24, 0x40, 0xc0, 0xe8, 0x06, 0xc3];
+
+/// `mov eax,0xffffffff; jmp <read the table>` becomes `xor eax,eax; jmp <end>`.
+const MODEL_RVA: usize = 0x4e6_85c1;
+const MODEL: [u8; 7] = [0xb8, 0xff, 0xff, 0xff, 0xff, 0xeb, 0xae];
+const MODEL_NEW: [u8; 7] = [0x31, 0xc0, 0xeb, 0xd0, 0xcc, 0xcc, 0xcc];
+
+/// Adds one record for an object: `push rsi; push rdi; push rbx; mov eax,0x20`. Both callers ignore the result.
+const SHOW_RVA: usize = 0x25e_6310;
+const SHOW: [u8; 8] = [0x56, 0x57, 0x53, 0xb8, 0x20, 0, 0, 0];
+/// Adds the records of one job: `push rsi; push rdi; push rbx; sub rsp,0x20`. The caller does not look at them again.
+const SHOW_BATCH_RVA: usize = 0x4f2_aad0;
+const SHOW_BATCH: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20];
+/// The records of 32 bytes, up to the pointer to the next one.
+const RECORDS: usize = 0x940_bff0;
+const RECORDS_NEXT: usize = 0x957_f170;
+const RECORDS_MOST: usize = 47_500;
+/// The count of batches, behind their 5,500 places.
+const BATCHES_USED: usize = 0x940_bfe0;
+const BATCHES_MOST: usize = 5_500;
+/// In the settings that a job names first: the address of the next pointer it adds to.
+const NEXT_AT: usize = 0x2_8578;
+
 static PLACED_FULL: AtomicU64 = AtomicU64::new(0);
 static POOL_SIZE: AtomicUsize = AtomicUsize::new(0);
 /// The mapped image, or 0 while that answer is off.
@@ -99,14 +197,18 @@ static LIST_BASE: AtomicUsize = AtomicUsize::new(0);
 static WAITS: AtomicU64 = AtomicU64::new(0);
 static WAITED_MS: AtomicU64 = AtomicU64::new(0);
 static LISTS: AtomicU64 = AtomicU64::new(0);
+static SHOWS: AtomicUsize = AtomicUsize::new(0);
+static SHOWS_BATCH: AtomicUsize = AtomicUsize::new(0);
+static VISIBLE_BASE: AtomicUsize = AtomicUsize::new(0);
+static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 
-/// Which of the seven are in place, in the order above.
+/// Which of the fifteen are in place, in the order above.
 ///
 /// # Safety
 /// `base` is the mapped image with the original hash `hash`, and no title code runs yet.
-pub unsafe fn enable_title_stops(hash: &str, base: usize, script_lists: bool) -> [bool; 7] {
+pub unsafe fn enable_title_stops(hash: &str, base: usize, script_lists: bool) -> [bool; 15] {
     if hash != TITLE_HASH || base == 0 {
-        return [false; 7];
+        return [false; 15];
     }
     // SAFETY: as this function's contract. Both keep whole instructions.
     let patched = |rva, old: &[u8], new: &[u8]| unsafe { crate::detour::patch(base + rva, old, new) }.is_ok();
@@ -117,16 +219,39 @@ pub unsafe fn enable_title_stops(hash: &str, base: usize, script_lists: bool) ->
     ROOM_BASE.store(if room { base } else { 0 }, Ordering::Relaxed);
     LIST_BASE.store(if list { base } else { 0 }, Ordering::Relaxed);
     // SAFETY: as above. The stub ends the function in place of the break, and the hook has the look-up's type.
-    let (placed, items) = unsafe {
+    let (placed, items, jobs) = unsafe {
         POOL_SIZE.store(base + POOL_SIZE_RVA, Ordering::Release);
         (
             crate::detour::call_stub(base + PLACED_RVA, &PLACED, &no_object()).is_ok(),
             crate::call_site(base + ITEMS_RVA, &ITEMS, items_room as *const () as usize).is_ok(),
+            // More jobs need more places in the second pool, so that one goes first.
+            has(base, JOBS_RVA, JOBS)
+                && crate::call_site(base + WAITED_RVA, &WAITED, waited_room as *const () as usize).is_ok()
+                && crate::call_site(base + JOBS_RVA, &JOBS, jobs_room as *const () as usize).is_ok(),
         )
     };
     let waits = TAKES.iter().all(|at| has(base, at + MASK_AT - 5, TZCNT) && has(base, at + MASK_AT, MASK))
         && TAKES.iter().all(|at| patched(at + MASK_AT, &MASK, &MASK_NEW));
-    [pool, stall, room, list, placed, items, waits]
+    // SAFETY: as above, for the comparison. A size changed in only some of the places would overrun the ring.
+    let calls = CALLS.iter().all(|&(rva, old, _)| unsafe {
+        std::slice::from_raw_parts((base + rva) as *const u8, old.len()) == old
+    }) && CALLS.iter().all(|&(rva, old, new)| patched(rva, old, new));
+    let queues = patched(QUEUES_RVA, &QUEUES, &QUEUES_NEW);
+    let request = patched(REQUEST_RVA, &REQUEST, &REQUEST_NEW);
+    // SAFETY: as above. Each stub does what it replaces and keeps every register but rax and the flags.
+    let stub = |rva, old: &[u8], stub: &[u8]| unsafe { crate::detour::call_stub(base + rva, old, stub) }.is_ok();
+    let vehicle = stub(VEHICLE_RVA, &VEHICLE, &VEHICLE_STUB);
+    let parts = stub(ACTIVE_RVA, &ACTIVE, &ACTIVE_STUB) && stub(WRITHES_RVA, &WRITHES, &WRITHES_STUB);
+    let model = patched(MODEL_RVA, &MODEL, &MODEL_NEW);
+    VISIBLE_BASE.store(base, Ordering::Release);
+    let batch = show_batch as *const () as usize;
+    // SAFETY: as above. The bytes are the whole first instructions of functions with these signatures.
+    let visible = has(base, SHOW_BATCH_RVA, SHOW_BATCH)
+        && unsafe {
+            crate::detour(base + SHOW_RVA, &SHOW, &[], show as *const () as usize, &SHOWS).is_ok()
+                && crate::detour(base + SHOW_BATCH_RVA, &SHOW_BATCH, &[], batch, &SHOWS_BATCH).is_ok()
+        };
+    [pool, stall, room, list, placed, items, waits, calls, jobs, queues, request, vehicle, parts, model, visible]
 }
 
 /// Counts, writes an empty handle to `[rsi]` and leaves as the function's own end does.
@@ -147,14 +272,103 @@ fn no_object() -> Vec<u8> {
 }
 
 extern "system" fn items_room(table: usize, buckets: u32, pool: u32, default: u32) -> u32 {
-    // SAFETY: the title's look-up, stored before the call was aimed here.
+    larger_pool(table, buckets, pool, default, |_| ITEMS_ROOM)
+}
+
+extern "system" fn jobs_room(table: usize, buckets: u32, pool: u32, default: u32) -> u32 {
+    larger_pool(table, buckets, pool, default, |size| size.saturating_mul(4).min(JOBS_MOST))
+}
+
+extern "system" fn waited_room(table: usize, buckets: u32, pool: u32, default: u32) -> u32 {
+    larger_pool(table, buckets, pool, default, |size| size.saturating_mul(4).min(WAITED_MOST))
+}
+
+/// The title's size of a pool, or `room` where that is more.
+fn larger_pool(table: usize, buckets: u32, pool: u32, default: u32, room: impl Fn(u32) -> u32) -> u32 {
+    // SAFETY: the title's look-up, stored before the calls were aimed here.
     let size: extern "system" fn(usize, u32, u32, u32) -> u32 =
         unsafe { std::mem::transmute(POOL_SIZE.load(Ordering::Acquire)) };
     match size(table, buckets, pool, default) {
         // The answer for a pool the title's data does not name.
         missing @ 0..=1 => missing,
-        size => size.max(ITEMS_ROOM),
+        size => size.max(room(size)),
     }
+}
+
+/// Places of a list for one call. They are counted before the list is read, so of several calls at once the last
+/// one to read sees all the others.
+struct Claim {
+    under_way: &'static AtomicUsize,
+    places: usize,
+}
+
+impl Claim {
+    /// Up to `wanted` places of a list with room for `most`, at least one.
+    fn take(under_way: &'static AtomicUsize, most: usize, wanted: usize, used: impl Fn() -> usize) -> Option<Self> {
+        let mut places = wanted;
+        while places != 0 {
+            let others = under_way.fetch_add(places, Ordering::SeqCst);
+            let claim = Self { under_way, places };
+            let free = most.saturating_sub(used().saturating_add(others));
+            if free >= places {
+                return Some(claim);
+            }
+            drop(claim);
+            places = free;
+        }
+        None
+    }
+
+    fn records(base: usize, wanted: usize) -> Option<Self> {
+        static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+        // SAFETY: the title's own aligned word, which it changes with locked instructions.
+        let next = unsafe { AtomicUsize::from_ptr((base + RECORDS_NEXT) as *mut usize) };
+        // A pointer from before the list counts as full.
+        Self::take(&UNDER_WAY, RECORDS_MOST, wanted, || next.load(Ordering::SeqCst).wrapping_sub(base + RECORDS) / 32)
+    }
+
+    fn batch(base: usize) -> Option<Self> {
+        static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+        // SAFETY: as in `records`.
+        let used = unsafe { AtomicU32::from_ptr((base + BATCHES_USED) as *mut u32) };
+        Self::take(&UNDER_WAY, BATCHES_MOST, 1, || used.load(Ordering::SeqCst) as usize)
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.under_way.fetch_sub(self.places, Ordering::SeqCst);
+    }
+}
+
+extern "system" fn show(object: usize) -> usize {
+    let Some(_claim) = Claim::records(VISIBLE_BASE.load(Ordering::Relaxed), 1) else {
+        LEFT_OUT.fetch_add(1, Ordering::Relaxed);
+        return 0;
+    };
+    // SAFETY: the title's function, stored before the hook went in.
+    let title: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(SHOWS.load(Ordering::Acquire)) };
+    title(object)
+}
+
+extern "system" fn show_batch(job: *const usize, batch: *mut u32) -> usize {
+    let base = VISIBLE_BASE.load(Ordering::Relaxed);
+    // SAFETY: the title's function, stored before the hook went in.
+    let title: extern "system" fn(*const usize, *mut u32) -> usize =
+        unsafe { std::mem::transmute(SHOWS_BATCH.load(Ordering::Acquire)) };
+    // SAFETY: the count of the caller's batch. With records in it, the function reads the job's words as well.
+    let found = unsafe { batch.add(1).read() };
+    if found == 0 || unsafe { ((*job + NEXT_AT) as *const usize).read() } != base + RECORDS_NEXT {
+        return title(job, batch);
+    }
+    let claims = Claim::batch(base).and_then(|place| Some((place, Claim::records(base, found as usize)?)));
+    let kept = claims.as_ref().map_or(0, |(_, records)| records.places as u32);
+    if kept < found {
+        LEFT_OUT.fetch_add((found - kept).into(), Ordering::Relaxed);
+        // SAFETY: as above. The function adds as many records as the batch says, and nothing for 0.
+        unsafe { batch.add(1).write(kept) };
+    }
+    title(job, batch)
 }
 
 fn has<const N: usize>(base: usize, rva: usize, code: [u8; N]) -> bool {
@@ -163,13 +377,13 @@ fn has<const N: usize>(base: usize, rva: usize, code: [u8; N]) -> bool {
 
 /// What a normal thread should log, if there is something new.
 pub fn title_stops_notice() -> Option<String> {
-    static SAID: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
-    let now = [&WAITS, &LISTS, &PLACED_FULL].map(|n| n.load(Ordering::Relaxed));
+    static SAID: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    let now = [&WAITS, &LISTS, &PLACED_FULL, &LEFT_OUT].map(|n| n.load(Ordering::Relaxed));
     let new = |i: usize| {
         let said = SAID[i].load(Ordering::Relaxed);
         now[i] > said && (said < 8 || now[i] >= 2 * said)
     };
-    if !(0..3).any(new) {
+    if !(0..4).any(new) {
         return None;
     }
     for (said, n) in SAID.iter().zip(now) {
@@ -178,8 +392,9 @@ pub fn title_stops_notice() -> Option<String> {
     let ms = WAITED_MS.load(Ordering::Relaxed);
     Some(format!(
         "title stops: frame memory asked for before its set-up {} times, waited {ms} ms in all; entries of a missing \
-         script list answered with 0 {} times, objects left out as all 1,500 places were taken {} times",
-        now[0], now[1], now[2]
+         script list answered with 0 {} times, objects left out as all 1,500 places were taken {} times; visible \
+         objects left out of a full list {} times",
+        now[0], now[1], now[2], now[3]
     ))
 }
 

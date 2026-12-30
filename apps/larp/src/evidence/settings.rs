@@ -227,7 +227,7 @@ impl Settings {
         // The default is f32. Recover the table's exact ratio only for that
         // default, never for an explicit f64 near a named mode.
         let scale = values.get("upscaler_mode").copied().unwrap_or_else(|| {
-            let default = dlss::default_scale(console);
+            let default = dlss::DEFAULT_SCALE;
             modes
                 .choices
                 .iter()
@@ -260,7 +260,7 @@ impl Settings {
             ("quality", quote(&quality.to_ascii_lowercase())),
             ("preset", quote("default")),
             ("profile", quote(profile)),
-            ("rr", enabled("ray_reconstruction").to_string()),
+            ("rr", values.get("ray_reconstruction").is_none_or(|&v| v != 0.0).to_string()),
             ("fg", enabled("frame_generation").to_string()),
             (
                 "frameCap",

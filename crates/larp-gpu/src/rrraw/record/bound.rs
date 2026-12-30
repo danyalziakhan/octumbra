@@ -52,34 +52,40 @@ const OUTPUTS_OF: [u64; 25] = [
     0xa7ea_75e2_653e_54d1,
 ];
 /// How the light of the probes comes about. Only in a light recording.
-const PROBES: [u64; 6] = [
-    // The rays asked for, of which one of the two runs, and how many frames of old light a probe may use.
-    0xcb6a_dcc6_da26_13ff,
-    0xaff1_2364_7773_4c5c,
+const PROBES: [u64; 4] = [
+    // How many frames of old light a probe may use.
     0x51b2_cf55_e244_b3f5,
     // What the rays brought, put into the probes. Then the filter with the history, then the form that `GATHER` reads.
-    0x6bb4_93a3_9685_ddcc,
+    INJECT,
     0x8cb2_7ccf_2d50_c606,
     0x17e7_3620_4a05_a105,
 ];
+/// The one of [`PROBES`] that reads the ray hits, about 7 MB.
+const INJECT: u64 = 0x6bb4_93a3_9685_ddcc;
+/// The finished lamp shadows, 14 MB a frame. A light recording takes them in every fourth frame.
+const LAMPS: u64 = 0xb1eb_5db3_61c1_0621;
+/// The ray hits are saved for these first ones and for the one 32 frames behind, where the title's rays repeat.
+const HIT_FRAMES: u32 = 4;
+const HITS_AGAIN: u32 = HIT_FRAMES - 1 + 32;
 /// Occlusion with its main direction, which `GATHER` reads.
 const OCCLUSION: u64 = OUTPUTS_OF[0];
 /// The table with what belongs to a program alone. The other one is shared by all and holds the scene.
 const OWN_TABLE: u8 = 1;
-/// Places in [`HISTORY`]'s own table: the new light and the finished light.
-const LIGHT_OF_HISTORY: [u32; 2] = [120, 184];
-/// Its constants, the normals, the kind of surface, the limit of the history, and the frames kept.
-const SURFACE_OF_HISTORY: [u32; 7] = [0, 16, 48, 56, 136, 216, 224];
+/// Places in [`HISTORY`]'s own table: new and finished bounced light, new and finished reflections, the frames kept.
+const LIGHT_OF_HISTORY: [u32; 5] = [120, 184, 88, 192, 136];
+/// Its constants, the normals, the kind of surface, and the limit of the history.
+const SURFACE_OF_HISTORY: [u32; 6] = [0, 16, 48, 56, 216, 224];
 const PROGRAMS: usize = 2 + OUTPUTS_OF.len() + PROBES.len();
 /// A view may run a program too, such as a mirror.
 const MOST_IN_A_FRAME: u32 = 2;
 /// For all files of a press together. A light recording has more pictures beside them.
 const MOST_OF_A_PRESS: u64 = 1300 << 20;
-const MOST_OF_A_LIGHT_PRESS: u64 = 900 << 20;
+const MOST_OF_A_LIGHT_PRESS: u64 = 1200 << 20;
 /// More of one buffer is left out.
 const MOST_OF_A_BUFFER: u64 = 16 << 20;
 /// Larger entries of [`PROBES`] are left out. A probe has 64 directions, so theirs are smaller than a picture.
 const MOST_FOR_PROBES: u64 = 3 << 20;
+const MOST_FOR_INJECT: u64 = 8 << 20;
 const PLACED: u64 = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT as u64;
 
 static RECORDING: AtomicBool = AtomicBool::new(false);
@@ -136,7 +142,10 @@ fn chosen(press: Press, program: u64, number: u32) -> bool {
         _ if press != Press::Light => !PROBES.contains(&program),
         GATHER => true,
         HISTORY => first || number.is_multiple_of(LATER_STEP),
-        _ => first && (program == OCCLUSION || PROBES.contains(&program)),
+        LAMPS => number.is_multiple_of(LATER_STEP),
+        OCCLUSION => first,
+        INJECT => number < HIT_FRAMES || number == HITS_AGAIN,
+        _ => PROBES.contains(&program),
     }
 }
 
@@ -150,7 +159,9 @@ fn wanted(press: Press, program: u64, number: u32, entry: &Entry) -> bool {
             own && (surface || LIGHT_OF_HISTORY.contains(&entry.dwords))
         }
         GATHER => constant_range(&entry.view).is_some(),
-        _ if PROBES.contains(&program) => own || constant_range(&entry.view).is_some(),
+        // The scene is 5 MB and hardly changes. The buffers of the others are small, so they follow every frame.
+        INJECT => own || number < HIT_FRAMES,
+        _ if PROBES.contains(&program) => constant_range(&entry.view).is_some() || own && number < FIRST_FRAMES,
         _ => entry.kind != "srv",
     }
 }
@@ -189,7 +200,7 @@ pub(crate) struct Entry {
     pub view: View,
 }
 
-enum Source {
+pub(super) enum Source {
     Texture { texture: ID3D12Resource, layout: u32, footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT },
     Buffer { buffer: ID3D12Resource, offset: u64 },
     /// Already read, for constants the processor wrote.
@@ -340,7 +351,7 @@ impl Plan {
 
 /// The card's own copy of a buffer, and how much of it lies behind `address`. Constants the processor
 /// wrote reach the card another way, so they are read from memory.
-fn on_card(view: &View, address: u64, bytes: u64) -> Option<(Source, u64)> {
+pub(super) fn on_card(view: &View, address: u64, bytes: u64) -> Option<(Source, u64)> {
     let copy = match view {
         View::Constant(..) => {
             let (from, to) = (address as usize, (address + bytes) as usize);
@@ -353,7 +364,7 @@ fn on_card(view: &View, address: u64, bytes: u64) -> Option<(Source, u64)> {
     Some((Source::Buffer { buffer: copy.buffer.clone(), offset: copy.offset_in(address)? }, copy.left(address)))
 }
 
-fn from_memory(address: u64, bytes: u64) -> Option<Vec<u8>> {
+pub(super) fn from_memory(address: u64, bytes: u64) -> Option<Vec<u8>> {
     if crate::regions::touches_taken(address as usize, bytes as usize) {
         return None;
     }
@@ -406,7 +417,11 @@ pub(crate) fn save(list: &HostList, program: u64, entries: impl Iterator<Item = 
         return;
     }
     let file = INTO.lock().unwrap_or_else(|e| e.into_inner()).join(format!("light-{program:016x}-{frame}-{place}.bin"));
-    let mut plan = Plan::new(if PROBES.contains(&program) { MOST_FOR_PROBES } else { u64::MAX });
+    let mut plan = Plan::new(match program {
+        INJECT => MOST_FOR_INJECT,
+        _ if PROBES.contains(&program) => MOST_FOR_PROBES,
+        _ => u64::MAX,
+    });
     let most = if press == Press::Light { MOST_OF_A_LIGHT_PRESS } else { MOST_OF_A_PRESS };
     let _ = writeln!(plan.text, "program {program:016x} frame {frame} place {place}");
     // SAFETY: an open list.
@@ -461,16 +476,26 @@ mod tests {
     }
 
     #[test]
-    fn a_light_recording_follows_the_probes_to_the_end_and_leaves_shadows_out() {
+    fn a_light_recording_follows_the_probes_reflections_and_lamps_to_the_end() {
         let numbers = |program| (0..64).filter(|&number| chosen(Press::Light, program, number)).count();
-        assert_eq!([GATHER, HISTORY, OCCLUSION, PROBES[0], PROBES[5]].map(numbers), [64, 26, 14, 14, 14]);
+        assert_eq!([GATHER, HISTORY, OCCLUSION, INJECT, LAMPS].map(numbers), [64, 22, 8, 5, 16]);
+        assert!(chosen(Press::Light, INJECT, 3) && chosen(Press::Light, INJECT, 35) && !chosen(Press::Light, INJECT, 4));
+        assert_eq!([PROBES[0], PROBES[2], PROBES[3]].map(numbers), [64; 3]);
         assert_eq!(numbers(0x191e_caed_66ee_a3b1), 0);
         let of_history = |number, slot, dwords| wanted(Press::Light, HISTORY, number, &entry("srv", slot, dwords));
         // The first one has the depth from the shared table, the later ones only the light.
         assert_eq!([0, 1, 16].map(|number| of_history(number, 0, 688)), [true, false, false]);
         assert_eq!([0, 1, 16].map(|number| of_history(number, OWN_TABLE, 16)), [true, true, false]);
-        assert_eq!([0, 1, 16].map(|number| of_history(number, OWN_TABLE, 120)), [true; 3]);
+        for place in LIGHT_OF_HISTORY {
+            assert_eq!([0, 1, 16].map(|number| of_history(number, OWN_TABLE, place)), [true; 3]);
+        }
         assert!(!of_history(1, 0, 184));
+        // Behind the first frames the small buffers go on, without the pictures of the probes.
+        let buffer = Entry { view: View::Constant(4096, 64), ..entry("srv", OWN_TABLE, 16) };
+        let texture = entry("srv", OWN_TABLE, 48);
+        let of_filter = |number, entry| wanted(Press::Light, PROBES[2], number, entry);
+        assert_eq!([7, 8, 63].map(|number| of_filter(number, &buffer)), [true; 3]);
+        assert_eq!([7, 8, 63].map(|number| of_filter(number, &texture)), [true, false, false]);
     }
 
     #[test]

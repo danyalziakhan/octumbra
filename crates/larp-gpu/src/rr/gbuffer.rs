@@ -26,6 +26,27 @@ pub(crate) struct Bound {
     pub frame: u64,
     pub slots: SmallVec<[usize; 8]>,
     pub size: [u32; 2],
+    depth: Depth,
+}
+
+/// The depth texture of a pass, which tells the title's views apart. A mirror has the size and the
+/// formats of the main view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Depth {
+    resource: usize,
+    /// Another texture of the title may name the same memory.
+    memory: u64,
+}
+
+impl Depth {
+    /// `resource`: a live texture of the title, or 0.
+    pub(crate) fn of(resource: usize) -> Self {
+        Self { resource, memory: crate::resource::memory_of(resource as crate::object::This) }
+    }
+
+    fn same_memory(self, other: Self) -> bool {
+        self.memory != 0 && self.memory == other.memory
+    }
 }
 
 const MAX_CACHED_SIZES: usize = 8;
@@ -36,15 +57,22 @@ struct SizeCache {
 }
 
 impl SizeCache {
+    /// Lists can be recorded out of order, so an older frame never takes a newer one's place.
+    // After Vodka Continued, commit cb8eccc3 (GPL-3.0-or-later).
     fn record(&mut self, bound: Bound) {
-        if let Some(existing) = self.entries.iter_mut().find(|e| e.size == bound.size) {
-            *existing = bound;
-            return;
-        }
-        if self.entries.len() >= MAX_CACHED_SIZES
+        // The last one stays last: it wins among those of one frame.
+        if let Some(index) = self.entries.iter().position(|e| e.size == bound.size && e.depth == bound.depth) {
+            if bound.frame < self.entries[index].frame {
+                return;
+            }
+            self.entries.remove(index);
+        } else if self.entries.len() >= MAX_CACHED_SIZES
             && let Some((oldest, _)) = self.entries.iter().enumerate().min_by_key(|(_, e)| e.frame)
         {
-            self.entries.swap_remove(oldest);
+            if bound.frame < self.entries[oldest].frame {
+                return;
+            }
+            self.entries.remove(oldest);
         }
         self.entries.push(bound);
     }
@@ -61,8 +89,25 @@ impl SizeCache {
         newest
     }
 
-    fn latest_for(&self, render: [u32; 2]) -> Option<Bound> {
-        self.entries.iter().find(|b| b.size == render).cloned()
+    /// The newest pass at `render` that drew into `depth`. Without one no older than `limit` frames
+    /// behind the newest of all, that newest one.
+    fn latest_for(&self, render: [u32; 2], depth: Depth, limit: u64) -> Option<Bound> {
+        let newest = |fits: &dyn Fn(&Bound) -> bool| {
+            self.entries.iter().filter(|b| b.size == render && fits(b)).max_by_key(|b| b.frame)
+        };
+        let any = newest(&|_| true)?;
+        let fresh = |b: &Bound| b.frame.saturating_add(limit) >= any.frame;
+        let own = newest(&|b| fresh(b) && b.depth.resource != 0 && b.depth.resource == depth.resource)
+            .or_else(|| newest(&|b| fresh(b) && b.depth.same_memory(depth)));
+        Some(own.unwrap_or(any).clone())
+    }
+
+    /// Passes at `render` of the newest frame there, and whether one of them drew into `depth`.
+    fn views(&self, render: [u32; 2], depth: Depth) -> (usize, bool) {
+        let at = || self.entries.iter().filter(|b| b.size == render);
+        let newest = at().map(|b| b.frame).max().unwrap_or_default();
+        let own = |b: &Bound| b.depth.resource == depth.resource || b.depth.same_memory(depth);
+        (at().filter(|b| b.frame == newest).count(), at().any(own))
     }
 
     fn latest(&self) -> Option<Bound> {
@@ -91,8 +136,17 @@ pub(crate) fn latest() -> Option<Bound> {
     LATEST.lock().unwrap_or_else(|e| e.into_inner()).latest()
 }
 
-pub(crate) fn latest_for(render: [u32; 2]) -> Option<Bound> {
-    LATEST.lock().unwrap_or_else(|e| e.into_inner()).latest_for(render)
+/// The title's pass of the view whose depth is `depth`.
+pub(crate) fn latest_for(render: [u32; 2], depth: Depth) -> Option<Bound> {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let cache = LATEST.lock().unwrap_or_else(|e| e.into_inner());
+    let found = cache.latest_for(render, depth, super::fresh_frames());
+    if !SAID.load(Relaxed) && let (views @ 2.., by_depth) = cache.views(render, depth) {
+        drop(cache);
+        SAID.store(true, Relaxed);
+        tracing::info!(views, by_depth, "Ray Reconstruction: several views of the render size, told apart by their depth");
+    }
+    found
 }
 
 pub(crate) fn pass_key(formats: &[u32]) -> String {
@@ -331,6 +385,7 @@ pub(crate) fn bound(slots: &[(usize, u32)], depth_resource: usize, depth_format:
             frame,
             slots: resolved.iter().map(|s| s.resource).collect(),
             size,
+            depth: Depth::of(depth_resource),
         });
     }
     if let (Some(frames), Some(key)) = (want_probe, &key) {
@@ -427,11 +482,11 @@ mod tests {
         let mut cache = SizeCache::default();
         let main = [1920, 1080];
         let aux = [1280, 720];
-        cache.record(Bound { frame: 12, slots: smallvec::smallvec![1], size: main });
-        cache.record(Bound { frame: 13, slots: smallvec::smallvec![2], size: aux });
+        cache.record(Bound { frame: 12, slots: smallvec::smallvec![1], size: main, depth: Depth::default() });
+        cache.record(Bound { frame: 13, slots: smallvec::smallvec![2], size: aux, depth: Depth::default() });
         cache.reset(Some(13));
-        assert!(cache.latest_for(main).is_none());
-        assert_eq!(cache.latest_for(aux).unwrap().frame, 13);
+        assert!(cache.latest_for(main, Depth::default(), 4).is_none());
+        assert_eq!(cache.latest_for(aux, Depth::default(), 4).unwrap().frame, 13);
         cache.reset(None);
         assert!(cache.latest().is_none());
     }
@@ -441,12 +496,12 @@ mod tests {
         let mut cache = SizeCache::default();
         assert_eq!(cache.camera_cut(10, 4), None);
         for (frame, width) in [(11, 900), (12, 1920), (12, 1280)] {
-            cache.record(Bound { frame, size: [width, 720], slots: smallvec::smallvec![1] });
+            cache.record(Bound { frame, size: [width, 720], slots: smallvec::smallvec![1], depth: Depth::default() });
         }
         assert_eq!(cache.camera_cut(13, 4), Some(12));
-        assert!(cache.latest_for([900, 720]).is_none());
-        assert!(cache.latest_for([1920, 720]).is_some());
-        assert!(cache.latest_for([1280, 720]).is_some());
+        assert!(cache.latest_for([900, 720], Depth::default(), 4).is_none());
+        assert!(cache.latest_for([1920, 720], Depth::default(), 4).is_some());
+        assert!(cache.latest_for([1280, 720], Depth::default(), 4).is_some());
         assert_eq!(cache.camera_cut(16, 4), Some(12));
         assert_eq!(cache.camera_cut(17, 4), None);
         assert!(cache.latest().is_none());
@@ -455,35 +510,108 @@ mod tests {
     #[test]
     fn auxiliary_pass_does_not_overwrite_main_render_size() {
         let mut cache = SizeCache::default();
-        cache.record(Bound { frame: 100, slots: smallvec::smallvec![1, 2, 3], size: [2560, 1440] });
-        cache.record(Bound { frame: 100, slots: smallvec::smallvec![9, 8, 7], size: [1024, 1024] });
-        let main = cache.latest_for([2560, 1440]).expect("main render size must stay cached");
+        cache.record(Bound { frame: 100, slots: smallvec::smallvec![1, 2, 3], size: [2560, 1440], depth: Depth::default() });
+        cache.record(Bound { frame: 100, slots: smallvec::smallvec![9, 8, 7], size: [1024, 1024], depth: Depth::default() });
+        let main = cache.latest_for([2560, 1440], Depth::default(), 4).expect("main render size must stay cached");
         assert_eq!(main.slots.as_slice(), &[1, 2, 3]);
         assert_eq!(main.frame, 100);
         assert!(!main.slots.spilled());
     }
 
+    const MAIN: Depth = Depth { resource: 0x1000, memory: 0xa000 };
+    const MIRROR: Depth = Depth { resource: 0x2000, memory: 0xb000 };
+
+    fn pass(frame: u64, slot: usize, depth: Depth) -> Bound {
+        Bound { frame, slots: smallvec::smallvec![slot], size: [1472, 832], depth }
+    }
+
+    fn chosen(cache: &SizeCache, depth: Depth) -> usize {
+        cache.latest_for([1472, 832], depth, 4).unwrap().slots[0]
+    }
+
+    #[test]
+    fn a_mirror_of_the_same_size_never_replaces_the_main_view_whatever_the_order() {
+        for order in [[1, 2], [2, 1]] {
+            let mut cache = SizeCache::default();
+            for frame in 100..103 {
+                for slot in order {
+                    cache.record(pass(frame, slot, if slot == 1 { MAIN } else { MIRROR }));
+                }
+            }
+            assert_eq!(chosen(&cache, MAIN), 1);
+            assert_eq!(cache.entries.len(), 2);
+            assert_eq!(cache.views([1472, 832], MAIN), (2, true));
+        }
+    }
+
+    #[test]
+    fn a_mirror_recorded_a_frame_ahead_does_not_win() {
+        let mut cache = SizeCache::default();
+        cache.record(pass(100, 1, MAIN));
+        cache.record(pass(101, 2, MIRROR));
+        assert_eq!(chosen(&cache, MAIN), 1);
+    }
+
+    #[test]
+    fn another_texture_over_the_same_depth_memory_finds_its_view() {
+        let mut cache = SizeCache::default();
+        cache.record(pass(100, 1, MAIN));
+        cache.record(pass(100, 2, MIRROR));
+        assert_eq!(chosen(&cache, Depth { resource: 0x3000, ..MAIN }), 1);
+    }
+
+    #[test]
+    fn an_unknown_or_a_long_unused_depth_leaves_the_last_pass() {
+        let mut cache = SizeCache::default();
+        cache.record(pass(100, 1, MAIN));
+        cache.record(pass(100, 2, MIRROR));
+        assert_eq!(chosen(&cache, Depth { resource: 0x3000, memory: 0xc000 }), 2);
+        assert_eq!(chosen(&cache, Depth::default()), 2);
+        cache.record(pass(105, 2, MIRROR));
+        assert_eq!(chosen(&cache, MAIN), 2);
+    }
+
     #[test]
     fn latest_for_returns_none_when_only_other_size_exists() {
         let mut cache = SizeCache::default();
-        cache.record(Bound { frame: 100, slots: smallvec::smallvec![9, 8, 7], size: [1024, 1024] });
-        assert!(cache.latest_for([2560, 1440]).is_none());
+        cache.record(Bound { frame: 100, slots: smallvec::smallvec![9, 8, 7], size: [1024, 1024], depth: Depth::default() });
+        assert!(cache.latest_for([2560, 1440], Depth::default(), 4).is_none());
         assert_eq!(cache.latest().map(|b| b.size), Some([1024, 1024]));
+    }
+
+    #[test]
+    fn a_late_older_frame_neither_replaces_a_newer_one_nor_evicts_it() {
+        let mut cache = SizeCache::default();
+        let bound = |frame, width, id| {
+            Bound { frame, size: [width, 720], slots: smallvec::smallvec![id], depth: Depth::default() }
+        };
+        cache.record(bound(101, 1280, 1));
+        cache.record(bound(101, 1280, 2));
+        cache.record(bound(100, 1280, 3));
+        assert_eq!(cache.latest_for([1280, 720], Depth::default(), 4).unwrap().slots.as_slice(), &[2]);
+        for i in 1..MAX_CACHED_SIZES {
+            cache.record(bound(102, 1280 + i as u32, i));
+        }
+        cache.record(bound(100, 960, 4));
+        assert!(cache.latest_for([960, 720], Depth::default(), 4).is_none());
+        cache.record(bound(103, 960, 5));
+        assert!(cache.latest_for([1280, 720], Depth::default(), 4).is_none());
+        assert_eq!(cache.latest_for([960, 720], Depth::default(), 4).unwrap().frame, 103);
     }
 
     #[test]
     fn same_size_new_frame_overwrites_old_frame_and_evicts_oldest_over_cap() {
         let mut cache = SizeCache::default();
-        cache.record(Bound { frame: 10, slots: smallvec::smallvec![1], size: [2560, 1440] });
-        cache.record(Bound { frame: 11, slots: smallvec::smallvec![2], size: [2560, 1440] });
-        let updated = cache.latest_for([2560, 1440]).unwrap();
+        cache.record(Bound { frame: 10, slots: smallvec::smallvec![1], size: [2560, 1440], depth: Depth::default() });
+        cache.record(Bound { frame: 11, slots: smallvec::smallvec![2], size: [2560, 1440], depth: Depth::default() });
+        let updated = cache.latest_for([2560, 1440], Depth::default(), 4).unwrap();
         assert_eq!(updated.frame, 11);
         assert_eq!(updated.slots.as_slice(), &[2]);
 
         for i in 1..=MAX_CACHED_SIZES {
-            cache.record(Bound { frame: 20 + i as u64, slots: smallvec::smallvec![i], size: [640 + i as u32, 480] });
+            cache.record(Bound { frame: 20 + i as u64, slots: smallvec::smallvec![i], size: [640 + i as u32, 480], depth: Depth::default() });
         }
-        assert!(cache.latest_for([2560, 1440]).is_none(), "oldest size must be evicted when cap is exceeded");
+        assert!(cache.latest_for([2560, 1440], Depth::default(), 4).is_none(), "oldest size must be evicted when cap is exceeded");
     }
 
     #[test]

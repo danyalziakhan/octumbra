@@ -2,9 +2,13 @@
 //! real values offline. Only with `LARP_RR_RAW_RECORD=<folder>`. Each press of Scroll Lock fills a folder of its own
 //! in it. [`bound`] adds what the programs for bounced light have bound.
 //! With Shift it takes two frames without those, and the textures ([`textures`]).
-//! Pause follows bounced light over 64 frames, as its slow changes do not show in eight.
+//! [`speeds`] adds how fast the title thinks its objects move.
+//! Pause follows bounced light over 64 frames, as its slow changes do not show in eight. [`trace`] adds how its
+//! programs follow each other.
 pub(crate) mod bound;
+pub mod speeds;
 mod textures;
+pub(crate) mod trace;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -18,9 +22,9 @@ use super::energy::{
 };
 use crate::host::HostList;
 
-/// Frames of a light recording that are saved with their surfaces. The camera's jitter repeats after 13 at 1472x832.
-const FIRST_FRAMES: u32 = 14;
-/// Behind those, one frame in so many.
+/// Frames of a light recording that are saved with their surfaces.
+const FIRST_FRAMES: u32 = 8;
+/// Behind those, one frame in so many. The light of the probes repeats after 32, so this has to divide 32.
 const LATER_STEP: u32 = 4;
 
 /// What a press records.
@@ -48,7 +52,8 @@ impl Press {
         }
     }
 
-    /// Whether the frame at `place` is saved with its surfaces, and whether with the finished picture.
+    /// Whether the frame at `place` is saved with its surfaces, and whether with the finished picture. A frame with
+    /// the picture alone also gets the one that Ray Reconstruction starts from, which the surfaces contain.
     fn saves(self, place: u32) -> (bool, bool) {
         let first = place < FIRST_FRAMES;
         match self {
@@ -60,8 +65,12 @@ impl Press {
     /// The files of all frames, without those of [`bound`]. Raw reflections are missing where they are off, and
     /// then nothing waits for them.
     fn files(self, energy_left: u32) -> u32 {
-        let saved = (0..self.frames()).map(|place| self.saves(place));
-        let files: u32 = saved.map(|(surfaces, picture)| 2 * u32::from(surfaces) + u32::from(picture)).sum();
+        let of_frame = |place| match self.saves(place) {
+            (true, _) => 3,
+            (false, true) => 2,
+            _ => 0,
+        };
+        let files: u32 = (0..self.frames()).map(of_frame).sum();
         let with_energy = self != Self::Light && energy_left != self.frames();
         files + if with_energy { self.frames() } else { 0 }
     }
@@ -69,6 +78,8 @@ impl Press {
 
 const SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(15);
+/// A light recording starts this long after the key, so that the camera and the exposure have settled.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 const ENERGY_WORDS: u32 = 5;
 const GUIDE_WORDS: u32 = 8;
 const MOTION_WORDS: u32 = 3;
@@ -143,8 +154,16 @@ fn record_press(folder: &Path, press: Press) {
             return tell("Nothing recorded", "The folder could not be made.".into());
         }
     };
+    if press == Press::Light {
+        tell("Recording starts in 2 seconds", "Stand still.".into());
+        std::thread::sleep(SETTLE);
+    }
     if !with_textures {
         bound::start(&into, press);
+        speeds::start();
+    }
+    if press == Press::Light {
+        trace::start();
     }
     *PRESS.lock().unwrap_or_else(|e| e.into_inner()) = (press, into.clone());
     SAVED.store(0, Relaxed);
@@ -158,16 +177,29 @@ fn record_press(folder: &Path, press: Press) {
         let [light, all] = light();
         SAVED.load(Relaxed) < press.files(ENERGY_LEFT.load(Relaxed)) || light < all
     };
-    while waits() && start.elapsed() < LONGEST {
+    let first = crate::queue::presented();
+    while (waits() || trace::on()) && start.elapsed() < LONGEST {
+        trace::follow();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let shown = crate::queue::presented() - first;
     bound::stop();
     let [light, all_light] = light();
     let (saved, all) = (SAVED.load(Relaxed), press.files(ENERGY_LEFT.swap(0, Relaxed)));
-    FRAMES_LEFT.store(0, Relaxed);
+    let left = FRAMES_LEFT.swap(0, Relaxed);
     let mut detail = format!("{} of {} files saved in folder {number}.", saved + light, all + all_light);
     if with_textures {
         detail += &textures::save(&into);
+    } else {
+        speeds::save(&into);
+    }
+    if let Some([with_probes, followed]) = trace::save(&into) {
+        detail += &format!(" Programs of {with_probes} of {followed} frames written down.");
+    }
+    if left > 0 && shown > u64::from(frames) {
+        let done = frames - left;
+        tracing::warn!(done, frames, shown, "raw reflection recorder: frames without the world, such as in a menu");
+        detail += &format!(" After frame {done} the world was not drawn, such as in a menu.");
     }
     tell(headline(saved, all), detail);
 }
@@ -343,6 +375,23 @@ void main(uint3 id : SV_DispatchThreadID) {
 }
 "#;
 
+// The same layout as `PICTURE`, from a texture that is only read.
+const INPUT: &str = r#"
+cbuffer Set : register(b0) { uint width; uint height; };
+Texture2D<float4> color : register(t0);
+RWBuffer<uint> saved : register(u0);
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    RAW_GATE
+    if (all(id.xy == 0u)) { saved[0] = width; saved[1] = height; }
+    if (id.x >= width || id.y >= height) return;
+    uint at = ((id.y + 1u) * width + id.x) * 2u;
+    uint4 h = f32tof16(color[id.xy]);
+    saved[at] = h.x | (h.y << 16); saved[at + 1u] = h.z | (h.w << 16);
+}
+"#;
+
 fn energy_pass() -> Result<&'static ComputePass, &'static str> {
     static PASS: OnceLock<Result<ComputePass, &'static str>> = OnceLock::new();
     let root = "RootConstants(num32BitConstants=12, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0, numDescriptors=2))";
@@ -367,6 +416,12 @@ fn picture_pass() -> Result<&'static ComputePass, &'static str> {
     cached_pass(&PASS, root, PACKING, PICTURE)
 }
 
+fn input_pass() -> Result<&'static ComputePass, &'static str> {
+    static PASS: OnceLock<Result<ComputePass, &'static str>> = OnceLock::new();
+    let root = "RootConstants(num32BitConstants=2, b0), DescriptorTable(SRV(t0), UAV(u0))";
+    cached_pass(&PASS, root, PACKING, INPUT)
+}
+
 /// After the energy pass, on its list, with what it read and wrote.
 pub(super) fn energy(list: &HostList, reads: &[ReadView<'_>; 6], lit: WriteView<'_>, words: &[u32; 12]) {
     let Some(frame) = Frame::take(&ENERGY_LEFT) else { return };
@@ -385,6 +440,9 @@ pub(crate) fn guides(
     pre_exposure: f32,
 ) {
     if !frame.surfaces {
+        if frame.picture {
+            input(frame, list, extent, color);
+        }
         return;
     }
     let optional = |texture: Option<_>| {
@@ -393,6 +451,11 @@ pub(crate) fn guides(
     let reads = [typed_view(color), typed_view(albedo), typed_view(specular), typed_view(normals), optional(hit), optional(bias)];
     let words = [extent[0], extent[1], jitter[0].to_bits(), jitter[1].to_bits(), pre_exposure.to_bits()];
     save(guides_pass(), frame.file("guides"), list, extent, GUIDE_WORDS, &reads, None, &words);
+}
+
+/// The picture that Ray Reconstruction starts from, without the surfaces.
+fn input(frame: &Frame, list: &HostList, extent: [u32; 2], color: &ID3D12Resource) {
+    save(input_pass(), frame.file("input"), list, extent, PICTURE_WORDS, &[typed_view(color)], None, &extent);
 }
 
 fn typed(format: DXGI_FORMAT) -> DXGI_FORMAT {
@@ -534,13 +597,15 @@ mod tests {
     }
 
     #[test]
-    fn a_light_recording_holds_one_round_of_the_jitter_and_then_every_fourth_picture() {
+    fn a_light_recording_holds_eight_whole_frames_and_then_every_fourth_picture() {
         let saved: Vec<_> = (0..Press::Light.frames()).map(|place| Press::Light.saves(place)).collect();
-        assert!(saved[..14].iter().all(|&saves| saves == (true, true)));
-        let later: Vec<_> = (14..64).filter(|&place| saved[place].1).collect();
-        assert_eq!(later, (16..64).step_by(4).collect::<Vec<_>>());
-        assert!(saved[14..].iter().all(|&(surfaces, _)| !surfaces));
-        assert_eq!(Press::Light.files(0), 2 * 14 + 14 + 12);
+        assert!(saved[..8].iter().all(|&saves| saves == (true, true)));
+        let later: Vec<_> = (8..64).filter(|&place| saved[place].1).collect();
+        assert_eq!(later, (8..64).step_by(4).collect::<Vec<_>>());
+        assert!(saved[8..].iter().all(|&(surfaces, _)| !surfaces));
+        // Guides, motion and picture of the first ones, then the picture before and after Ray Reconstruction.
+        assert_eq!(Press::Light.files(0), 3 * 8 + 2 * 14);
+        assert_eq!(32 % LATER_STEP, 0);
     }
 
     #[test]
@@ -569,6 +634,7 @@ mod tests {
             extent, DXGI_FORMAT_R16G16B16A16_FLOAT, 8, &halves,
             windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true,
         );
+        let before = fixture.texture(extent, DXGI_FORMAT_R16G16B16A16_FLOAT, 8, &halves, GUIDES_READ, false);
         fixture.run();
         let folder = std::env::temp_dir().join(format!("larp-rr-record-card-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -577,6 +643,7 @@ mod tests {
         let list = host.new_list().unwrap();
         super::motion(&frame, &list, extent, [&motion, &depth], [[2.0, 3.0], [0.25, -0.25]], true, [Some(matrix(100.0)), Some(matrix(200.0))]);
         super::picture(&frame, &list, extent, &shown);
+        super::input(&frame, &list, extent, &before);
         list.close();
         host.wait_for_test(&[&list]);
         list.release();
@@ -592,6 +659,7 @@ mod tests {
             panic!("{name} was not written");
         };
         let (motion, picture) = (words("motion"), words("picture"));
+        assert_eq!(words("input"), picture);
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(motion.len() as u32, (pixels + extent[0]) * MOTION_WORDS);
         assert_eq!(motion[..2], extent);

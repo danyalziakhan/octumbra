@@ -268,7 +268,7 @@ impl Model {
                 (a > 0.0 && b >= a).then_some([a, b])
             })
         };
-        let [a, b] = scale.unwrap_or(self.scales[if x { "performance" } else { "quality" }]);
+        let [a, b] = scale.unwrap_or(self.scales["ultra quality"]);
         let scale = a / b;
         let pixels = s
             .resolution
@@ -318,7 +318,7 @@ impl Model {
             ..Costs::default()
         };
         let extra = (delta * self.feature_rate).round().max(0.0) as i64;
-        if dlss && s.ray_reconstruction == "on" {
+        if dlss && s.ray_reconstruction != "off" {
             c.rr = self.rr[tier] + extra
                 - if s.dlss_int8 != "off" {
                     self.int8_discount

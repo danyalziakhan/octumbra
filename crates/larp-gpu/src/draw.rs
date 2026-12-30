@@ -8576,6 +8576,9 @@ impl State {
             return false;
         }
         self.targets_used(list);
+        if crate::rrraw::record::trace::draws() {
+            self.trace_program(list, p, false, crate::rrraw::record::trace::Work::Draw);
+        }
         #[cfg(feature = "diagnostics")]
         {
             use std::hash::{Hash, Hasher};
@@ -9050,7 +9053,12 @@ impl State {
             // What the shader stores through root views and raw addresses is
             // copied back into title memory afterwards.
             let writes = t.stores;
-            writes_or_replaced |= writes || t.replaced;
+            // A replacement without any writable view leaves the title's buffers as they are.
+            writes_or_replaced |= writes
+                || t.replaced
+                    && !(stage.root_uavs.is_empty()
+                        && stage.promoted_table_uavs.is_empty()
+                        && stage.promoted_uav_bundle.is_none());
             // Title memory by address: what the shader finds it by.
             let memory = if plan.memory {
                 // A shader that stores only through its views declares no copy of title memory
@@ -10525,6 +10533,9 @@ impl State {
             if crate::rrraw::record::bound::recording() {
                 self.record_bound(list, p);
             }
+            if crate::rrraw::record::trace::on() {
+                self.trace_program(list, p, true, crate::rrraw::record::trace::Work::Direct([x, y, z]));
+            }
             if crate::rrraw::armed() {
                 self.raw_dispatched(list, p);
             } else if crate::rrraw::state::watching() {
@@ -10562,6 +10573,49 @@ impl State {
             Some(bound::Entry { kind, register: used.lower_bound, slot: used.slot, dwords: used.table_offset_dwords, view })
         });
         crate::rrraw::behind_program(self.raw_title_views(true, p), || bound::save(list, program, entries));
+    }
+
+    /// Tells the probe trace what the programs of `p` have bound, with the views they pick by a root constant.
+    #[cold]
+    fn trace_program(&self, list: &HostList, p: &HostPipeline, compute: bool, work: crate::rrraw::record::trace::Work<'_>) {
+        use crate::rrraw::record::trace::{self, Entry};
+        let kind_of = |kind| match kind {
+            ResourceType::Srv => Some("srv"),
+            ResourceType::Uav => Some("uav"),
+            ResourceType::Cbv => Some("cbv"),
+            _ => None,
+        };
+        let roots = self.roots_ref(compute);
+        let named = p.stages.iter().flat_map(|stage| &stage.translated().used).filter_map(|used| {
+            let (kind, slot, dwords) = (kind_of(used.kind)?, used.slot, used.table_offset_dwords);
+            let view = match (used.root, roots.get(usize::from(slot))) {
+                (RootType::Table, _) => self.raw_title_view(compute, usize::from(slot), u64::from(dwords)),
+                (RootType::Descriptor, Some(&Root::View(address, bytes))) => {
+                    Some(View::Constant(address, u32::try_from(bytes).unwrap_or(u32::MAX)))
+                }
+                _ => None,
+            };
+            Some(Entry { kind, register: used.lower_bound, slot, dwords, view })
+        });
+        let indexed = p.stages.iter().flat_map(|stage| &stage.plan.tables).flat_map(|table| {
+            table.indexed.iter().map(|index| {
+                let constant = self.user_value(compute, index.constant_slot, RootType::Constants, index.constant_dword);
+                let dwords = index.byte_offset.wrapping_add(constant << index.shift) / 4;
+                let view = self.raw_title_view(compute, usize::from(table.slot), u64::from(dwords));
+                let kind = match view {
+                    Some(View::Unordered(..) | View::Placed(true, ..)) => "uav",
+                    Some(View::Constant(..)) => "cbv",
+                    _ => "srv",
+                };
+                Entry { kind, register: 0, slot: table.slot, dwords, view }
+            })
+        });
+        let constants = roots.iter().enumerate().filter_map(|(slot, root)| match root {
+            Root::Constants(words) => Some((slot, words.to_vec())),
+            _ => None,
+        });
+        let targets = self.targets.iter().chain([&self.depth]).filter(|_| !compute).map(|&target| target as This);
+        trace::program(list, p.raw_programs(), work, constants, named.chain(indexed), targets);
     }
 
     /// Every texture view the programs of `p` have bound, for the raw reflection passes.
@@ -16377,6 +16431,12 @@ impl State {
             inc_dispatched();
             if crate::rrraw::record::bound::recording() {
                 self.record_bound(list, p);
+            }
+            if crate::rrraw::record::trace::on() {
+                use crate::rrraw::record::trace::{Place, Work};
+                let mut reads = vec![(Place::memory(arguments, len), &args.buffer, offset)];
+                reads.extend(counter.as_ref().map(|(s, at)| (Place::memory(*at, 4), &s.buffer, s.offset(*at))));
+                self.trace_program(list, p, true, Work::Indirect { most: max, stride, reads: &reads });
             }
             if crate::rrraw::armed() {
                 match raw_gate {

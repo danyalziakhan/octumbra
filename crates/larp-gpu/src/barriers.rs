@@ -170,6 +170,7 @@ const LAYOUTS: [u32; 5] = [0x80 | 0x400 | 0x800 | 0x10, 0x80 | 0x800 | 0x40 | 0x
 const MOST_GROUPS: u32 = 256;
 const MOST_RECORDS: u32 = 1024;
 
+const GROUP_GLOBAL: u32 = 0;
 const GROUP_TEXTURE: u32 = 1;
 const GROUP_BUFFER: u32 = 2;
 
@@ -267,9 +268,11 @@ fn written_layout(layout: u32) -> bool {
 /// each). `depth_unordered`: the texture is a depth texture the title also
 /// asks unordered access for.
 fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32, u32) {
-    // (ALL names every stage: no other bit goes with it. NONE goes with no
-    // access.)
-    let with_copy = |sync: u32| if sync & SYNC_ALL != 0 || sync == SYNC_NONE { sync } else { sync | SYNC_COPY };
+    // ALL already covers copies, NONE has no access, and SPLIT must stand
+    // alone even when both halves need the same layout and access widening.
+    let with_copy = |sync: u32| {
+        if sync & SYNC_ALL != 0 || matches!(sync, SYNC_NONE | SYNC_SPLIT) { sync } else { sync | SYNC_COPY }
+    };
     let (layout, access, sync) = match layout {
         LAYOUT_DISPLAYED => (LAYOUT_COMMON, ACCESS_COMMON, SYNC_ALL),
         LAYOUT_UNORDERED_ACCESS if depth_unordered => {
@@ -2319,6 +2322,9 @@ pub(crate) fn record_batches(list: &ID3D12GraphicsCommandList7, batches: &[Batch
 /// say of each texture (`HostList::stated`). Whether an entry orders
 /// execute-indirect after it.
 pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bool {
+    if crate::rrraw::record::trace::on() {
+        crate::rrraw::record::trace::ordered(list, traced(count, groups));
+    }
     thread_local! {
         static READ: std::cell::RefCell<Read> = Default::default();
     }
@@ -2397,6 +2403,40 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
     })
 }
 
+/// The title's barriers as it passed them, for the probe trace.
+#[cold]
+fn traced(count: u32, groups: *const u8) -> Vec<crate::rrraw::record::trace::Order> {
+    use crate::rrraw::record::trace::{Order, Place};
+    if groups.is_null() || count > MOST_GROUPS {
+        return Vec::new();
+    }
+    let mut orders = Vec::new();
+    // SAFETY: the title passes `count` groups.
+    for group in unsafe { std::slice::from_raw_parts(groups.cast::<Group>(), count as usize) } {
+        if group.records.is_null() || group.count > MOST_RECORDS {
+            continue;
+        }
+        let records = group.count as usize;
+        // SAFETY: each kind of group has `count` records of its own layout.
+        unsafe {
+            match group.kind {
+                GROUP_BUFFER => orders.extend(std::slice::from_raw_parts(group.records.cast::<BufferRecord>(), records).iter().map(|b| {
+                    let place = Place::part(b.resource as crate::object::This, b.offset, b.size);
+                    Order::Of { sync: b.sync, access: b.access, layout: [0; 2], flags: 0, place }
+                })),
+                GROUP_TEXTURE => orders.extend(std::slice::from_raw_parts(group.records.cast::<TextureRecord>(), records).iter().map(|t| {
+                    let place = Place::of(t.resource as crate::object::This);
+                    Order::Of { sync: t.sync, access: t.access, layout: t.layout, flags: t.flags, place }
+                })),
+                GROUP_GLOBAL => orders.extend(std::slice::from_raw_parts(group.records.cast::<Global>(), records).iter()
+                    .map(|&Global { sync, access }| Order::Global { sync, access })),
+                _ => {}
+            }
+        }
+    }
+    orders
+}
+
 /// A legacy transition of the title's (`ResourceBarrier`) of title texture
 /// `resource` from state `before` to `after`, of one subresource or all
 /// (`u32::MAX`): the texture barrier between the layouts the specification
@@ -2420,6 +2460,10 @@ pub(crate) fn title_transition(list: &HostList, resource: usize, subresource: u3
 /// The title's wait for earlier work (pipeline sync 0x420) on `list`: a
 /// global barrier ALL / COMMON to ALL / COMMON.
 pub(crate) fn sync_wait(list: &HostList) {
+    if crate::rrraw::record::trace::on() {
+        let Global { sync, access } = FULL;
+        crate::rrraw::record::trace::ordered(list, vec![crate::rrraw::record::trace::Order::Global { sync, access }]);
+    }
     #[cfg(feature = "diagnostics")]
     crate::passes::by(stats::SITE_SYNC);
     list.note_barriers(&[FULL], &[]);
@@ -3862,6 +3906,53 @@ mod copy_source_layout_tests {
         assert_eq!(compute_texture_side(SYNC_COMPUTE_SHADING, ACCESS_COMMON, 19), (SYNC_COMPUTE_SHADING | SYNC_COPY, read, 25));
         assert_eq!(compute_global_side(SYNC_ALL, 0x30_c000), (SYNC_ALL, 0xc000));
         assert_eq!(compute_sync(D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0 as u32), 0x8000);
+    }
+
+    fn check_split_texture_widening(compute: bool) {
+        let shader = SYNC_COMPUTE_SHADING;
+        let widened = shader | SYNC_COPY;
+        for depth_unordered in [false, true] {
+            let prepare = |sync| {
+                let record = TextureRecord {
+                    sync,
+                    access: [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE],
+                    layout: [LAYOUT_UNORDERED_ACCESS, LAYOUT_GENERIC_READ],
+                    resource: 1,
+                    sub: WHOLE,
+                    flags: 0,
+                    _pad: 0,
+                };
+                let mut read = Read::default();
+                read.push_texture(0, std::ptr::null_mut(), &record, depth_unordered);
+                read.prepare_for_list(compute);
+                read.textures[0]
+            };
+            let begin = prepare([shader, SYNC_SPLIT]);
+            let end = prepare([SYNC_SPLIT, shader]);
+            let control = prepare([shader; 2]);
+            let (layout, access, before) = if depth_unordered {
+                (LAYOUT_COMMON, ACCESS_COMMON, widened)
+            } else {
+                (LAYOUT_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS, shader)
+            };
+            for t in [begin, end, control] {
+                assert_eq!(t.layout, [layout, LAYOUT_GENERIC_READ]);
+                assert_eq!(t.access, [access, ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE]);
+            }
+            assert_eq!(begin.sync, [before, SYNC_SPLIT]);
+            assert_eq!(end.sync, [SYNC_SPLIT, widened]);
+            assert_eq!(control.sync, [before, widened]);
+        }
+    }
+
+    #[test]
+    fn split_texture_widening_on_direct_lists() {
+        check_split_texture_widening(false);
+    }
+
+    #[test]
+    fn split_texture_widening_on_compute_lists() {
+        check_split_texture_widening(true);
     }
 
     #[test]

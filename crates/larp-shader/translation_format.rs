@@ -187,11 +187,11 @@ pub fn stock_source(name: &str, content: &[u8]) -> Option<Vec<u8>> {
     Some(kept)
 }
 
-/// The sources with one link taken out of a comment and a newer minimum Rust version,
-/// and the digest they had before.
+/// The sources with one link taken out of a comment, a newer minimum Rust version and a newer
+/// fast-bcpack, which the translator does not use, and the digest they had before.
 /// The code is the same, so the saved shaders stay valid.
 const SAME_CODE: [&str; 2] = [
-    "73e04a76b9ab27ebb90fea438df2eae26774ee58bdc253a51a84a71405cf7ce5",
+    "ca96fd8be84c626333ec964d680a8631ff852706ae281750d9d1ec3385b6db92",
     "50b0c247e2849ec4712d51ed10e848a0504199662cc5ace9613d046e4b164a21",
 ];
 

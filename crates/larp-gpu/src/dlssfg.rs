@@ -333,6 +333,7 @@ pub fn status() -> String {
             Some((version, shown)) => {
                 format!("Intel XeSS {version} {shown}x generates (chosen at startup){cap_note}; these entries count in a run without it.")
             }
+            None if asked() == 0 => "Intel XeSS frame generation is paused.".to_owned(),
             None => format!("Intel XeSS frame generation is on (chosen at startup){cap_note}, waiting for the upscaler's frames; these entries count in a run without it."),
         };
     }

@@ -401,7 +401,7 @@ test('save feedback follows non-default option labels and uses the name of the c
   for (const [key, value, label] of [
     ['texture_detail', '1 level down', 'Half'], ['texture_detail', '2 levels down', 'Quarter'],
     ['panel_key', 'f12', 'F12'], ['panel_key', 'pageup', 'Page Up'], ['panel_key', 'off', 'Off'],
-    ['perf_alerts', 'always', 'Always'], ['upscaler', 'off', 'Game Default (TAAU)'], ['taa', '0', 'Off'], ['taa', '1', 'On'], ['taa', '2', 'On (alternate)'], ['motion_blur', 'default', 'On'],
+    ['perf_alerts', 'always', 'Always'], ['upscaler', 'off', 'Game Default (TAAU)'], ['taa', '0', 'Off'], ['taa', '1', 'On'], ['taa', '2', 'On (alternate)'],
   ]) {
     const app = launcher(nvidia, {})
     app.saveTitleSetting(key, value)

@@ -751,7 +751,6 @@ impl Setting {
             // The title sets no cap of its own and shows a frame at every second refresh of 60 Hz.
             ("frame_rate", _) => "30",
             ("sync_interval", _) => "2",
-            ("motion_blur", _) => "on",
             ("taa", _) => "1",
             ("scaling_mode", _) => "1/1",
             ("motion_blur_strength", _) => "3",
@@ -1791,21 +1790,12 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
-        key: "motion_blur",
-        page: Page::Picture,
-        label: "Motion blur",
-        about: "The title's motion blur.",
-        // advancedGraphics.motionBlur: frame_settings_apply_motion_blur.
-        target: field(0x56C, Kind::Bool),
-        choices: SWITCH,
-        when: When::Reset,
-        env: None,
-    },
-    Setting {
         key: "motion_blur_strength",
         page: Page::Picture,
         label: "Motion blur strength",
-        about: "The same slider as in the game's own settings, from 0 to 10. A change on either side shows on the other.",
+        about: "The same slider as in the game's own settings, from 0 to 10. 0 turns motion blur off. A change on either side shows on the other.",
+        // The switch at 0x56C is no setting here: it stays on, as a change of it needs a frame reset. At 0 the title
+        // leaves out the same passes (+0x88dca0).
         // Copied to +0xa9450dc at every apply of the settings manager's, and from there into each frame's strength.
         target: field(0x13C, Kind::U32),
         choices: &[

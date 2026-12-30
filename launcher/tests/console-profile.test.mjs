@@ -31,7 +31,7 @@ function fixture(arch = 'ampere') {
       useMfgUnlocker: false, dlssInt8: 'off' }, paths: { dataDir: 'data', larpExe: 'test' } },
     settingsLoaded: true, hardwarePending: false, hardware: { arch, vramBytes: 12 * 2 ** 30, displayWidth: 1920, displayHeight: 1080 },
     definitions: new Map(advanced.map(([, key]) => [key, { key, advanced: true, consoleLevels: levels[key] }])),
-    values: { frame_rate: '40', motion_blur: 'on', depth_of_field: 'off', hdr: 'on', gamma: '10', panel_scale: '75%' },
+    values: { frame_rate: '40', motion_blur_strength: '5', depth_of_field: 'off', hdr: 'on', gamma: '10', panel_scale: '75%' },
     hdrSliderFields: [], writes: [], pendingSettingWrites: {}, packages: [], runtimesChecked: true,
     listSeparator: () => ', ', esc: String, icons: {}, launchFields, consoleField: launchFields.find(f => f.key === 'console'),
     isLaunchModified: () => false, defaultUpscalerMode: 'ultra quality', outputSize, segmentedTitleControls,
@@ -99,7 +99,7 @@ test('undo keeps a tweak that was changed after the console choice', () => {
 
 test('a console choice keeps the player settings and the size that Auto gave', () => {
   const player = { ray_reconstruction: 'off', raw_reflections: 'off', reflex: 'off',
-    texture_cut_nearest: 'standard', vignette: '20%', yellow_tint: '70%', motion_blur: 'off', draw_scale: '92%' }
+    texture_cut_nearest: 'standard', vignette: '20%', yellow_tint: '70%', motion_blur_strength: '0', draw_scale: '92%' }
   const app = fixture()
   Object.assign(app.values, player)
   Object.assign(app.hardware, { displayWidth: 3840, displayHeight: 2160 })

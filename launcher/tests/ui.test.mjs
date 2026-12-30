@@ -33,11 +33,9 @@ test('Play, shader preparation and driver profile require only their own validat
 test('binary switches preserve the exact Off writes and never absorb an Auto position', () => {
   assert.equal(titleSwitchOff.hdr, 'off')
   assert.equal(titleSwitchOff.ray_reconstruction, 'off')
-  assert.equal(titleSwitchOff.motion_blur, undefined)
   assert.equal(isBinarySwitchDef({ choices: ['off', 'on'] }), true)
   assert.equal(isBinarySwitchDef({ choices: ['off', 'on', 'boost'] }), false)
   assert.deepEqual(automaticSwitchOptions.map(opt => opt.value), ['default', 'off', 'on'])
-  assert.deepEqual(segmentedTitleControls.motion_blur.map(opt => opt.label), ['On', 'Off'])
   for (const field of launchFields.filter(f => f.control === 'toggle')) {
     const html = renderSwitch('option', field.key, field.label, true)
     assert.ok(html.includes(`id="option-${field.key}" data-option="${field.key}"`))

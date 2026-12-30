@@ -124,10 +124,10 @@ export const settingCopy: Record<string, SettingCopy> = {
     description: 'Fewer vehicles reduce CPU load in busy areas.',
     impact: { CPU: 2 },
   },
-  motion_blur: { label: 'Motion blur', impact: { GPU: 1 } },
   motion_blur_strength: {
     label: 'Motion blur strength',
-    description: 'The same slider as in the game\'s own settings, here for convenience. A change on either side shows on the other.',
+    description: 'Blurs fast movement. 0 turns it off. The same slider as in the game\'s own settings: a change on either side shows on the other.',
+    impact: { GPU: 1 },
   },
   motion_blur_scale: { label: 'Motion blur scale' },
   faster_startup: { label: 'Faster startup', description: 'Skips the camera flight between loading a save and playing.' },

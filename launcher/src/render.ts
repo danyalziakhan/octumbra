@@ -363,8 +363,8 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key.startsWith('texture_cut_') && settingValue('texture_cut') !== 'custom') {
     return { disabled: true, offHint: `Set When VRAM runs short to Custom first.` }
   }
-  if (['motion_blur_strength', 'motion_blur_scale', 'motion_blur_limit'].includes(key) && settingValue('motion_blur') === 'off') {
-    return { disabled: true, offHint: `Turn on Motion blur first.` }
+  if (['motion_blur_scale', 'motion_blur_limit'].includes(key) && settingValue('motion_blur_strength') === '0') {
+    return { disabled: true, offHint: `Set Motion blur strength above 0 first.` }
   }
   if (key === 'first_person_fov' && ['default', 'off'].includes(settingValue('first_person'))) {
     return { disabled: true, offHint: `Turn on First-person view first.` }

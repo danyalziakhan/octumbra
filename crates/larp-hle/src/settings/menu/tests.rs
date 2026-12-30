@@ -386,10 +386,10 @@ fn the_side_that_moved_the_motion_blur_slider_last_counts() {
     }
     assert!(saved().contains("motion_blur_strength = 2"));
 
-    // Nobody chose one here. The title's own value alone is no choice.
+    // Nobody chose one here. The title still gets the value that the menus show, over the one it saved.
     std::fs::write(&path, "[picture]\n").unwrap();
     load(path.clone());
-    assert_eq!([apply(3), apply(3)], [3, 3]);
+    assert_eq!([apply(10), apply(3)], [3, 3]);
     assert!(!saved().contains("motion_blur_strength"));
     assert_eq!(apply(8), 8);
     assert!(saved().contains("motion_blur_strength = 8"));

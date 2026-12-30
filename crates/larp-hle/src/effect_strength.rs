@@ -564,6 +564,14 @@ mod tests {
                 assert_eq!(blurs(), expected, "motion blur {on} with a limit of {limit}");
                 log_motion_blur();
             }
+            // The slider is a factor of the strength, so 0 leaves out the same with the switch on.
+            ((at + 0x11c) as *mut u8).write(1);
+            ((at + 0x120) as *mut f32).write(16.0);
+            take();
+            for (strength, expected) in [(0.5f32, true), (0.0, false)] {
+                ((base + 0x0918_8cd0 + 0x26c) as *mut f32).write(strength);
+                assert_eq!(blurs(), expected, "a strength of {strength}");
+            }
         }
     }
 }

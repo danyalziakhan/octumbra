@@ -301,7 +301,7 @@ test('search finds the inline engine tweaks, the console row and the moved motio
   assert.ok(found('console').includes('console'))
   assert.ok(found('PS5 Pro').includes('console'))
   for (const [query, key] of [['shadow', 'rt_directional_shadows'], ['ray traced', 'rt_local_shadows'], ['bvh', 'bvh_quality'],
-    ['motion blur', 'motion_blur_scale'], ['motion blur', 'motion_blur_limit'], ['motion blur', 'motion_blur']]) {
+    ['motion blur', 'motion_blur_scale'], ['motion blur', 'motion_blur_limit'], ['motion blur', 'motion_blur_strength']]) {
     assert.ok(found(query).includes(key), query + ' finds ' + key)
   }
   assert.deepEqual(found('no such setting'), [])
@@ -490,9 +490,9 @@ test('Changed combines live edits, optional paths, bindings and raw settings wit
 for (const key of ['ray_reconstruction', 'raw_reflections', 'neural_rendering', 'frame_warp']) {
   test(`Graphics: switching ${key} back off clears the dot and Show changed count`, () => {
     const { state, changed } = resetFixture()
-    state.values.motion_blur = 'off' // On is the start.
+    state.values.motion_blur_strength = '5' // 3 is the start.
     const initial = changed()
-    assert.ok(initial.includes('motion_blur'))
+    assert.ok(initial.includes('motion_blur_strength'))
     assert.ok(!initial.includes(key))
 
     state.values[key] = 'on'

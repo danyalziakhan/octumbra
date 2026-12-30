@@ -705,7 +705,6 @@ export const stickFields: string[] = [
 
 /** Screen effects and camera settings. */
 export const postfxFields: string[] = [
-  'motion_blur',
   'motion_blur_strength',
   'depth_of_field',
   'bloom',
@@ -831,8 +830,7 @@ export const friendlyDescriptions: Record<string, string> = {
   texture_sharpness: 'Sharp keeps fine detail when upscaling. Choose Soft if metal grating or fabric shimmers. Off looks blurrier.',
   anisotropic_filtering: 'Keeps roads, floors and walls sharp when seen at a low angle. Off uses the game’s own, lower levels. After a change, the next start prepares some shaders again.',
   decoration_resolution_shift: 'Controls tattoo and decal sharpness (0 = full, 3 = 1/8). Restart required.',
-  motion_blur: '',
-  motion_blur_strength: 'The same slider as in the game\'s own settings, here for convenience. A change on either side shows on the other.',
+  motion_blur_strength: 'Blurs fast movement. 0 turns it off. The same slider as in the game\'s own settings: a change on either side shows on the other.',
   small_geometry_blocks: 'Can save video memory. May add stutter while driving.',
   depth_of_field: 'Blurs objects outside the focus area.',
   yellow_tint: 'Yellow cast of the picture. 100% is the original look, 0% removes the most.',
@@ -1056,10 +1054,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: '0', label: 'Off' },
     { value: '1', label: 'On' },
     { value: '2', label: 'On (alternate)' },
-  ],
-  motion_blur: [
-    { value: 'on', label: 'On', matches: ['default', 'on'] },
-    { value: 'off', label: 'Off' },
   ],
 }
 

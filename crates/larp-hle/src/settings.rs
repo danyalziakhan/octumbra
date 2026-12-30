@@ -128,6 +128,8 @@ impl Opt {
             .as_ref()
             .map(|e| e.1)
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
+            // The title keeps a value of its own, so the one shown for "not chosen" has to be handed over too.
+            .or_else(|| (self.def.key == TITLE_SLIDER).then(|| start_value(self.def)).flatten())
     }
 
     // A live block may already contain our zero from native TAAU. Use
@@ -1564,6 +1566,11 @@ pub unsafe fn applying(block: *mut u8) {
 
 /// A slider that the title's own menu has as well. Whichever side moved it last counts.
 const TITLE_SLIDER: &str = "motion_blur_strength";
+fn start_value(def: &Setting) -> Option<f64> {
+    let start = def.start_choice()?;
+    def.choices.iter().find(|c| c.text == start).map(|c| c.value)
+}
+
 /// The world was there once. Before that the title loads its saved settings, and those are no choice made now.
 static WORLD_SEEN: AtomicBool = AtomicBool::new(false);
 

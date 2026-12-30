@@ -14,7 +14,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
     ['Frame generation', ['frame_generation', 'frame_generator', 'useMfgUnlocker']],
     ['Input delay', ['reflex', 'frame_warp']],
     ['Detail', ['texture_detail', 'texture_cut', 'texture_cut_nearest', 'texture_cut_near', 'texture_cut_middle', 'texture_cut_farther', 'texture_cut_far', 'texture_sharpness', 'anisotropic_filtering', 'draw_scale', 'crowd_density', 'traffic_density']],
-    ['Effects', ['motion_blur', 'motion_blur_strength', 'depth_of_field', 'dark_edges', 'vignette', 'aim_vignette', 'yellow_tint', 'bloom', 'lens_flares', 'heat_haze', 'lens_distortion', 'film_grain']],
+    ['Effects', ['motion_blur_strength', 'depth_of_field', 'dark_edges', 'vignette', 'aim_vignette', 'yellow_tint', 'bloom', 'lens_flares', 'heat_haze', 'lens_distortion', 'film_grain']],
     ['Experimental', ['small_geometry_blocks', ...neuralRenderingFields]],
   ],
   display: [

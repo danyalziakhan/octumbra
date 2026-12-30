@@ -456,10 +456,9 @@ options! {
             "Fewer moving and parked vehicles take load off the CPU in busy areas.").slider(),
     }
     EFFECTS("Effects") {
-        "motion_blur" => row("Motion blur", "Blurs fast movement."),
         "motion_blur_strength" => row("Motion blur strength",
-            "The same slider as in the game's own settings, here for convenience. A change on either side shows on the other.")
-            .slider().when(|v| v("motion_blur") > 0.0),
+            "Blurs fast movement. 0 turns it off. The same slider as in the game's own settings: a change on either side shows on the other.")
+            .slider(),
         "depth_of_field" => row("Depth of field", "Blurs whatever is outside the camera's focus, mostly in cutscenes."),
         "dark_edges" => row("Dark screen edges", "Shades the picture toward its edges, mostly at the top. Visible in most scenes.").slider(),
         "vignette" => row("Vignette",
@@ -591,9 +590,9 @@ options! {
     }
     MOTION_BLUR("Motion blur") {
         "motion_blur_scale" => row("Motion blur scale", "How strong the blur is.")
-            .when(|v| v("motion_blur") > 0.0),
+            .when(|v| v("motion_blur_strength") > 0.0),
         "motion_blur_limit" => row("Motion blur limit", "The longest streak the blur can make.")
-            .when(|v| v("motion_blur") > 0.0),
+            .when(|v| v("motion_blur_strength") > 0.0),
     }
     RAY_TRACING("Ray tracing") {
         "rt_directional_shadows" => row("Ray-traced sun shadows", "Quality of ray-traced shadows cast by the sun."),
@@ -1109,9 +1108,8 @@ mod tests {
             ("hdr_black_level", "hdr", true),
             ("hdr_paper_white", "hdr", true),
             ("first_person_fov", "first_person", true),
-            ("motion_blur_strength", "motion_blur", true),
-            ("motion_blur_limit", "motion_blur", true),
-            ("motion_blur_scale", "motion_blur", true),
+            ("motion_blur_limit", "motion_blur_strength", true),
+            ("motion_blur_scale", "motion_blur_strength", true),
             ("frame_warp_reach", "frame_warp", true),
         ] {
             for value in [0.0, 1.0] {

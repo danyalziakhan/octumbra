@@ -26,7 +26,7 @@ use crate::hostmem::Pool;
 
 mod cardwait;
 mod ending;
-mod hitch_detail;
+pub(crate) mod hitch_detail;
 mod submit_priority;
 pub use submit_priority::enabled as submissions_raised;
 mod sweepfree;
@@ -279,6 +279,8 @@ pub(crate) struct Host {
     /// With `LARP_D3D12_DEBUG` set: the debug layer's messages.
     messages: Option<ID3D12InfoQueue>,
     presenter: Mutex<Option<Presenter>>,
+    /// The lists of [`Host::send_waiting`], each with the submission it last went out with.
+    burst_lists: Mutex<Vec<(HostList, u64)>>,
     /// Shared only by the direct presenter and the FSR pacer, never by submission.
     pub(crate) present_lock: Mutex<()>,
     /// The adapter the device is on, for its memory budget
@@ -3534,7 +3536,9 @@ pub(crate) const HITCH_ADAPTIVE_WAIT: usize = 11;
 pub(crate) const HITCH_FG_LOCK: usize = 12;
 pub(crate) const HITCH_FG_SUBMIT: usize = 13;
 pub(crate) const HITCH_FG_PRESENT: usize = 14;
-const HITCH_SLOTS: usize = HITCH_FG_PRESENT + 1;
+/// XeLL's wait before a frame begins.
+pub(crate) const HITCH_XELL: usize = 15;
+const HITCH_SLOTS: usize = HITCH_XELL + 1;
 static HITCH_US: [AtomicU64; HITCH_SLOTS] = [const { AtomicU64::new(0) }; HITCH_SLOTS];
 static HITCH_DRAWN_PREV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static HITCH_CARD_COPIES_PREV: AtomicU64 = AtomicU64::new(0);
@@ -4713,6 +4717,7 @@ fn create(
             dsv_size,
             messages,
             presenter: Mutex::new(None),
+            burst_lists: Mutex::new(Vec::new()),
             present_lock: Mutex::new(()),
             adapter,
             adapter_memory: OnceLock::new(),
@@ -14752,14 +14757,14 @@ impl Host {
         &self,
         number: u64,
         mut coalesce: Option<&mut PreludeSends>,
-        laps: Option<&mut hitch_detail::SendLaps>,
+        mut laps: Option<&mut hitch_detail::SendLaps>,
     ) {
         let _zone = larp_tracy::zone!("texture_send");
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
-        self.mips_send(number, coalesce.as_deref_mut());
+        self.mips_send(number, coalesce.as_deref_mut(), laps.as_deref_mut());
         if let Some(laps) = laps {
-            laps.mark(hitch_detail::SendPart::Mips);
+            laps.mark(hitch_detail::SendPart::MipsSlots);
         }
         if let Some(drained) = crate::texevents::take() {
             self.texture_drain(number, drained, coalesce);
@@ -14901,15 +14906,27 @@ impl Host {
     /// showing the handle are made again ([`crate::texevents::hold`] keeps
     /// each on its old texture until the new one's copies run before every
     /// list that can read it).
-    fn mips_send(&self, number: u64, mut coalesce: Option<&mut PreludeSends>) {
+    fn mips_send(
+        &self,
+        number: u64,
+        mut coalesce: Option<&mut PreludeSends>,
+        mut laps: Option<&mut hitch_detail::SendLaps>,
+    ) {
         use crate::mips::Op;
         use crate::texevents::Hosted;
-        // The kept textures' look at the card's memory, once a submission.
-        crate::mips::submission();
-        crate::mips::land_needed();
-        let ops = crate::mips::take();
+        let ops = hitch_detail::mips_ahead(
+            laps.as_deref_mut(),
+            std::time::Instant::now,
+            // The kept textures' look at the card's memory, once a submission.
+            crate::mips::submission,
+            crate::mips::land_needed,
+            crate::mips::take,
+        );
         if ops.is_empty() {
             return;
+        }
+        if let Some(detail) = hitch_detail::enabled() {
+            detail.mip_bytes(ops.iter().map(Op::upload_bytes).sum());
         }
         let _zone = larp_tracy::zone!("mips: the handles' copies");
         crate::mips::prepare_burst(&ops);
@@ -14997,6 +15014,9 @@ impl Host {
                     shows.push((*handle, hosted.clone()));
                 }
             }
+        }
+        if let Some(laps) = laps.as_deref_mut() {
+            laps.mark(hitch_detail::SendPart::MipsTextures);
         }
         let private = private_texture_batch(
             async_texture_uploads(), complete && !resolved.is_empty() && resolved.len() + shows.len() == ops.len(),
@@ -15151,6 +15171,9 @@ impl Host {
         };
         if let Err(e) = sent {
             fail_hr(e.code(), format_args!("the mip handles' copies could not be sent ({e})"));
+        }
+        if let Some(laps) = laps {
+            laps.mark(hitch_detail::SendPart::MipsRecord);
         }
         for s in &seen {
             s.hosted.drained();
@@ -22644,6 +22667,7 @@ impl Meter {
                     fg_lock_ms = format_args!("{:.1}", h_us[HITCH_FG_LOCK] as f64 / 1e3),
                     fg_submit_ms = format_args!("{:.1}", h_us[HITCH_FG_SUBMIT] as f64 / 1e3),
                     fg_present_ms = format_args!("{:.1}", h_us[HITCH_FG_PRESENT] as f64 / 1e3),
+                    xell_ms = format_args!("{:.1}", h_us[HITCH_XELL] as f64 / 1e3),
                     draws = frame_draws,
                     card_copies = frame_card_copies,
                     card_barriers = frame_card_barriers,
@@ -22654,7 +22678,7 @@ impl Meter {
                 );
                 if let Some(sample) = detail {
                     let [lock, setup, refresh, send, queue] = sample.phases;
-                    let [tiles, mips, textures, objects, pieces, buffers, copy_queue, card, close] = sample.send_parts;
+                    let [tiles, upkeep, land, made, record, slots, textures, objects, pieces, buffers, copy_queue, card, close] = sample.send_parts;
                     tracing::warn!(
                         dt_ms = format_args!("{:.1}", f64::from(dt_us) / 1e3),
                         submit_lock_ms = format_args!("{lock:.2}"),
@@ -22662,7 +22686,16 @@ impl Meter {
                         prep_refresh_ms = format_args!("{refresh:.2}"),
                         prep_send_ms = format_args!("{send:.2}"),
                         send_tiles_ms = format_args!("{tiles:.2}"),
-                        send_mips_ms = format_args!("{mips:.2}"),
+                        send_mips_ms = format_args!("{:.2}", upkeep + land + made + record + slots),
+                        mips_upkeep_ms = format_args!("{upkeep:.2}"),
+                        mips_land_ms = format_args!("{land:.2}"),
+                        mips_textures_ms = format_args!("{made:.2}"),
+                        mips_record_ms = format_args!("{record:.2}"),
+                        mips_slots_ms = format_args!("{slots:.2}"),
+                        mips_new = sample.shown[0],
+                        mips_finer = sample.shown[1],
+                        mips_coarser = sample.shown[2],
+                        mips_mb = format_args!("{:.1}", sample.mip_mb),
                         send_textures_ms = format_args!("{textures:.2}"),
                         send_objects_ms = format_args!("{objects:.2}"),
                         send_pieces_ms = format_args!("{pieces:.2}"),
@@ -23470,6 +23503,32 @@ impl Host {
         crate::rrraw::present(list);
         list.close();
         *flown = self.execute_own(list);
+    }
+
+    /// Sends a waiting burst of textures while the submitting thread would sleep for the
+    /// translators ([`crate::list`]). A submission of our own, like the present's copy: ahead of
+    /// every list still being waited for, and with its own number for what it holds.
+    pub(crate) fn send_waiting(&self) {
+        if !late() {
+            return;
+        }
+        // Another thread is sending them already.
+        let Ok(mut lists) = self.burst_lists.try_lock() else { return };
+        let finished = FINISHED.load(Ordering::Acquire);
+        let free = lists.iter().position(|(_, flown)| *flown <= finished).or_else(|| {
+            let list = self.new_list().ok()?;
+            list.close();
+            lists.push((list, 0));
+            Some(lists.len() - 1)
+        });
+        // Without a list the next submission sends them, as before.
+        let Some((list, flown)) = free.map(|i| &mut lists[i]) else { return };
+        list.reset();
+        list.mark_work();
+        list.close();
+        *flown = self.execute_own(list);
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| tracing::info!("textures: a burst was sent while waiting for the translators"));
     }
 
     /// Graphics queue timestamp frequency in Hz for GPU timing passes (`framewarp`).

@@ -11,8 +11,19 @@ use std::time::{Duration, Instant};
 pub(super) enum SendPart {
     /// Tile mappings of reserved resources.
     Tiles,
-    /// Streamed textures' mip handles.
-    Mips,
+    /// Streamed textures' mip handles: the kept textures' upkeep, once a
+    /// submission.
+    MipsUpkeep,
+    /// The same: detiling levels a view needs now, or waiting for the worker
+    /// that has them.
+    MipsLand,
+    /// The same: taking the queued work and making the host textures it names.
+    MipsTextures,
+    /// The same: recording, closing and sending the copies.
+    MipsRecord,
+    /// The same: keeping what the copies read, and remaking the slots that
+    /// show the handles.
+    MipsSlots,
     /// Textures of the title's events, and the slots that show them.
     Textures,
     /// Buffer objects used under an open write lock.
@@ -62,13 +73,41 @@ impl SendLaps {
     }
 }
 
+/// The mip handles' steps ahead of their copies, each charged to its own part.
+/// The queue's lock counts as [`SendPart::MipsTextures`] also when nothing is
+/// queued, so that the slots are not charged for it. `now` is only read with
+/// `laps`.
+pub(super) fn mips_ahead<T>(
+    mut laps: Option<&mut SendLaps>,
+    now: impl Fn() -> Instant,
+    upkeep: impl FnOnce(),
+    land: impl FnOnce(),
+    take: impl FnOnce() -> T,
+) -> T {
+    let mut mark = |part| {
+        if let Some(laps) = laps.as_deref_mut() {
+            laps.mark_at(part, now());
+        }
+    };
+    upkeep();
+    mark(SendPart::MipsUpkeep);
+    land();
+    mark(SendPart::MipsLand);
+    let taken = take();
+    mark(SendPart::MipsTextures);
+    taken
+}
+
 #[derive(Default)]
-pub(super) struct Totals {
+pub(crate) struct Totals {
     phases: [AtomicU64; 5],
     send_parts: [AtomicU64; SEND_PARTS],
     synchronous_us: AtomicU64,
     title_us: AtomicU64,
     relay_us: [AtomicU64; 11],
+    /// Streamed textures first shown, changed to finer levels and to coarser ones.
+    shown: [AtomicU64; 3],
+    mip_bytes: AtomicU64,
 }
 
 pub(super) struct Sample {
@@ -81,9 +120,11 @@ pub(super) struct Sample {
     pub relay_ms: f64,
     pub largest_reason: &'static str,
     pub largest_ms: f64,
+    pub shown: [u64; 3],
+    pub mip_mb: f64,
 }
 
-pub(super) fn enabled() -> Option<&'static Totals> {
+pub(crate) fn enabled() -> Option<&'static Totals> {
     static DETAIL: OnceLock<Option<Totals>> = OnceLock::new();
     DETAIL.get_or_init(|| {
         (super::hitch_threshold_us() != 0
@@ -138,6 +179,20 @@ impl Totals {
         self.title_us.fetch_add(elapsed.as_micros() as u64, Ordering::Relaxed);
     }
 
+    /// A streamed texture shows its levels from `first` on, after those from `before` on.
+    pub(crate) fn mip_shown(&self, before: Option<u32>, first: u32) {
+        let kind = match before {
+            None => 0,
+            Some(old) if first < old => 1,
+            Some(_) => 2,
+        };
+        self.shown[kind].fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn mip_bytes(&self, bytes: u64) {
+        self.mip_bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
     pub(super) fn relay(&self, why: usize, us: u64) {
         self.relay_us.get(why).unwrap_or(&self.relay_us[0]).fetch_add(us, Ordering::Relaxed);
     }
@@ -154,6 +209,8 @@ impl Totals {
             relay_ms: waits.iter().map(|&v| v as f64).sum::<f64>() / 1e3,
             largest_reason: reason,
             largest_ms: largest as f64 / 1e3,
+            shown: self.shown.each_ref().map(|v| v.swap(0, Ordering::Relaxed)),
+            mip_mb: self.mip_bytes.swap(0, Ordering::Relaxed) as f64 / f64::from(1 << 20),
         }
     }
 }
@@ -169,6 +226,20 @@ mod tests {
         totals.title_waited(Duration::from_micros(500));
         assert_eq!(totals.take().title_ms, 2.0);
         assert_eq!(totals.take().title_ms, 0.0);
+    }
+
+    #[test]
+    fn new_finer_and_coarser_textures_are_counted_apart_for_each_interval() {
+        let totals = Totals::default();
+        totals.mip_shown(None, 3);
+        totals.mip_shown(Some(3), 1);
+        totals.mip_shown(Some(3), 2);
+        totals.mip_shown(Some(1), 3);
+        totals.mip_bytes(3 << 20);
+        let sample = totals.take();
+        assert_eq!((sample.shown, sample.mip_mb), ([1, 2, 1], 3.0));
+        let empty = totals.take();
+        assert_eq!((empty.shown, empty.mip_mb), ([0; 3], 0.0));
     }
 
     #[test]
@@ -236,22 +307,56 @@ mod tests {
         let mut laps = SendLaps::new(at(10));
         for (part, ms) in [
             (SendPart::Tiles, 11),
-            (SendPart::Mips, 13),
-            (SendPart::Textures, 16),
-            (SendPart::Objects, 20),
-            (SendPart::Pieces, 25),
-            (SendPart::Buffers, 31),
-            (SendPart::CopyQueue, 38),
-            (SendPart::Tiles, 46),
-            (SendPart::Card, 55),
+            (SendPart::MipsUpkeep, 14),
+            (SendPart::MipsLand, 16),
+            (SendPart::MipsTextures, 17),
+            (SendPart::MipsRecord, 22),
+            (SendPart::MipsSlots, 25),
+            (SendPart::Textures, 28),
+            (SendPart::Objects, 32),
+            (SendPart::Pieces, 37),
+            (SendPart::Buffers, 43),
+            (SendPart::CopyQueue, 50),
+            (SendPart::Tiles, 58),
+            (SendPart::Card, 67),
         ] {
             laps.mark_at(part, at(ms));
         }
-        totals.preparation(start, (start, Duration::ZERO), (at(10), Duration::ZERO), at(65), true);
-        totals.send_parts(laps.finish(at(65)));
+        totals.preparation(start, (start, Duration::ZERO), (at(10), Duration::ZERO), at(77), true);
+        totals.send_parts(laps.finish(at(77)));
         let sample = totals.take();
-        assert_eq!(sample.send_parts, [9., 2., 3., 4., 5., 6., 7., 9., 10.]);
+        assert_eq!(sample.send_parts, [9., 3., 2., 1., 5., 3., 3., 4., 5., 6., 7., 9., 10.]);
         assert_eq!(sample.send_parts.iter().sum::<f64>(), sample.phases[3]);
         assert_eq!(totals.take().send_parts, [0.; SEND_PARTS]);
+    }
+
+    #[test]
+    fn each_step_ahead_of_the_mip_copies_is_charged_to_itself_also_with_an_empty_queue() {
+        let start = Instant::now();
+        let clock = std::cell::Cell::new(start);
+        let spend = |ms| clock.set(clock.get() + Duration::from_millis(ms));
+        let mut laps = SendLaps::new(start);
+        let ops: Vec<u32> = mips_ahead(
+            Some(&mut laps),
+            || clock.get(),
+            || spend(7),
+            || spend(2),
+            || {
+                spend(13);
+                Vec::new()
+            },
+        );
+        // Nothing queued: the caller's mark for the slots follows at once.
+        assert!(ops.is_empty());
+        laps.mark_at(SendPart::MipsSlots, clock.get());
+        let parts = laps.finish(clock.get());
+        let ms = |part: SendPart| parts[part as usize].as_millis();
+        assert_eq!(ms(SendPart::MipsUpkeep), 7);
+        assert_eq!(ms(SendPart::MipsLand), 2);
+        assert_eq!(ms(SendPart::MipsTextures), 13);
+        assert_eq!(ms(SendPart::MipsSlots), 0);
+        assert_eq!(parts.iter().sum::<Duration>(), Duration::from_millis(22));
+        // Without the detail no clock is read.
+        assert_eq!(mips_ahead(None, || unreachable!(), || (), || (), || 1), 1);
     }
 }

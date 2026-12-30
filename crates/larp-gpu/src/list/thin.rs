@@ -4227,6 +4227,7 @@ impl Batch {
             // Drain all remaining incomplete recordings: prefer stealing any
             // queued item in this batch over sleeping on an in-flight item.
             let mut check_ready = steal;
+            let mut textures_sent = !steal;
             loop {
                 pending.retain(|r| !r.done());
                 placed.settle(slots);
@@ -4250,7 +4251,7 @@ impl Batch {
                         }
                         let start = std::time::Instant::now();
                         flush(&out[..prefix.written]);
-                        send_us = start.elapsed().as_micros() as u64;
+                        send_us += start.elapsed().as_micros() as u64;
                     }
                 }
                 if let Some(rec) = first.take() {
@@ -4296,6 +4297,17 @@ impl Batch {
                 if demand_boost {
                     for rec in pending.iter() {
                         boost_owner(rec, false);
+                    }
+                }
+                // Nothing is left to translate here: a burst of textures goes to the card
+                // now, in place of a sleep and of the same work once the lists are done.
+                if !textures_sent && placed.waits.is_empty() && crate::mips::burst_waiting() {
+                    textures_sent = true;
+                    if let Some(host) = crate::host::host() {
+                        let start = std::time::Instant::now();
+                        host.send_waiting();
+                        send_us += start.elapsed().as_micros() as u64;
+                        continue;
                     }
                 }
                 // While a prefix can still be sent, donate to the first gap

@@ -775,6 +775,22 @@ pub(crate) enum Op {
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for Op {}
 
+impl Op {
+    /// The bytes it copies from upload memory.
+    pub(crate) fn upload_bytes(&self) -> u64 {
+        let bytes = |f: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT| {
+            let blocks = matches!(f.Footprint.Format.0, 70..=84 | 94..=99);
+            let rows = if blocks { f.Footprint.Height.div_ceil(4) } else { f.Footprint.Height };
+            u64::from(f.Footprint.RowPitch) * u64::from(rows) * u64::from(f.Footprint.Depth)
+        };
+        match self {
+            Op::Upload { copies, .. } => copies.iter().map(|(_, f)| bytes(f)).sum(),
+            Op::GpuUpload { prepared, .. } => bytes(&prepared.footprint),
+            Op::Copy { .. } | Op::Shows { .. } => 0,
+        }
+    }
+}
+
 struct Operations {
     ops: Vec<Op>,
     // Parallel to just the loaded Shows, in the same critical section.
@@ -797,6 +813,9 @@ impl Operations {
     }
 }
 
+/// The fewest operations of a burst ([`burst_waiting`], [`prepare_burst`]).
+const MIN_BURST: usize = 64;
+
 static OPS: Mutex<Operations> = Mutex::new(Operations {
     ops: Vec::new(),
     loaded: VecDeque::new(),
@@ -812,6 +831,11 @@ static APPLIED: AtomicU64 = AtomicU64::new(0);
 
 fn queue(ops: impl IntoIterator<Item = Op>) {
     OPS.lock().unwrap_or_else(|e| e.into_inner()).ops.extend(ops);
+}
+
+/// Enough operations wait for [`prepare_burst`] to share their textures out.
+pub(crate) fn burst_waiting() -> bool {
+    OPS.lock().unwrap_or_else(|e| e.into_inner()).ops.len() >= MIN_BURST
 }
 
 /// What waits for the submission about to start, in order.
@@ -1625,8 +1649,7 @@ pub fn landed(into: Destination, ok: bool) {
 /// The drain still resolves every reference and owns the command order.
 /// Adapted from larpcity/larp#5698, including VODKA's GPU detile ops.
 pub(crate) fn prepare_burst(ops: &[Op]) {
-    const MIN_BATCH: usize = 64;
-    if ops.len() < MIN_BATCH {
+    if ops.len() < MIN_BURST {
         return;
     }
     let mut seen = crate::host::FastSet::default();
@@ -1646,7 +1669,7 @@ pub(crate) fn prepare_burst(ops: &[Op]) {
             Op::Shows { hosted, .. } => note(hosted),
         }
     }
-    if pending.len() < MIN_BATCH {
+    if pending.len() < MIN_BURST {
         return;
     }
 
@@ -2680,6 +2703,9 @@ fn complete(
 /// finds it waiting, as the registry has it before the ops are queued.
 fn exchange(handle: u64, r: &Record, first: u32, shape: Arc<Shape>, hosted: Arc<Hosted>, mut ops: Vec<Op>) {
     add(EXCHANGED, 1);
+    if let Some(detail) = crate::host::hitch_detail::enabled() {
+        detail.mip_shown(r.shown.as_ref().map(|(old, _, _)| *old), first);
+    }
     let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
     crate::texevents::handle_shows(handle, r.key, first, shape, hosted.clone());
     queued.ops.append(&mut ops);

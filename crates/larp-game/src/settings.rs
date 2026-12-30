@@ -141,8 +141,8 @@ pub enum Target {
     CrowdDensity,
     /// Live road & parked vehicle traffic density multiplier (`larp_hle::population`).
     TrafficDensity,
-    /// Live reduction of the picture's yellow cast (`larp_gpu::color_filter`).
-    ColorFilter,
+    /// Live strength of the picture's yellow cast (`larp_gpu::color_filter`).
+    YellowTint,
     /// Performance overlay size relative to the monitor's text scale.
     PanelScale,
     /// Host virtual key for cycling the performance overlay. Zero disables it.
@@ -253,7 +253,7 @@ impl Target {
             Target::PanelKey(default) => Some(default),
             Target::PerfAlerts => Some("problems"),
             Target::PerfOverlay => Some("off"),
-            Target::ColorFilter => Some("0%"),
+            Target::YellowTint => Some("100%"),
             Target::StickCurve(_) => Some("linear"),
             Target::DrawScale
             | Target::CrowdDensity
@@ -309,7 +309,7 @@ impl Target {
             | Target::HdrPaperWhite
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::ColorFilter
+            | Target::YellowTint
             | Target::PanelScale
             | Target::RainFix
             | Target::PanelKey(_)
@@ -521,7 +521,9 @@ pub enum EffectStrength {
     HeatHaze,
     FilmGrain,
     /// Lens distortion and color fringes.
-    LensEffects,
+    LensDistortion,
+    Bloom,
+    LensFlares,
 }
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
@@ -750,9 +752,9 @@ impl Setting {
             ("frame_rate", _) => "30",
             ("sync_interval", _) => "2",
             ("motion_blur", _) => "on",
-            ("motion_blur_limit", _) => "16",
-            ("motion_blur_scale" | "taa", _) => "1",
+            ("taa", _) => "1",
             ("scaling_mode", _) => "1/1",
+            ("motion_blur_strength", _) => "3",
             ("gamma", _) => "15",
             ("hdr_peak_brightness", _) => "1000",
             ("hdr_black_level" | "hdr_brightness", _) => "50",
@@ -897,6 +899,8 @@ const SAME_LEVEL: &[(&str, f64, f64)] = &[
 /// From the title's own list for each console (`data/settings/presets.zmt`). What that list leaves out
 /// comes from the constants set before it (0x5B37870). PS5 and Series X have the same levels.
 pub const CONSOLE_LEVELS: &[(&str, [&str; 3])] = &[
+    ("motion_blur_scale", ["1", "1", "1.5"]),
+    ("motion_blur_limit", ["16", "16", "16"]),
     // The title's table (0x63DEFF8) is 1536, 1280, 2048 and 4096 texels, so Low is sharper than Medium.
     ("directional_shadow_quality", ["medium", "high", "low"]),
     ("global_illumination_quality", ["medium", "medium", "high"]),
@@ -966,6 +970,8 @@ pub fn console_levels(key: &str) -> Option<[&'static str; 3]> {
     CONSOLE_LEVELS.iter().find(|(k, _)| *k == key).map(|(_, levels)| *levels)
 }
 
+const BLUR_SCALE: &[Choice] = &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.5", 1.5), c("2", 2.0)];
+const BLUR_LIMIT: &[Choice] = &[c("4", 4.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("24", 24.0), c("32", 32.0)];
 const DRAW_SCALE: &[Choice] = &[
     c("50%", 0.50), c("55%", 0.55), c("60%", 0.60), c("65%", 0.65), c("70%", 0.70), c("75%", 0.75), c("80%", 0.80), c("85%", 0.85),
     c("90%", 0.90), c("95%", 0.95), c("100%", 1.0), c("105%", 1.05), c("110%", 1.10), c("115%", 1.15), c("120%", 1.20), c("125%", 1.25),
@@ -1631,14 +1637,34 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
-        key: "color_filter",
+        key: "yellow_tint",
         page: Page::Picture,
-        label: "Color filter",
-        about: "Reduces the yellow cast in the picture. 0% leaves it unchanged; 100% gives the strongest correction.",
-        target: Target::ColorFilter,
+        label: "Yellow tint",
+        about: "Yellow cast of the picture. 100% is the original look, 0% removes the most.",
+        target: Target::YellowTint,
         choices: PERCENT,
         when: When::Now,
-        env: Some("LARP_COLOR_FILTER"),
+        env: Some("LARP_YELLOW_TINT"),
+    },
+    Setting {
+        key: "bloom",
+        page: Page::Picture,
+        label: "Bloom",
+        about: "Glow around bright lights and surfaces.",
+        target: Target::EffectStrength(EffectStrength::Bloom),
+        choices: PERCENT,
+        when: When::Now,
+        env: Some("LARP_BLOOM"),
+    },
+    Setting {
+        key: "lens_flares",
+        page: Page::Picture,
+        label: "Lens flares",
+        about: "Flares and streaks that bright light, such as the sun, draws across the lens.",
+        target: Target::EffectStrength(EffectStrength::LensFlares),
+        choices: PERCENT,
+        when: When::Now,
+        env: Some("LARP_LENS_FLARES"),
     },
     Setting {
         key: "dark_edges",
@@ -1654,7 +1680,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "vignette",
         page: Page::Picture,
         label: "Vignette",
-        about: "Darkens the corners in some scenes, and while you aim or drive fast. Usually off in normal play.",
+        about: "Darkens the corners in some scenes. Usually off in normal play.",
         target: Target::EffectStrength(EffectStrength::Vignette),
         choices: PERCENT,
         when: When::Now,
@@ -1691,14 +1717,14 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_FILM_GRAIN"),
     },
     Setting {
-        key: "lens_effects",
+        key: "lens_distortion",
         page: Page::Picture,
-        label: "Lens effects",
+        label: "Lens distortion",
         about: "Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.",
-        target: Target::EffectStrength(EffectStrength::LensEffects),
+        target: Target::EffectStrength(EffectStrength::LensDistortion),
         choices: PERCENT,
         when: When::Now,
-        env: Some("LARP_LENS_EFFECTS"),
+        env: Some("LARP_LENS_DISTORTION"),
     },
     Setting {
         key: "draw_scale",
@@ -1776,24 +1802,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
-        key: "motion_blur_limit",
+        key: "motion_blur_strength",
         page: Page::Picture,
-        label: "Motion blur limit",
-        about: "Longest blur, the limit of the motion blur's length (the title's default is 16).",
-        // advancedGraphics.motionBlurLimit: read every frame by
-        // frame_settings_apply_motion_blur.
-        target: field(0x570, Kind::F32),
-        choices: &[c("4", 4.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("24", 24.0), c("32", 32.0)],
-        when: When::Now,
-        env: None,
-    },
-    Setting {
-        key: "motion_blur_scale",
-        page: Page::Picture,
-        label: "Motion blur scale",
-        about: "Strength of the motion blur, a factor on its length (the title's default is 1).",
-        target: field(0x574, Kind::F32),
-        choices: &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.5", 1.5), c("2", 2.0)],
+        label: "Motion blur strength",
+        about: "The same slider as in the game's own settings, from 0 to 10. A change on either side shows on the other.",
+        // Copied to +0xa9450dc at every apply of the settings manager's, and from there into each frame's strength.
+        target: field(0x13C, Kind::U32),
+        choices: &[
+            c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0), c("5", 5.0), c("6", 6.0), c("7", 7.0),
+            c("8", 8.0), c("9", 9.0), c("10", 10.0),
+        ],
         when: When::Now,
         env: None,
     },
@@ -1940,6 +1958,9 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: None,
     },
+    // advancedGraphics.motionBlurScale and motionBlurLimit: read every frame by frame_settings_apply_motion_blur.
+    engine_field("motion_blur_scale", "Motion blur scale", "Strength of the motion blur, a factor on its length.", 0x574, Kind::F32, BLUR_SCALE, When::Now),
+    engine_field("motion_blur_limit", "Motion blur limit", "The longest streak the motion blur can make.", 0x570, Kind::F32, BLUR_LIMIT, When::Now),
     engine_field("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     engine_field("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
     engine_field("lighting_quality", "Lighting quality", "Quality of the lighting.", 0x4b4, Kind::I32, QUALITY, When::Now),
@@ -3361,12 +3382,12 @@ mod tests {
     }
 
     #[test]
-    fn color_filter_is_a_live_opt_in_picture_setting() {
-        let def = SETTINGS.iter().find(|s| s.key == "color_filter").unwrap();
+    fn yellow_tint_is_a_live_opt_in_picture_setting() {
+        let def = SETTINGS.iter().find(|s| s.key == "yellow_tint").unwrap();
         assert_eq!(def.page, Page::Picture);
-        assert_eq!(def.target, Target::ColorFilter);
+        assert_eq!(def.target, Target::YellowTint);
         assert_eq!(def.when, When::Now);
-        assert_eq!(def.target.layer_default(), Some("0%"));
+        assert_eq!(def.target.layer_default(), Some("100%"));
         assert_eq!(def.choices, PERCENT);
         assert_eq!(def.choices.len(), 101);
         for (percent, choice) in def.choices.iter().enumerate() {
@@ -3377,7 +3398,7 @@ mod tests {
         for outside in ["-1%", "101%", "101", "bad"] {
             assert_eq!(def.choice_index(outside), None, "{outside}");
         }
-        assert_eq!(def.env, Some("LARP_COLOR_FILTER"));
+        assert_eq!(def.env, Some("LARP_YELLOW_TINT"));
         assert!(!def.target.in_block() && !def.at_launch());
         assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
     }
@@ -3533,7 +3554,9 @@ mod tests {
         let blur = def("depth_of_field");
         assert_eq!((blur.target, blur.choices, blur.target.layer_default()), (Target::DepthOfField, SWITCH, Some("on")));
         assert!(matches!(blur.when, When::Start(_)));
-        for key in ["vignette", "aim_vignette", "dark_edges", "heat_haze", "film_grain", "lens_effects"] {
+        for key in
+            ["bloom", "lens_flares", "vignette", "aim_vignette", "dark_edges", "heat_haze", "film_grain", "lens_distortion"]
+        {
             let s = def(key);
             assert!(matches!(s.target, Target::EffectStrength(_)), "{key}");
             assert_eq!((s.page, s.choices, s.when), (Page::Picture, PERCENT, When::Now), "{key}");

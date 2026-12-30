@@ -706,14 +706,17 @@ export const stickFields: string[] = [
 /** Screen effects and camera settings. */
 export const postfxFields: string[] = [
   'motion_blur',
+  'motion_blur_strength',
   'depth_of_field',
-  'color_filter',
-  'dark_edges',
+  'bloom',
+  'lens_flares',
+  'heat_haze',
+  'lens_distortion',
+  'film_grain',
   'vignette',
   'aim_vignette',
-  'heat_haze',
-  'film_grain',
-  'lens_effects',
+  'dark_edges',
+  'yellow_tint',
   'first_person',
   'first_person_fov',
   'faster_startup',
@@ -829,15 +832,18 @@ export const friendlyDescriptions: Record<string, string> = {
   anisotropic_filtering: 'Keeps roads, floors and walls sharp when seen at a low angle. Off uses the game’s own, lower levels. After a change, the next start prepares some shaders again.',
   decoration_resolution_shift: 'Controls tattoo and decal sharpness (0 = full, 3 = 1/8). Restart required.',
   motion_blur: '',
+  motion_blur_strength: 'The same slider as in the game\'s own settings, here for convenience. A change on either side shows on the other.',
   small_geometry_blocks: 'Can save video memory. May add stutter while driving.',
   depth_of_field: 'Blurs objects outside the focus area.',
-  color_filter: 'Reduces the yellow cast in the picture. 0% leaves it unchanged; 100% gives the strongest correction.',
-  vignette: 'Darkens the corners in some scenes, and while you aim or drive fast. Usually off in normal play.',
+  yellow_tint: 'Yellow cast of the picture. 100% is the original look, 0% removes the most.',
+  bloom: 'Glow around bright lights and surfaces.',
+  lens_flares: 'Flares and streaks that bright light, such as the sun, draws across the lens.',
+  vignette: 'Darkens the corners in some scenes. Usually off in normal play.',
   aim_vignette: 'Darkens corners when aiming or driving fast.',
   dark_edges: 'Shades the picture toward its edges, mostly at the top. Visible in most scenes.',
   heat_haze: 'Adds a shimmer above hot surfaces.',
   film_grain: 'Fine noise over the picture, like on film. Only some scenes and effects use it. Usually off in normal play.',
-  lens_effects: 'Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.',
+  lens_distortion: 'Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.',
   draw_scale: 'Lower this to show fewer distant objects and improve FPS.',
   crowd_density: 'Fewer pedestrians can improve FPS in busy areas.',
   traffic_density: 'Fewer vehicles can improve FPS in busy areas.',
@@ -852,8 +858,8 @@ export const friendlyDescriptions: Record<string, string> = {
   gamma: '',
   scaling_mode: 'Sets the render resolution when upscaling is off.',
   taa: 'Smooths jagged edges over several frames.',
-  motion_blur_limit: '',
-  motion_blur_scale: '',
+  motion_blur_scale: 'How strong the blur is.',
+  motion_blur_limit: 'The longest streak the blur can make.',
   sync_interval: 'VSync frame divider (1 = full refresh rate, 2 = half).',
 }
 
@@ -1215,8 +1221,8 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
 
 // Use the backend's discrete choices.
 export const percentageKeys = new Set([
-  'draw_scale', 'crowd_density', 'traffic_density', 'panel_scale', 'left_stick_sensitivity', 'right_stick_sensitivity', 'color_filter',
-  'vignette', 'aim_vignette', 'dark_edges', 'heat_haze', 'film_grain', 'lens_effects', 'map_zoom_out', 'map_zoom_in',
+  'draw_scale', 'crowd_density', 'traffic_density', 'panel_scale', 'left_stick_sensitivity', 'right_stick_sensitivity', 'yellow_tint',
+  'bloom', 'lens_flares', 'vignette', 'aim_vignette', 'dark_edges', 'heat_haze', 'film_grain', 'lens_distortion', 'map_zoom_out', 'map_zoom_in',
 ])
 
 export function percentageSlider(choices: string[], value: string, fallback = '100%', format = (choice: string) => choice) {
@@ -1288,7 +1294,6 @@ const children: Record<string, string[]> = {
   ray_reconstruction: ['raw_reflections', 'rrPreset'],
   frame_generation: ['frame_generator', 'useMfgUnlocker'],
   texture_cut: ['texture_cut_nearest', 'texture_cut_near', 'texture_cut_middle', 'texture_cut_farther', 'texture_cut_far'],
-  motion_blur: ['motion_blur_scale', 'motion_blur_limit'],
   neural_rendering: neuralRenderingFields.slice(1),
   hdr: ['hdr_peak_brightness', 'hdr_paper_white', 'hdr_black_level', 'hdr_brightness'],
   perf_overlay: ['panel_scale', 'panel_key'],

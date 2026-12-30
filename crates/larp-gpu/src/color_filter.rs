@@ -13,9 +13,10 @@ use crate::resource::HostTexture;
 static REDUCTION: AtomicU8 = AtomicU8::new(0);
 static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
-pub fn ask(value: Option<f64>) {
-    let percent = value.unwrap_or(0.0).clamp(0.0, 100.0).round() as u8;
-    REDUCTION.store(percent, Ordering::Relaxed);
+/// `tint` is what stays of the yellow cast, in percent. At 100 nothing is drawn.
+pub fn ask(tint: Option<f64>) {
+    let percent = tint.unwrap_or(100.0).clamp(0.0, 100.0).round() as u8;
+    REDUCTION.store(100 - percent, Ordering::Relaxed);
 }
 
 pub fn reduction_percent() -> u8 {
@@ -24,7 +25,7 @@ pub fn reduction_percent() -> u8 {
 
 pub fn status() -> String {
     if reduction_percent() != 0 && UNAVAILABLE.load(Ordering::Relaxed) {
-        "Colour filter unavailable for this picture.".into()
+        "Yellow tint cannot be changed for this picture.".into()
     } else {
         String::new()
     }
@@ -32,7 +33,7 @@ pub fn status() -> String {
 
 fn unavailable(reason: impl std::fmt::Display) {
     if !UNAVAILABLE.swap(true, Ordering::Relaxed) {
-        tracing::warn!(%reason, "colour filter: showing the unmodified picture");
+        tracing::warn!(%reason, "yellow tint: showing the unmodified picture");
     }
 }
 
@@ -76,7 +77,7 @@ impl Filter {
         let finished = unsafe { fence.GetCompletedValue() };
         if finished == u64::MAX {
             crate::host::fail(format_args!(
-                "colour filter: device removed while checking the submission fence"
+                "yellow tint: device removed while checking the submission fence"
             ));
         }
         if percent == 0 {
@@ -130,7 +131,7 @@ impl Filter {
         // Like NR, read after the title's compute work and before it reuses the picture.
         if let Err(error) = host.run_own_over_picture(&work.list, fence, self.sent + 1) {
             crate::host::fail(format_args!(
-                "colour filter: a submitted list could not be tracked ({error})"
+                "yellow tint: a submitted list could not be tracked ({error})"
             ));
         }
         self.sent += 1;

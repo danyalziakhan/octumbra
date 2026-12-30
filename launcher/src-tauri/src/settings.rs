@@ -529,13 +529,13 @@ mod tests {
     fn save_merges_an_f10_edit_during_a_replacement_retry() {
         let dir = tempfile::tempdir().unwrap();
         let path = path(dir.path());
-        atomic_write(&path, b"frame_rate = 30\nmotion_blur = on\n").unwrap();
+        atomic_write(&path, b"frame_rate = 30\ndepth_of_field = on\n").unwrap();
         let changes = Values::from([("frame_rate".into(), "40".into())]);
         let mut attempts = 0;
         let saved = save_with(&path, &changes, |file| {
             attempts += 1;
             if attempts == 1 {
-                fs::write(&path, "frame_rate = 30\nmotion_blur = off ; F10\n").unwrap();
+                fs::write(&path, "frame_rate = 30\ndepth_of_field = off ; F10\n").unwrap();
                 return Err(tempfile::PersistError {
                     file,
                     error: std::io::ErrorKind::PermissionDenied.into(),
@@ -546,11 +546,11 @@ mod tests {
         .unwrap();
         assert_eq!(attempts, 2);
         assert_eq!(saved["frame_rate"], "40");
-        assert_eq!(saved["motion_blur"], "off");
+        assert_eq!(saved["depth_of_field"], "off");
         assert_eq!(saved, load(dir.path()).unwrap());
         assert_eq!(
             fs::read_to_string(path).unwrap(),
-            "frame_rate = 40\nmotion_blur = off ; F10\n"
+            "frame_rate = 40\ndepth_of_field = off ; F10\n"
         );
     }
 
@@ -795,7 +795,7 @@ mod tests {
         assert_eq!(load(temp.path()).unwrap()["upscaler_mode"], "performance");
         let edits = Values::from([
             ("frame_rate".into(), "30".into()),
-            ("motion_blur".into(), "off".into()),
+            ("depth_of_field".into(), "off".into()),
             ("vehicle_hd_count".into(), "4".into()),
         ]);
         let loaded = save(temp.path(), &edits).unwrap();
@@ -835,7 +835,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let edits = Values::from([
             ("depth_of_field".into(), "off".into()),
-            ("color_filter".into(), "37%".into()),
+            ("yellow_tint".into(), "37%".into()),
             ("vignette".into(), "0%".into()),
             ("aim_vignette".into(), "0%".into()),
             ("dark_edges".into(), "0%".into()),
@@ -843,14 +843,14 @@ mod tests {
         ]);
         let loaded = save(temp.path(), &edits).unwrap();
         assert_eq!(loaded, edits);
-        let filter = definitions()
+        let tint = definitions()
             .into_iter()
-            .find(|d| d.key == "color_filter")
+            .find(|d| d.key == "yellow_tint")
             .unwrap();
-        assert_eq!(filter.default_detail, Some("0%"));
-        assert_eq!(parse("[picture]\ncolor_filter = 37\n")["color_filter"], "37%");
+        assert_eq!(tint.default_detail, Some("100%"));
+        assert_eq!(parse("[picture]\nyellow_tint = 37\n")["yellow_tint"], "37%");
         assert!(
-            rewrite("", &Values::from([("color_filter".into(), "101%".into())])).is_err()
+            rewrite("", &Values::from([("yellow_tint".into(), "101%".into())])).is_err()
         );
         assert!(
             rewrite("", &Values::from([("resolution".into(), "1920x1080".into())])).is_err()

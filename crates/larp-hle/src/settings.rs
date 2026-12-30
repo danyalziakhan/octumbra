@@ -502,7 +502,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             _ => parse_panel_scale_env(&text, 75, 200),
         },
         Target::HdrPaperWhite => larp_gpu::hdr::parse_paper_white(&text).map(f64::from),
-        Target::ColorFilter => parse_percent_env(&text),
+        Target::YellowTint => parse_percent_env(&text),
         Target::EffectStrength(_) => s.choice_index(text.trim()).map(|i| s.choices[i].value),
     };
     match value {
@@ -587,7 +587,7 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::HdrPaperWhite => larp_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
-        Target::ColorFilter => larp_gpu::color_filter::ask(value),
+        Target::YellowTint => larp_gpu::color_filter::ask(value),
         Target::RainFix => RAIN_FIX.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Relaxed),
         Target::PanelKey(_) | Target::PanelScale => panels::apply(def, value),
         Target::StickSensitivity(stick) => sticks::set_sensitivity(stick, value.unwrap_or(1.0)),
@@ -647,7 +647,7 @@ fn ours_status(def: &Setting) -> String {
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
         Target::PerfAlerts => larp_gpu::overlay::advisor::status(),
-        Target::ColorFilter => larp_gpu::color_filter::status(),
+        Target::YellowTint => larp_gpu::color_filter::status(),
         Target::EffectStrength(effect) => crate::effect_strength::status(effect),
         Target::Controller(ControllerOption::TriggerStrength) => match crate::modules::gameinput::trigger_strength_default() {
             10 => String::new(),
@@ -1194,7 +1194,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::ColorFilter
+            | Target::YellowTint
             | Target::PanelScale
             | Target::PerfOverlay
             | Target::PanelKey(_)
@@ -1263,7 +1263,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::ColorFilter
+            | Target::YellowTint
             | Target::PanelScale
             | Target::PerfOverlay
             | Target::PanelKey(_)
@@ -1456,6 +1456,7 @@ pub unsafe fn applying(block: *mut u8) {
     let draw_scale = draw_scale_value(&s.opts);
     let protect = protect_jitter();
     let mut ours = Vec::new();
+    let mut moved = None;
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
@@ -1469,6 +1470,9 @@ pub unsafe fn applying(block: *mut u8) {
         } else {
             was
         };
+        if !first && o.def.key == TITLE_SLIDER && WORLD_SEEN.load(Ordering::Acquire) {
+            moved = moved.or(take_over(o, was));
+        }
         match o.block_value(protect, o.title.or(Some(was))) {
             None => {
                 if first
@@ -1499,6 +1503,9 @@ pub unsafe fn applying(block: *mut u8) {
                 }
             }
         }
+    }
+    if let Some((def, value)) = moved {
+        keep_title_slider(s, def, value);
     }
     if first {
         compare_with_console(&s.opts);
@@ -1552,6 +1559,29 @@ pub unsafe fn applying(block: *mut u8) {
                 format!("ours put in: {}", ours.join(", "))
             }
         );
+    }
+}
+
+/// A slider that the title's own menu has as well. Whichever side moved it last counts.
+const TITLE_SLIDER: &str = "motion_blur_strength";
+/// The world was there once. Before that the title loads its saved settings, and those are no choice made now.
+static WORLD_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// Makes the title's value ours if it is another one than before, unless a change of ours is on its way to the title.
+fn take_over(o: &mut Opt, title: f64) -> Option<(&'static Setting, &'static str)> {
+    if o.env.is_some() || o.queued.is_some() || o.written().or(o.title) == Some(title) {
+        return None;
+    }
+    let pick = o.def.choices.iter().position(|c| c.value == title)?;
+    o.running = Some(pick);
+    o.wanted = Some(pick);
+    Some((o.def, o.def.choices[pick].text))
+}
+
+fn keep_title_slider(s: &mut State, def: &'static Setting, value: &str) {
+    match save_choice(&s.path, &mut s.file, def, value) {
+        Ok(()) => tracing::info!(key = def.key, value, "settings: taken over from the title's own menu"),
+        Err(error) => tracing::warn!(key = def.key, %error, "settings: the title's own value could not be saved"),
     }
 }
 
@@ -1752,12 +1782,22 @@ pub unsafe fn updating(manager: usize) {
 /// scale at this frame boundary.
 pub unsafe fn asking(manager: usize, world_lod: *const f32) {
     if CHECK_DRAW.load(Ordering::Acquire) && world_drawn() {
-        let guard = state();
-        if let Some(s) = guard.as_ref()
+        let mut guard = state();
+        if let Some(s) = guard.as_mut()
             && let Some(m) = s.manager
             && s.applied.is_some()
         {
             CHECK_DRAW.store(false, Ordering::Release);
+            if !WORLD_SEEN.swap(true, Ordering::AcqRel) {
+                let block = (manager + m.current_at) as *const u8;
+                let moved = s.opts.iter_mut().find(|o| o.def.key == TITLE_SLIDER).and_then(|o| {
+                    // SAFETY: current is stable at the condition, as for the copy below.
+                    unsafe { get(block, o.def.target) }.and_then(|title| take_over(o, title))
+                });
+                if let Some((def, value)) = moved {
+                    keep_title_slider(s, def, value);
+                }
+            }
             // SAFETY: current is stable at the condition, as for the copy below.
             let current = unsafe { AppliedDraw::read((manager + m.current_at) as *const u8) };
             // SAFETY: the checked image's world scale at the same boundary.

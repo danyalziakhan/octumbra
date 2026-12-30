@@ -363,6 +363,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key.startsWith('texture_cut_') && settingValue('texture_cut') !== 'custom') {
     return { disabled: true, offHint: `Set When VRAM runs short to Custom first.` }
   }
+  if (['motion_blur_strength', 'motion_blur_scale', 'motion_blur_limit'].includes(key) && settingValue('motion_blur') === 'off') {
+    return { disabled: true, offHint: `Turn on Motion blur first.` }
+  }
   if (key === 'first_person_fov' && ['default', 'off'].includes(settingValue('first_person'))) {
     return { disabled: true, offHint: `Turn on First-person view first.` }
   }
@@ -537,7 +540,7 @@ function formatSliderReadout(
   if (key === 'first_person_fov') {
     return fovSlider(state.definitions.get(key)?.choices ?? [], val, 'Game default')
   }
-  if (hdrSliderFields.includes(key)) {
+  if (hdrSliderFields.includes(key) || key === 'motion_blur_strength') {
     const def = state.definitions.get(key)
     const nits = key === 'hdr_peak_brightness' || key === 'hdr_paper_white'
     return percentageSlider(def?.choices ?? [], val, def?.startChoice ?? '', choice => nits ? `${choice} nits` : choice)
@@ -711,7 +714,7 @@ function renderTitleSettingRow(def: Definition): string {
   if (isRes) {
     cellClass += ' wide'
     controlHtml = renderResolutionSelectHtml(id, dim.disabled)
-  } else if (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key === 'first_person_fov' || hdrSliderFields.includes(def.key) || percentageKeys.has(def.key)) {
+  } else if (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key === 'motion_blur_strength' || def.key === 'first_person_fov' || hdrSliderFields.includes(def.key) || percentageKeys.has(def.key)) {
     const sl = formatSliderReadout(def.key, current)
     controlHtml = renderSlider(id, def.key, label, sl, dim.disabled)
   } else if (def.key === 'upscaler_mode') {

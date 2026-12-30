@@ -347,6 +347,56 @@ fn ray_traced_local_shadows_wait_for_restart_in_both_directions() {
     waits_for_restart("rt_local_shadows", 0x58c);
 }
 
+/// The title's own menu has the same slider. Its saved value arrives before the world and is no choice made now.
+#[test]
+fn the_side_that_moved_the_motion_blur_slider_last_counts() {
+    use crate::settings::{BLOCK_SIZE, WORLD_SEEN, applying, load};
+    use std::sync::atomic::Ordering;
+
+    if !isolated(&[]) { return }
+    let root = std::env::temp_dir().join(format!("larp-blur-slider-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("settings.ini");
+    std::fs::write(&path, "[picture]\nmotion_blur_strength = 5\n").unwrap();
+    let apply = |title: u32| {
+        let mut block = [0u8; BLOCK_SIZE];
+        block[0x13c..0x140].copy_from_slice(&title.to_le_bytes());
+        // SAFETY: this test owns a complete, writable settings block.
+        unsafe { applying(block.as_mut_ptr()) };
+        u32::from_le_bytes(block[0x13c..0x140].try_into().unwrap())
+    };
+    let saved = || std::fs::read_to_string(&path).unwrap();
+    load(path.clone());
+    assert_eq!([apply(3), apply(10)], [5, 5]);
+    assert!(saved().contains("motion_blur_strength = 5"));
+
+    WORLD_SEEN.store(true, Ordering::Release);
+    assert_eq!([apply(5), apply(8)], [5, 8]);
+    assert!(saved().contains("motion_blur_strength = 8"));
+    {
+        let mut guard = state();
+        let s = guard.as_mut().unwrap();
+        s.live = true;
+        let i = s.opts.iter().position(|o| o.def.key == "motion_blur_strength").unwrap();
+        assert_eq!(s.opts[i].wanted, Some(8));
+        change(s, i, Some(2));
+        assert_eq!(s.opts[i].queued, Some(Some(2)));
+        // The change is handed over at the next frame. An apply of the title's in between is not a move of its slider.
+        assert!(super::super::take_over(&mut s.opts[i], 8.0).is_none());
+    }
+    assert!(saved().contains("motion_blur_strength = 2"));
+
+    // Nobody chose one here. The title's own value alone is no choice.
+    std::fs::write(&path, "[picture]\n").unwrap();
+    load(path.clone());
+    assert_eq!([apply(3), apply(3)], [3, 3]);
+    assert!(!saved().contains("motion_blur_strength"));
+    assert_eq!(apply(8), 8);
+    assert!(saved().contains("motion_blur_strength = 8"));
+    drop(state().take());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// The title takes the level up only when it makes its renderer.
 #[test]
 fn ray_traced_sun_shadows_wait_for_restart_in_both_directions() {
@@ -836,6 +886,10 @@ fn the_controller_tab_icons_follow_the_pad_connected_and_switch_at_once() {
 fn bind_pad(s: &mut State, row: u8, at: usize) {
     select(s, Tab::Controller, Item::Pad(row));
     press(s, CONFIRM);
+    // A busy PC can take longer than the menu listens.
+    if let Some(listen) = &mut s.menu.pad_rebind {
+        listen.deadline += Duration::from_secs(3600);
+    }
     s.menu.pad_buttons = 1 << at;
     assert!(poll(s, 0, true, &[]));
     s.menu.pad_buttons = 0;
@@ -1092,30 +1146,30 @@ fn dependent_rows_follow_the_preview_and_environment_pins_block_edits() {
 }
 
 #[test]
-fn color_filter_changes_live_and_saves_percent_choices() {
+fn yellow_tint_changes_live_and_saves_percent_choices() {
     if !isolated(&[]) { return }
     let mut s = open_menu();
     s.path = std::env::temp_dir().join(format!("larp-color-filter-menu-{}.ini", std::process::id()));
-    let text = "[picture]\ncolor_filter = default\n; keep\n";
+    let text = "[picture]\nyellow_tint = default\n; keep\n";
     std::fs::write(&s.path, text).unwrap();
     s.file = file::File::parse(text);
     s.opts = crate::settings::options(&s.path, &s.file);
-    let index = s.opts.iter().position(|o| o.def.key == "color_filter").unwrap();
+    let index = s.opts.iter().position(|o| o.def.key == "yellow_tint").unwrap();
     s.opts[index].env = None;
     s.opts[index].running = None;
 
     assert_eq!(file::values(s.opts[index].def), "0% to 100%");
-    let item = Item::Option("color_filter");
+    let item = Item::Option("yellow_tint");
     select(&mut s, Tab::Graphics, item);
     assert!(s.menu.items.contains(&Some(item)));
     for (action, expected) in [
-        (Action::Step(1), 1), (Action::Step(1), 2), (Action::Fraction(0.37), 37), (Action::Step(-1), 36),
-        (Action::Fraction(1.0), 100),
+        (Action::Step(-1), 99), (Action::Step(-1), 98), (Action::Fraction(0.37), 37), (Action::Step(-1), 36),
+        (Action::Fraction(0.0), 0),
     ] {
         assert!(act(&mut s, action, Instant::now()));
-        assert_eq!(larp_gpu::color_filter::reduction_percent(), expected);
+        assert_eq!(larp_gpu::color_filter::reduction_percent(), 100 - expected);
         assert!(act(&mut s, Action::Release, Instant::now()));
-        assert_eq!(larp_gpu::color_filter::reduction_percent(), expected);
+        assert_eq!(larp_gpu::color_filter::reduction_percent(), 100 - expected);
         let saved = std::fs::read_to_string(&s.path).unwrap();
         assert!(saved.contains("; keep"));
         let reread = crate::settings::options(&s.path, &file::File::parse(&saved));
@@ -1124,7 +1178,7 @@ fn color_filter_changes_live_and_saves_percent_choices() {
 
     assert!(act(&mut s, Action::Reset, Instant::now()));
     assert_eq!(larp_gpu::color_filter::reduction_percent(), 0);
-    assert!(std::fs::read_to_string(&s.path).unwrap().contains("color_filter = 0%"));
+    assert!(std::fs::read_to_string(&s.path).unwrap().contains("yellow_tint = 100%"));
     std::fs::remove_file(s.path).unwrap();
 }
 

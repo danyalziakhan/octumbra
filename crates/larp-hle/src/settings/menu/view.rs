@@ -123,7 +123,7 @@ fn value(opt: &Opt, number: Option<f64>) -> String {
     if let Some(c) = opt.def.choices.iter().find(|c| (c.value - v).abs() < 1e-4) {
         return catalog::choice(opt.def.key, c.text).into_owned();
     }
-    if matches!(opt.def.target, OptionTarget::ColorFilter | OptionTarget::EffectStrength(_)) {
+    if matches!(opt.def.target, OptionTarget::YellowTint | OptionTarget::EffectStrength(_)) {
         return format!("{v:.0}%");
     }
     if opt.def.target == OptionTarget::PanelScale {

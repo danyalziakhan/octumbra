@@ -247,7 +247,7 @@ function wireEvents(): void {
       } else if (key === 'first_person_fov') {
         saveTitleSetting(key, fovSetting(state.definitions.get(key)?.choices ?? [], idx), undefined, 180)
         syncSliderInPlace(key)
-      } else if (percentageKeys.has(key) || hdrSliderFields.includes(key)) {
+      } else if (percentageKeys.has(key) || hdrSliderFields.includes(key) || key === 'motion_blur_strength') {
         const choice = state.definitions.get(key)?.choices[idx]
         if (choice) saveTitleSetting(key, choice, undefined, 180)
         syncSliderInPlace(key)

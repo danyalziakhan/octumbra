@@ -454,7 +454,7 @@ pub fn run(
     // The title's lamp counts by shadow map size. The code at +0x151928d counts them.
     let lamps = (hash.as_str() == gi_ultra::BUILD).then(|| image.base() + 0x849_bca0);
     // SAFETY: four aligned counts in this exact image's data, which stays mapped.
-    unsafe { larp_gpu::playlog::start(lamps) };
+    unsafe { larp_gpu::playlog::start(lamps, larp_hle::effect_strength::log_motion_blur) };
     crate::hooks::letterbox(&hash, image.base(), image.info().size_of_image as usize);
     crate::hooks::rain_height_range(&hash, image.base());
     crate::record_room::install(&hash, image.base());

@@ -166,7 +166,7 @@ fn shortcut_conflict(def: &Setting, value: Option<f64>) -> bool {
 }
 
 fn previews(def: &Setting) -> bool {
-    def.key == "panel_key" || matches!(def.target, Target::FirstPersonFov | Target::PanelScale | Target::ColorFilter | Target::EffectStrength(_))
+    def.key == "panel_key" || matches!(def.target, Target::FirstPersonFov | Target::PanelScale | Target::YellowTint | Target::EffectStrength(_))
 }
 
 pub(super) fn edit(s: &mut State, item: Item, action: Action, now: Instant) -> bool {

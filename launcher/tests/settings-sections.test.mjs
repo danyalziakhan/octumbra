@@ -131,7 +131,7 @@ test('the search box advertises all three shortcuts', () => {
 test('each editable launcher, title, path and binding setting has exactly one section', () => {
   const sections = settingsSections()
   assert.equal(sections.length, 8)
-  assert.equal(raw.length, 61)
+  assert.equal(raw.length, 63)
   assert.deepEqual(engineGroups.flatMap(([, keys]) => keys).sort(), raw.map(([, key]) => key).sort())
   const actions = [...bindings.match(/const ACTION_KEYS:[^=]+= &(\[[^;]+\]);/)[1].matchAll(/"(\w+)"/g)].map(m => m[1])
   const expected = [
@@ -253,8 +253,8 @@ test('both curve controls select Linear for missing and explicit linear values',
 
 test('percentage sliders round-trip runtime choices and respect custom defaults', () => {
   assert.deepEqual([...percentageKeys].sort(), [
-    'aim_vignette', 'color_filter', 'crowd_density', 'dark_edges', 'draw_scale', 'film_grain', 'heat_haze', 'left_stick_sensitivity',
-    'lens_effects', 'map_zoom_in', 'map_zoom_out', 'panel_scale', 'right_stick_sensitivity', 'traffic_density', 'vignette',
+    'aim_vignette', 'bloom', 'crowd_density', 'dark_edges', 'draw_scale', 'film_grain', 'heat_haze', 'left_stick_sensitivity',
+    'lens_distortion', 'lens_flares', 'map_zoom_in', 'map_zoom_out', 'panel_scale', 'right_stick_sensitivity', 'traffic_density', 'vignette', 'yellow_tint',
   ])
   for (const key of percentageKeys) {
     const name = title.split('key: "' + key + '"')[1].match(/choices: (\w+)/)[1]
@@ -272,7 +272,7 @@ test('percentage sliders round-trip runtime choices and respect custom defaults'
       assert.equal(slider.isDefault, value === '100%')
       assert.equal(slider.max, choices.length - 1)
     }
-    const fallback = key === 'color_filter' ? '0%' : key.startsWith('map_zoom') ? '1x' : undefined
+    const fallback = key.startsWith('map_zoom') ? '1x' : undefined
     const auto = percentageSlider(choices, 'default', fallback)
     const defaultValue = fallback ?? '100%'
     assert.equal(auto.text, defaultValue)

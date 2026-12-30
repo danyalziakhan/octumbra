@@ -45,7 +45,7 @@ function fixture(arch = 'ampere') {
 }
 
 test('each console sets every engine tweak to its own level and nothing else, on both vendors', () => {
-  assert.equal(advanced.length, 61)
+  assert.equal(advanced.length, 63)
   for (const arch of ['blackwell', 'rdna3']) {
     const app = fixture(arch)
     app.packages = [{ id: 'streamline', status: 'Verified' }]
@@ -99,7 +99,7 @@ test('undo keeps a tweak that was changed after the console choice', () => {
 
 test('a console choice keeps the player settings and the size that Auto gave', () => {
   const player = { ray_reconstruction: 'off', raw_reflections: 'off', reflex: 'off',
-    texture_cut_nearest: 'standard', vignette: '20%', color_filter: '70%', motion_blur: 'off', draw_scale: '92%' }
+    texture_cut_nearest: 'standard', vignette: '20%', yellow_tint: '70%', motion_blur: 'off', draw_scale: '92%' }
   const app = fixture()
   Object.assign(app.values, player)
   Object.assign(app.hardware, { displayWidth: 3840, displayHeight: 2160 })

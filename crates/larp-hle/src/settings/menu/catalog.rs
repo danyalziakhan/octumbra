@@ -122,7 +122,8 @@ pub(super) fn groups(tab: Tab) -> &'static [Group] {
         Tab::DualSense => PLAYSTATION,
         Tab::Game => &[GENERAL, CAMERA, FIXES],
         Tab::Advanced => &[
-            RENDERING, PRESENTATION, RAY_TRACING, LIGHTING, SHADOWS, WATER, VOLUMETRICS, TEXTURES, GEOMETRY, CHARACTERS,
+            RENDERING, PRESENTATION, MOTION_BLUR, RAY_TRACING, LIGHTING, SHADOWS, WATER, VOLUMETRICS, TEXTURES, GEOMETRY,
+            CHARACTERS,
         ],
     }
 }
@@ -456,22 +457,22 @@ options! {
     }
     EFFECTS("Effects") {
         "motion_blur" => row("Motion blur", "Blurs fast movement."),
-        "motion_blur_scale" => row("Motion blur strength", "How strong the blur is.")
-            .when(|v| v("motion_blur") > 0.0),
-        "motion_blur_limit" => row("Motion blur limit", "The longest streak the blur can make.")
-            .when(|v| v("motion_blur") > 0.0),
+        "motion_blur_strength" => row("Motion blur strength",
+            "The same slider as in the game's own settings, here for convenience. A change on either side shows on the other.")
+            .slider().when(|v| v("motion_blur") > 0.0),
         "depth_of_field" => row("Depth of field", "Blurs whatever is outside the camera's focus, mostly in cutscenes."),
-        "color_filter" => row("Color filter",
-            "Reduces the yellow cast in the picture. 0% leaves it unchanged; 100% gives the strongest correction.").slider(),
         "dark_edges" => row("Dark screen edges", "Shades the picture toward its edges, mostly at the top. Visible in most scenes.").slider(),
         "vignette" => row("Vignette",
-            "Darkens the corners in some scenes, and while you aim or drive fast. Usually off in normal play.").slider(),
+            "Darkens the corners in some scenes. Usually off in normal play.").slider(),
         "aim_vignette" => row("Aim and speed vignette", "Darkens the corners while you aim or drive fast.").slider(),
+        "yellow_tint" => row("Yellow tint", "Yellow cast of the picture. 100% is the original look, 0% removes the most.").slider(),
+        "bloom" => row("Bloom", "Glow around bright lights and surfaces.").slider(),
+        "lens_flares" => row("Lens flares", "Flares and streaks that bright light, such as the sun, draws across the lens.").slider(),
         "heat_haze" => row("Heat haze", "Shimmer above hot roads and engines.").slider(),
+        "lens_distortion" => row("Lens distortion",
+            "Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.").slider(),
         "film_grain" => row("Film grain",
             "Fine noise over the picture, like on film. Only some scenes and effects use it. Usually off in normal play.").slider(),
-        "lens_effects" => row("Lens effects",
-            "Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.").slider(),
     }
     EXPERIMENTAL("Experimental") {
         "small_geometry_blocks" => row("Smaller 3D model blocks",
@@ -587,6 +588,12 @@ options! {
     PRESENTATION("Presentation") {
         "sync_interval" => row("Sync interval",
             "How many display refreshes each frame lasts. Only sets the frame rate when the game's limit is zero."),
+    }
+    MOTION_BLUR("Motion blur") {
+        "motion_blur_scale" => row("Motion blur scale", "How strong the blur is.")
+            .when(|v| v("motion_blur") > 0.0),
+        "motion_blur_limit" => row("Motion blur limit", "The longest streak the blur can make.")
+            .when(|v| v("motion_blur") > 0.0),
     }
     RAY_TRACING("Ray tracing") {
         "rt_directional_shadows" => row("Ray-traced sun shadows", "Quality of ray-traced shadows cast by the sun."),
@@ -838,7 +845,6 @@ fn parent(key: &str) -> Option<&'static str> {
         "upscaler_mode" | "upscaler_sharpener" | "upscaler_sharpening" => "upscaler",
         "raw_reflections" => "ray_reconstruction",
         "frame_generator" => "frame_generation",
-        "motion_blur_scale" | "motion_blur_limit" => "motion_blur",
         "hdr_peak_brightness" | "hdr_paper_white" | "hdr_black_level" | "hdr_brightness" => "hdr",
         "panel_scale" | "panel_key" | "panel_position" => "perf_overlay",
         "first_person_fov" => "first_person",
@@ -1103,6 +1109,7 @@ mod tests {
             ("hdr_black_level", "hdr", true),
             ("hdr_paper_white", "hdr", true),
             ("first_person_fov", "first_person", true),
+            ("motion_blur_strength", "motion_blur", true),
             ("motion_blur_limit", "motion_blur", true),
             ("motion_blur_scale", "motion_blur", true),
             ("frame_warp_reach", "frame_warp", true),

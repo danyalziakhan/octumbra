@@ -52,8 +52,10 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **DLSS INT8** for RTX 20 and 30 cards is now two settings. **DLSS RR INT8** speeds up Ray Reconstruction and is on by default. **DLSS SR INT8** is for upscaling.
 - **Draw distance, traffic and pedestrian density** move in steps of 5%.
 - **Vignette**, **Aim and speed vignette**, **Dark screen edges** and **Heat haze** take any value from 0% to 100% and change without a restart.
-- Added **Film grain** and **Lens effects**, from 0% to 100%.
-- The color filter takes any value from 0% to 100%.
+- Added sliders for **Bloom**, **Lens flares**, **Lens distortion** and **Film grain**, from 0% to 100%. They change without a restart. At 0%, lens flares and the two largest bloom passes are skipped.
+- **Vignette** no longer changes the darkening while you aim or drive fast. **Aim and speed vignette** sets that alone.
+- **Motion blur scale** and **Motion blur limit** are now engine tweaks and part of the console presets. **PS5 Pro** uses its real scale of 1.5.
+- The setting for the yellow cast is now called **Yellow tint**. 100% is the original look and 0% removes the most, like the other effect sliders.
 - The advanced F9 overlay shows for each of five distances whether low VRAM is lowering textures right now, and by how much.
 - F9 and F10 now only say what limits the frame rate, without advice on what to change. The F9 overlay is also shorter.
 - **Series S, Series X and PS5 Pro** now change the engine tweaks only. Resolution, upscaling, reflections and Reflex stay as you set them.

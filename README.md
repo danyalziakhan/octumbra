@@ -5,7 +5,7 @@
 Better light and shadows on graphics cards with 8 GB. The name joins *octo* for eight and *umbra* for shadow.
 It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX 3070 Ti.
 
-**There are no releases or ready-made builds.** This repository holds source code only. You build Octumbra yourself with one command.
+**You can build Octumbra yourself with one command.** The profile we recorded in the game is included, so your build is fully optimized.
 
 ## What is different
 

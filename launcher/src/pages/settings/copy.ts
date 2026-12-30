@@ -125,7 +125,11 @@ export const settingCopy: Record<string, SettingCopy> = {
     impact: { CPU: 2 },
   },
   motion_blur: { label: 'Motion blur', impact: { GPU: 1 } },
-  motion_blur_scale: { label: 'Motion blur strength' },
+  motion_blur_strength: {
+    label: 'Motion blur strength',
+    description: 'The same slider as in the game\'s own settings, here for convenience. A change on either side shows on the other.',
+  },
+  motion_blur_scale: { label: 'Motion blur scale' },
   faster_startup: { label: 'Faster startup', description: 'Skips the camera flight between loading a save and playing.' },
   map_zoom_out: { label: 'Max map zoom out', description: 'How much farther out the pause menu map can zoom than in the original game.' },
   map_zoom_in: { label: 'Max map zoom in', description: 'How much closer in the pause menu map can zoom than in the original game.' },
@@ -135,7 +139,9 @@ export const settingCopy: Record<string, SettingCopy> = {
     description: 'Blurs whatever is outside the camera’s focus, mostly in cutscenes.',
     impact: { GPU: 1 },
   },
-  vignette: { label: 'Vignette', description: 'Darkens the corners in some scenes, and while you aim or drive fast. Usually off in normal play.' },
+  bloom: { label: 'Bloom', description: 'Glow around bright lights and surfaces.' },
+  lens_flares: { label: 'Lens flares', description: 'Flares and streaks that bright light, such as the sun, draws across the lens.' },
+  vignette: { label: 'Vignette', description: 'Darkens the corners in some scenes. Usually off in normal play.' },
   aim_vignette: {
     label: 'Aim and speed vignette',
     description: 'Darkens the corners while you aim or drive fast.',
@@ -146,7 +152,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   },
   heat_haze: { label: 'Heat haze', description: 'Shimmer above hot roads and engines.' },
   film_grain: { label: 'Film grain', description: 'Fine noise over the picture, like on film. Only some scenes and effects use it. Usually off in normal play.' },
-  lens_effects: { label: 'Lens effects', description: 'Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.' },
+  lens_distortion: { label: 'Lens distortion', description: 'Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.' },
   neural_rendering: {
     label: 'Neural Rendering',
     description: 'AI-enhanced lighting for RTX GPUs. Uses a lot of performance and VRAM.',

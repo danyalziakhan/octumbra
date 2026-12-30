@@ -68,14 +68,14 @@ pub(crate) const WATCHED: [(&str, &str); 33] = [
 ];
 
 /// Starts the log. `lamps` is where a known build counts its lamps by shadow map size,
-/// as four `u32`.
+/// as four `u32`. `each_second` is called on the log's thread.
 ///
 /// # Safety
 /// `lamps` is aligned and readable, 16 bytes, for as long as the process runs.
-pub unsafe fn start(lamps: Option<usize>) {
+pub unsafe fn start(lamps: Option<usize>, each_second: fn()) {
     let made = std::thread::Builder::new().name("octumbra play log".into()).spawn(move || {
         // SAFETY: as this function's contract.
-        unsafe { run(lamps) }
+        unsafe { run(lamps, each_second) }
     });
     if let Err(e) = made {
         tracing::warn!("play log: not started: {e}");
@@ -84,7 +84,7 @@ pub unsafe fn start(lamps: Option<usize>) {
 
 /// # Safety
 /// As [`start`].
-unsafe fn run(lamps: Option<usize>) {
+unsafe fn run(lamps: Option<usize>, each_second: fn()) {
     let mut programs = crate::pipeline::headroom::Watch::new(WATCHED.iter().map(|(hash, _)| *hash));
     let mut seen: Vec<[u32; 4]> = Vec::new();
     let mut released = 0;
@@ -92,6 +92,7 @@ unsafe fn run(lamps: Option<usize>) {
     let mut outside = Outside::default();
     for second in 1u32.. {
         std::thread::sleep(Duration::from_secs(1));
+        each_second();
         if let Some(at) = lamps {
             // SAFETY: four aligned counts of the title's ([`start`]). It may be writing them.
             seen.push(std::array::from_fn(|i| unsafe { &*(at as *const AtomicU32).add(i) }.load(Relaxed)));

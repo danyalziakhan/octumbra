@@ -21,7 +21,7 @@ const HISTORY: u64 = 0x34fb_51b8_a031_2e82;
 /// The light of the probes for each pixel. Of this one the buffers it reads are saved, which hold the probes.
 const GATHER: u64 = 0x2dc3_64df_5d32_78b8;
 /// Of these only what they write is saved, with their constants.
-const OUTPUTS_OF: [u64; 25] = [
+const OUTPUTS_OF: [u64; 28] = [
     // Occlusion with its main direction: found on the screen, then filtered.
     0x1171_43a2_78e9_a631,
     0x6edb_bef1_8c70_bf09,
@@ -50,6 +50,10 @@ const OUTPUTS_OF: [u64; 25] = [
     0xb1eb_5db3_61c1_0621,
     0xc078_2359_1d4c_66c0,
     0xa7ea_75e2_653e_54d1,
+    // Fog and clouds at half size, put together with the frames before. The last number says how sure a point is.
+    0xdb96_7f7b_25eb_a39a,
+    0xe1a4_af1d_3785_a7ab,
+    0x982f_3ccc_d5c0_4294,
 ];
 /// How the light of the probes comes about. Only in a light recording.
 const PROBES: [u64; 4] = [

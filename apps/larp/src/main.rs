@@ -20,6 +20,7 @@ mod pieces;
 mod rain;
 mod record_room;
 mod run;
+mod second_look;
 mod shader;
 mod subrender;
 mod shader_manifest;
@@ -86,9 +87,7 @@ fn tune_allocator() {
 #[used]
 static BUILD_ID: &str = concat!("OCTUMBRA-BUILD-ID:", env!("OCTUMBRA_BUILD_ID"), ";");
 
-/// Octumbra's own version. The package version stays at 0.9.2 because it is part of the function
-/// names, and the PGO profile is matched by those.
-const VERSION: &str = "1.0.0";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Parser)]
 #[command(

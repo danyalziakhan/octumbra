@@ -77,6 +77,13 @@ pub fn remember_window(exe: &Path) {
 fn start_pgo_flusher() {
     unsafe extern "C" {
         fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_set_filename(name: *const std::ffi::c_char);
+    }
+    // In normal play. Each flush adds all counts so far to the end of the file, and merge-pgo.ps1 uses the last.
+    if std::env::var_os("LLVM_PROFILE_FILE").is_none() {
+        const FILE: &str = concat!(env!("OCTUMBRA_PGO_RAW"), "/play-%p.profraw\0");
+        // SAFETY: a string with its end, which lives as long as the program.
+        unsafe { __llvm_profile_set_filename(FILE.as_ptr().cast()) };
     }
     let _ = std::thread::Builder::new().name("pgo-flush".into()).spawn(|| {
         loop {
@@ -360,9 +367,11 @@ pub fn run(
     // SAFETY: the mapped image for this hash, before any title thread starts.
     let [
         objects, stall, memory, lists, placed, items, waits, calls, jobs, queues, request, vehicle, parts, model, visible,
+        junction, part, ground, touched,
     ] = unsafe { larp_loader::enable_title_stops(&hash, image.base(), script_guard) };
     tracing::info!(
         objects, stall, memory, lists, placed, items, waits, calls, jobs, queues, request, vehicle, parts, model, visible,
+        junction, part, ground, touched,
         "title stops answered"
     );
     // SAFETY: as above.
@@ -470,6 +479,11 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
+    // Last, as it copies some of the title's code with the patches in it.
+    if hash.as_str() == gi_ultra::BUILD {
+        // SAFETY: this image is mapped for the original hash, before any title thread starts.
+        unsafe { crate::second_look::install(image.base()) };
+    }
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

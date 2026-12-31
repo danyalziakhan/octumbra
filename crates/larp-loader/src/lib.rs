@@ -22,6 +22,7 @@
 //!    on, pass every thread start and end on to the attached images.
 
 pub mod callhook;
+mod code_copy;
 mod console_insn;
 mod crash;
 mod frame_batch_take;
@@ -57,6 +58,7 @@ pub use kind_lookup_guard::enable_kind_lookup_guard;
 pub use script_guard::{enable_script_guard, script_guard_notice};
 pub use script_report::report_script_faults;
 pub use after::call_after;
+pub use code_copy::{CodeCopy, CopyError, Named, copy_code};
 pub use detour::{DetourError, call_site, call_stub, detour, jump_site, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};

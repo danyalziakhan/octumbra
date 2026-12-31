@@ -43,7 +43,7 @@
 //! virtual functions, whose layout is checked at start ([`Layout`]).
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1360,6 +1360,39 @@ fn halton(index: i32, base: i32) -> f32 {
     result
 }
 
+/// The steps that fit the picture sizes alone.
+static SHORT_STEPS: AtomicI32 = AtomicI32::new(0);
+/// The title's own count of steps, in its upscaler's object. It takes its frame number modulo this, and its offsets
+/// from a sequence of its own (0x28ef584), so [`QUERY_JITTER_OFFSET`] never comes.
+static TITLE_STEPS: AtomicPtr<i32> = AtomicPtr::new(std::ptr::null_mut());
+/// How far before its context the title keeps that count (+0x10c and +0x128 there).
+const STEPS_BEFORE_CONTEXT: usize = 0x1c;
+
+/// Ray Reconstruction can come and go in play, and the title asks for the count only once.
+fn keep_steps(context: *mut *mut c_void) {
+    let at = TITLE_STEPS.load(Relaxed);
+    if at.is_null() || at as usize + STEPS_BEFORE_CONTEXT != context as usize {
+        return;
+    }
+    let steps = steps_now(SHORT_STEPS.load(Relaxed), crate::rr::ready());
+    // SAFETY: a field of the object that holds this context. The title is in a call with it now, on the thread that counts.
+    unsafe {
+        if at.read() != steps {
+            at.write(steps);
+        }
+    }
+}
+
+/// How many steps the jitter has without Ray Reconstruction. As FSR: 8 times the ratio of pixel areas.
+/// NVIDIA asks for at least 32 with it (RR guide §3.6). Raw reflections still tell each two of the 32 apart.
+fn jitter_steps(render: u32, display: u32) -> i32 {
+    ((8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32).max(1)
+}
+
+fn steps_now(short: i32, rr: bool) -> i32 {
+    if rr { short.max(32) } else { short }
+}
+
 /// `ffxQuery(context, description)`: on an FSR context the runtime's
 /// answer ([`crate::fsr::query`]), else answered here.
 pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
@@ -1394,10 +1427,15 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
             if render == 0 || out.is_null() {
                 return FFX_PARAMETER;
             }
-            // As FSR: 8 times the ratio of pixel areas.
-            let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32;
+            // SAFETY: made by `create_context`, alive until the title destroys it.
+            let xess = !ctx.is_null() && unsafe { (*ctx.cast::<Context>()).xess.is_some() };
+            let short = jitter_steps(render, display);
+            SHORT_STEPS.store(short, Relaxed);
+            let count = steps_now(short, !xess && crate::rr::ready());
             // SAFETY: the title's out pointer.
             unsafe { out.write(count) };
+            let own = !xess && out as usize + STEPS_BEFORE_CONTEXT == context as usize;
+            TITLE_STEPS.store(if own { out } else { std::ptr::null_mut() }, Relaxed);
             FFX_OK
         }
         QUERY_JITTER_OFFSET => {
@@ -2500,6 +2538,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     if ctx.is_null() {
         return FFX_PARAMETER;
     }
+    keep_steps(context);
     let shared = ctx.cast::<Context>().cast_const();
     // SAFETY: made by `create_context`, alive until the title destroys it.
     let ctx = unsafe { &*shared };
@@ -3733,6 +3772,19 @@ mod tests {
         let outside = padded.evaluation_sizes([1712, 960], || Some(RenderSizes::fixed([1707, 960])));
         assert_eq!(outside, RenderSizes::fixed(padded.render));
         assert!(!outside.contains([1707, 960]));
+    }
+
+    #[test]
+    fn ray_reconstruction_has_32_jitter_steps_that_raw_reflections_tell_apart() {
+        use super::{jitter_steps, steps_now};
+        assert_eq!([jitter_steps(1472, 1920), jitter_steps(640, 1920)], [13, 72]);
+        assert_eq!([(13, false), (13, true), (72, true)].map(|(short, rr)| steps_now(short, rr)), [13, 32, 72]);
+        // The title's own sequence (0x28ef584).
+        let at = |i: i32| [0.754_877_7f32, 0.569_840_3].map(|step| (i as f32 * step).fract());
+        for (a, b) in (0..72).flat_map(|a| (0..a).map(move |b| (a, b))) {
+            let ([ax, ay], [bx, by]) = (at(a), at(b));
+            assert!((ax - bx).abs().max((ay - by).abs()) > 0.06, "{a} and {b}");
+        }
     }
 
     #[test]

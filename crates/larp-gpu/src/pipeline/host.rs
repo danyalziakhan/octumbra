@@ -1165,6 +1165,8 @@ pub(crate) struct HostPipeline {
     pub(crate) indirect: crate::indirect::PipelineFlags,
     /// The raw reflection form of one of Beer RR's five programs.
     pub(crate) raw: Option<Box<super::rr_raw::RawSibling>>,
+    /// The form of a light gather that reads two sets of probes.
+    pub(crate) look: Option<Box<crate::second_look::Gather>>,
     /// Whether any thread has finished binding the PSO yet ([`FirstBind`]).
     pub(crate) first_bind: FirstBind,
     pub(crate) static_data_params: u64,
@@ -1609,8 +1611,12 @@ impl HostPipeline {
             [stage] if built.compute => super::rr_raw::RawSibling::of(stage, &built.root),
             _ => None,
         };
+        let look = match &built.stages[..] {
+            [stage] if built.compute => crate::second_look::Gather::of(stage, &built.root),
+            _ => None,
+        };
         Some(HostPipeline {
-            built, indirect, raw, first_bind: FirstBind::default(), static_data_params, rtas_params, view_uses, share_inputs,
+            built, indirect, raw, look, first_bind: FirstBind::default(), static_data_params, rtas_params, view_uses, share_inputs,
         })
     }
 }

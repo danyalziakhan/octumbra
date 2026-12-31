@@ -462,6 +462,23 @@ pub(crate) fn raw_bounced_light(code: &[u8]) -> Option<&'static [u8]> {
     (code.get(4..20)? == BOUNCED_LIGHT).then_some(RAW_BOUNCED_LIGHT)
 }
 
+/// The forms of the light gathers for a second set of probes, with the digest of the bundled file each stands for.
+static SECOND_LOOK: [([u8; 16], &[u8]); 2] = [
+    (
+        0x12bd_8d42_e0b5_1b9d_f1ab_666c_b7b5_3563_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/2dc364df5d3278b8.look.compute.dxil"),
+    ),
+    (
+        0x2442_49d2_ff3b_bd35_5995_025f_d9c8_14bb_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/940c2635dc1312f4.look.compute.dxil"),
+    ),
+];
+
+/// What stands in for `code` with a second set of probes. None where `code` is a player's own file.
+pub(crate) fn second_look(code: &[u8]) -> Option<&'static [u8]> {
+    SECOND_LOOK.iter().find(|(bundled, _)| code.get(4..20) == Some(bundled)).map(|(_, form)| *form)
+}
+
 /// Forms that read a hit triangle from the structure where it has no copy (`crate::corners`), for
 /// the programs that read the positions' pool. With each, the digest of the bundled file it stands for.
 static CORNER_FORMS: [(ReplacementKey, [u8; 16], &[u8]); 6] = [
@@ -2012,6 +2029,10 @@ mod tests {
             include_str!("../../../shaders/replace/shadow_atlas_byte.hlsli"),
             include_str!("../../../shaders/forms/34fb51b8a0312e82.raw.compute.hlsl"),
             include_str!("../../../shaders/replace/34fb51b8a0312e82.compute.hlsl"),
+            include_str!("../../../shaders/forms/2dc364df5d3278b8.look.compute.hlsl"),
+            include_str!("../../../shaders/replace/2dc364df5d3278b8.compute.hlsl"),
+            include_str!("../../../shaders/forms/940c2635dc1312f4.look.compute.hlsl"),
+            include_str!("../../../shaders/replace/940c2635dc1312f4.compute.hlsl"),
         ] {
             hash.update(source.replace("\r\n", "\n").as_bytes());
         }
@@ -2019,13 +2040,16 @@ mod tests {
             hash.update(form.bytes);
         }
         hash.update(super::RAW_BOUNCED_LIGHT);
+        for (_, form) in &super::SECOND_LOOK {
+            hash.update(form);
+        }
         hash.update(include_str!("../../../shaders/replace/hit_corners.hlsli").as_bytes());
         for ((key, _), _, bytes) in &super::CORNER_FORMS {
             let source = format!("{}/../../shaders/replace/{key}.compute.hlsl", env!("CARGO_MANIFEST_DIR"));
             hash.update(std::fs::read_to_string(source).unwrap().replace("\r\n", "\n").as_bytes());
             hash.update(bytes);
         }
-        assert_eq!(hash.finalize().to_hex().as_str(), "87c8675ee4178b3eebb13ecb729ea6c4962e6ba52f0dbfa6726acb9e5cab02db");
+        assert_eq!(hash.finalize().to_hex().as_str(), "a489f9194b41fc4430e9632cd729780f7377402b47f18c5eb63671c04f9ae3db");
     }
 
     #[test]

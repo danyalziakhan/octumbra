@@ -166,10 +166,61 @@ struct ProbeWords
     uint2 u3;
 };
 
+#ifdef SECOND_LOOK
+// The title's five views of its probes lie once more in the view heap, for the second set.
+// ud[0].x is the first of them plus one, or 0 without a second set. ud[0].y holds the shifts of the two raw views.
+static bool second_set = false;
+static const uint SET_RECORDS = 0u, SET_SH = 1u, SET_AGE = 2u, SET_ATLAS = 3u, SET_OFFSET = 4u;
+
+uint set_bias(uint view)
+{
+    return ((ud[0].y >> (view << 1u)) & 3u) << 2u;
+}
+#endif
+
+uint3 load_probe(uint base, uint off)
+{
+#ifdef SECOND_LOOK
+    [branch]
+    if (second_set)
+    {
+        ByteAddressBuffer records = ResourceDescriptorHeap[ud[0].x - 1u + SET_RECORDS];
+        return records.Load3(raw_off(set_bias(SET_RECORDS), off));
+    }
+#endif
+    return probeBuf.Load3(raw_off(base, off));
+}
+
+float4 load_atlas(float2 uv, float mip)
+{
+#ifdef SECOND_LOOK
+    [branch]
+    if (second_set)
+    {
+        Texture2D<float4> atlas = ResourceDescriptorHeap[ud[0].x - 1u + SET_ATLAS];
+        return atlas.SampleLevel(s0, uv, mip);
+    }
+#endif
+    return probeAtlasTex.SampleLevel(s0, uv, mip);
+}
+
 ProbeWords load_probe_sh(uint shBase, int probeIdx)
 {
     uint elemOff = asuint(probeIdx) * 56u;
     ProbeWords w;
+#ifdef SECOND_LOOK
+    [branch]
+    if (second_set)
+    {
+        ByteAddressBuffer sh = ResourceDescriptorHeap[ud[0].x - 1u + SET_SH];
+        const uint base = set_bias(SET_SH);
+        w.u0 = sh.Load4(raw_off(base, elemOff));
+        w.u1 = sh.Load4(raw_off(base, elemOff + 16u));
+        w.u2 = sh.Load4(raw_off(base, elemOff + 32u));
+        w.u3 = sh.Load2(raw_off(base, elemOff + 48u));
+        return w;
+    }
+#endif
     w.u0 = shBuf.Load4(raw_off(shBase, elemOff));
     w.u1 = shBuf.Load4(raw_off(shBase, elemOff + 16u));
     w.u2 = shBuf.Load4(raw_off(shBase, elemOff + 32u));
@@ -235,6 +286,10 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 
     uint2 cbMain32zw = cbMain_d[2].zw; // +32 .zw
     const uint frameIndex = cbMain32zw.x;
+#ifdef SECOND_LOOK
+    // Next to a pixel lie pixels with the other set, and each pixel changes sets every frame.
+    second_set = (ud[0].x != 0u) & (((pixX + pixY + frameIndex) & 1u) != 0u);
+#endif
     const uint packFlag   = cbMain32zw.y;
 
     // 2. Depth == 0 or optional 16x16 tile skip mask -> unified early clear.
@@ -405,7 +460,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
             for (int layer = 0; layer < layerCap; ++layer)
             {
                 uint probeIdx = (uint)layer * gridStride + cellIdx;
-                uint3 pRaw = probeBuf.Load3(raw_off(probeBase, probeIdx * 12u));
+                uint3 pRaw = load_probe(probeBase, probeIdx * 12u);
                 float pZ = asfloat(pRaw.y);
                 if (pZ < 0.0f)
                 {
@@ -622,6 +677,14 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     // 8. Store GI roughness/probe-age metadata.
     const uint probeMetaIdx = min(asuint(selectedProbe), BUF_MAX_INDEX);
     uint  ageByte = asuint(probeAgeBuf[probeMetaIdx].y);
+#ifdef SECOND_LOOK
+    [branch]
+    if (second_set)
+    {
+        Buffer<float4> ages = ResourceDescriptorHeap[ud[0].x - 1u + SET_AGE];
+        ageByte = asuint(ages[probeMetaIdx].y);
+    }
+#endif
     float agePow  = asfloat(cbMain_d[8].x);
     float ageVal  = exp2(agePow * log2(mad(-0.00392156886f, (float)ageByte, 1.0f)));
 
@@ -645,7 +708,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint3 selProbeRaw = 0u;
     if (doSpec1 | doSpec2 | isEvenPix)
     {
-        selProbeRaw = probeBuf.Load3(raw_off(probeBase, asuint(selectedProbe) * 12u));
+        selProbeRaw = load_probe(probeBase, asuint(selectedProbe) * 12u);
     }
 
     if (doSpec1 | doSpec2)
@@ -710,11 +773,11 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 
             float res0 = (float)(8u >> ((uint)mip0 & 31u));
             float2 uv0 = mad(8.0f * clamp(octUV * res0, 0.5f, res0 - 0.5f), 1.0f / res0, tileXY) * invAtlasSize;
-            float3 s0rgb = probeAtlasTex.SampleLevel(s0, uv0, mip0).xyz;
+            float3 s0rgb = load_atlas(uv0, mip0).xyz;
 
             float res1 = (float)(8u >> ((uint)mip1 & 31u));
             float2 uv1 = mad(8.0f * clamp(octUV * res1, 0.5f, res1 - 0.5f), 1.0f / res1, tileXY) * invAtlasSize;
-            float3 s1rgb = probeAtlasTex.SampleLevel(s0, uv1, mip1).xyz;
+            float3 s1rgb = load_atlas(uv1, mip1).xyz;
 
             float3 specRGB = lerp(s0rgb, s1rgb, mipFrac);
             if (sp == 0u)
@@ -746,6 +809,14 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 
         float invRange = asfloat(cbTile_d[172].w); // +2752 .w
         uint p16 = asuint(probeColorBuf[probeMetaIdx].x);
+#ifdef SECOND_LOOK
+        [branch]
+        if (second_set)
+        {
+            Buffer<float4> offsets = ResourceDescriptorHeap[ud[0].x - 1u + SET_OFFSET];
+            p16 = asuint(offsets[probeMetaIdx].x);
+        }
+#endif
 
         float c0 = saturate((float)(p16 & 63u) * 0.0158730168f);
         float c1 = saturate((float)((p16 >> 6u) & 31u) * 0.0322580636f);

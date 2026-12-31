@@ -8863,7 +8863,9 @@ impl State {
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
         let token = if compute && crate::rrraw::armed() { self.raw_bind_token(p) } else { crate::rrraw::state::Token::STOCK };
-        let pso = p.bound_pso(token);
+        // Its form gives the title's picture until a second set is found below.
+        let look = p.look.as_deref().filter(|_| compute && crate::second_look::ready());
+        let pso = look.map_or_else(|| p.bound_pso(token), |look| &look.pso);
         if self.host_pipeline != pso.as_raw() as usize {
             let list_id = list.id();
             if self.kept_list != list_id {
@@ -9513,6 +9515,14 @@ impl State {
                             self.scratch.values = v;
                         }
                         return false;
+                    }
+                    self.sent.sync_epochs(compute, epochs(), p.static_data_params, p.rtas_params);
+                }
+                if let (Some(look), Some((heap, host, heap_key, staged_here, _, _))) = (look, list_ctx) {
+                    if let Some(second) = self.second_set(list, heap, host, heap_key, staged_here, look) {
+                        values[..2].copy_from_slice(&second);
+                    } else {
+                        once!("second look: a gather binds probes without a second set, it reads the title's alone");
                     }
                     self.sent.sync_epochs(compute, epochs(), p.static_data_params, p.rtas_params);
                 }
@@ -13024,6 +13034,53 @@ impl State {
             self.bundle_records.insert(idx, bundle, records, first, shifts);
         }
         Some(first)
+    }
+
+    /// The first two user words of a gather with two sets: where the views of the second set lie in the view heap, plus
+    /// one, and the shifts of its raw views.
+    fn second_set(
+        &mut self,
+        list: &HostList,
+        heap: &crate::descriptor::Heap,
+        host: &crate::descriptor::host::HostHeap,
+        heap_key: usize,
+        staged_here: Option<(u32, u32)>,
+        look: &crate::second_look::Gather,
+    ) -> Option<[u32; 2]> {
+        let mut first = [[0; 4]; 5];
+        for (words, &(root, entry, _)) in first.iter_mut().zip(&look.views) {
+            let &Root::Table(table) = self.roots_ref(true).get(usize::from(root))? else { return None };
+            if entry >= view_records_in(heap, table) {
+                return None;
+            }
+            *words = crate::descriptor::record_words(table + u64::from(entry) * 32);
+        }
+        let second = crate::second_look::twins(&first)?;
+        let mut slots = [0; 5];
+        let mut shifts = 0;
+        for (i, (words, &(root, entry, shape))) in second.into_iter().zip(&look.views).enumerate() {
+            let (slot, bias) = self.promoted_table_view_slot(
+                list, host, heap, heap_key, staged_here, true, root, entry, shape, ResourceType::Srv, true,
+                Some(ResolvedInput::of(words)), &mut false, &mut false,
+            )?;
+            // A null view would read as darkness.
+            if self.null_srv_of_shape(heap_key, host, shape) == Some(slot) {
+                return None;
+            }
+            slots[i] = slot;
+            shifts |= ((bias >> 2) & 3) << (2 * i);
+        }
+        let first = match contiguous_bundle(&slots) {
+            Some(first) => first,
+            None => self.finish_bundle(&slots, heap_key, ResourceType::Srv, |state, sources| {
+                let first = state.bundle_run(heap_key, host, sources.len() as u32)?;
+                host.copy_bundle(first, sources);
+                Some(first)
+            })?,
+        };
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!("second look: a gather is bound with both sets"));
+        Some([first + 1, shifts])
     }
 
     fn finish_bundle(

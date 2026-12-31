@@ -111,7 +111,8 @@ pub(crate) fn noted(table: u64) -> Option<u64> {
 /// What describes `table`, bound with no fill of the calling thread's
 /// before it: the persistent table at that address, else nothing.
 pub(crate) fn unfilled(table: u64) -> Described {
-    persistent().and_then(|p| p.at(table)).map_or(Described::None, Described::Persistent)
+    let at = |tables: &Persistent| tables.at(table);
+    persistent().and_then(at).or_else(|| ADDED.get().and_then(at)).map_or(Described::None, Described::Persistent)
 }
 
 /// The size in slots of the table `described` describes, with its entries
@@ -131,7 +132,10 @@ pub(crate) fn entries_for_bind(
     let (layout, persistent) = match described {
         Described::None => return None,
         Described::Transient(layout) => (layout, false),
-        Described::Persistent(i) => (*persistent()?.layouts.get(i as usize)?, true),
+        Described::Persistent(i) => {
+            let layout = |tables: &Persistent| tables.layouts.get(i as usize).copied();
+            (persistent().and_then(layout).or_else(|| ADDED.get().and_then(layout))?, true)
+        }
     };
     if layout == 0 {
         return None;
@@ -582,9 +586,51 @@ fn persistent() -> Option<&'static Persistent> {
     Some(p)
 }
 
+/// Tables of ours beside the title's, numbered after them. Made once.
+static ADDED: OnceLock<Persistent> = OnceLock::new();
+
+/// Adds persistent tables of ours, each as its address and its layout. `false` if there are some already.
+///
+/// # Safety
+/// The tables lie in the title's view heap and stay for good, as do their layouts, which are the title's.
+pub unsafe fn add_tables(added: &[(u64, u64)]) -> bool {
+    let first = OBJECTS[1].load(Relaxed);
+    let mut layouts = vec![0; first];
+    let mut tables = Vec::with_capacity(added.len());
+    for (i, &(start, layout)) in added.iter().enumerate() {
+        layouts.push(layout);
+        // SAFETY: by contract.
+        let slots = u64::from(unsafe { ((layout + 8) as *const u16).read_unaligned() });
+        tables.push(Table { start, end: start + 32 * slots, index: (first + i) as u32 });
+    }
+    tables.sort_by_key(|t| t.start);
+    let (low, high) = (tables.first().map_or(0, |t| t.start), tables.iter().map(|t| t.end).max().unwrap_or(0));
+    let writes = layouts.iter().map(|_| AtomicU64::new(0)).collect();
+    ADDED.set(Persistent { tables, layouts: layouts.into_boxed_slice(), writes, low, high }).is_ok()
+}
+
+/// The entries of a persistent table laid out by `layout`, each its index in the table.
+///
+/// # Safety
+/// A layout of the title's.
+pub(crate) unsafe fn persistent_entries(layout: u64) -> Vec<u32> {
+    // SAFETY: by contract. Its words follow at +24.
+    let (header, words) = unsafe {
+        let byte = |at: u64| ((layout + at) as *const u8).read();
+        let count = ((layout + 8) as *const u16).read_unaligned();
+        let header = Layout { count, sizes: [byte(10), byte(11), byte(12), byte(13), byte(15)] };
+        (header, std::slice::from_raw_parts((layout + 24) as *const [u8; 4], header.len()))
+    };
+    let mut entries = Vec::new();
+    decode(header, words, &mut entries);
+    entries.iter_mut().for_each(|entry| *entry &= INDEX);
+    entries
+}
+
 /// The count of writes into persistent table `i` so far.
 pub(crate) fn writes(i: u32) -> u64 {
-    PERSISTENT.get().and_then(|p| p.writes.get(i as usize)).map_or(0, |w| w.load(Relaxed))
+    let count = |tables: &Persistent| tables.writes.get(i as usize).map(|w| w.load(Relaxed));
+    PERSISTENT.get().and_then(count).or_else(|| ADDED.get().and_then(count)).unwrap_or(0)
 }
 
 /// The device is about to write the view descriptors `[dst, dst + len)`
@@ -623,6 +669,11 @@ pub(crate) fn written(dst: u64, len: u64) {
     let end = dst + len;
     if p.near(dst, end) {
         p.moved(dst, end);
+    }
+    if let Some(added) = ADDED.get()
+        && added.near(dst, end)
+    {
+        added.moved(dst, end);
     }
 }
 

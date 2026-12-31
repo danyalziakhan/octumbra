@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
-exclude = ["third-party"]
 
 [workspace.package]
 version = "0.1.0"
@@ -28,8 +27,7 @@ larp-opus = { path = "crates/larp-opus" }
 
 # External crates
 # BCPack, AVX2 with scalar fallback (MIT OR Apache-2.0). Verify cache parity before updating.
-# Our copy of 0.2.1 is faster; its CHANGES-OCTUMBRA.md says how.
-fast-bcpack = { version = "=0.2.1", path = "third-party/fast-bcpack-0.2.1" }
+fast-bcpack = "=0.2.1"
 anyhow = "1.0.104"
 thiserror = "2.0.21"
 clap = { version = "4.6.9", features = ["derive"] }

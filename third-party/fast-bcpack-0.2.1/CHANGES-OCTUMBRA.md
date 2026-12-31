@@ -10,5 +10,7 @@ changes for speed. What it decodes, and what it refuses, is the same.
   looked up at once.
 - `src/format.rs`, `src/bc2.rs`, `src/bc6h.rs`: a block's two references are put together without a loop over their bits.
 
-The tests run with `cargo test --release` in this folder. `blocks_match_the_gdk_decoder` also needs
+It is a member of the workspace, so `Cargo.toml` has no profile of its own.
+
+The tests run with `cargo test --release -p fast-bcpack`. `blocks_match_the_gdk_decoder` also needs
 `-- --include-ignored` and `BCPACK_TABLES` set to `crates/larp-formats/src/bcpack/bcpack-tables.bin`.

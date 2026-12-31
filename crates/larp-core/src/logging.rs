@@ -305,7 +305,6 @@ impl AsyncMakeWriter {
     }
 
     fn submit(&self, buf: Vec<u8>, urgent: bool) {
-        let buf = named(buf);
         let Some(queue) = &self.queue else {
             return self.direct(&buf);
         };
@@ -400,20 +399,6 @@ fn plain_text<'a>(mut line: &'a [u8], scratch: &'a mut Vec<u8>) -> &'a [u8] {
     }
     scratch.extend_from_slice(line);
     scratch
-}
-
-/// Puts the project's name in place of the crate's in a log line. The crate is still called `vodka`
-/// because the PGO profile is matched by function names. Only the start of the line is checked.
-fn named(mut line: Vec<u8>) -> Vec<u8> {
-    const CRATE: &[u8] = b"vodka";
-    let head = &line[..line.len().min(96)];
-    let found = head.windows(CRATE.len() + 2).position(|w| {
-        matches!(w[0], b' ' | b'm') && &w[1..=CRATE.len()] == CRATE && matches!(w[CRATE.len() + 1], b':' | 0x1b)
-    });
-    if let Some(at) = found {
-        line.splice(at + 1..at + 1 + CRATE.len(), *b"octumbra");
-    }
-    line
 }
 
 fn drain(
@@ -522,16 +507,6 @@ mod tests {
         assert!(!log.contains("previous run"));
         assert!(!log.contains("filtered out"));
         assert!(!log.contains('\x1b'));
-    }
-
-    #[test]
-    fn the_program_crate_is_logged_under_the_project_name() {
-        let seen = |line: &str| String::from_utf8(named(line.as_bytes().to_vec())).unwrap();
-        assert_eq!(seen("2026-12-25T01:02:03Z  INFO vodka::mods: mod loaded"), "2026-12-25T01:02:03Z  INFO octumbra::mods: mod loaded");
-        assert_eq!(seen("\x1b[32m INFO\x1b[0m \x1b[2mvodka\x1b[0m: x"), "\x1b[32m INFO\x1b[0m \x1b[2moctumbra\x1b[0m: x");
-        for same in ["", "vodka", "INFO larp_gpu::host: E:\\vodka\\mods", "INFO larp_gpu: my_vodka: x"] {
-            assert_eq!(seen(same), same);
-        }
     }
 
     #[test]

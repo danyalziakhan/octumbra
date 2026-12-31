@@ -27,7 +27,7 @@ Prepares everything and prints the runs without starting the game.
 [CmdletBinding(DefaultParameterSetName = 'Train')]
 param(
     [Parameter(ParameterSetName = 'Train')][switch]$Train,
-    [Parameter(ParameterSetName = 'Train')][ValidateRange(5, 240)][double]$Minutes = 20,
+    [Parameter(ParameterSetName = 'Train')][ValidateRange(5, 240)][double]$Minutes = 45,
     [Parameter(ParameterSetName = 'Compare', Mandatory)][ValidateCount(2, 2)][string[]]$Compare,
     [Parameter(ParameterSetName = 'Compare')][ValidateRange(1, 5)][int]$Repeats = 2,
     [string]$Install,
@@ -60,7 +60,6 @@ $mods = Join-Path $work 'mods'
 # Cache and results stay outside this checkout. Octumbra refuses a cache inside its source tree,
 # and VIrage refuses results below the game's folder.
 $results = Join-Path $WorkDir 'virage'
-$rust = '1.100.1'
 
 foreach ($path in "$Virage\virage.exe", $Game, "$Install\D3D12\D3D12Core.dll", "$Install\dlss\nvngx_dlss.dll") {
     if (-not (Test-Path -LiteralPath $path)) { throw "Missing '$path'." }
@@ -87,6 +86,15 @@ camera_nudge_s = 25
 track = "zones/$zone"
 "@
 }
+# One long flight over the other areas, at half their speed, without loading in between.
+$areas = 'port-gellhorn-road', 'jason-house', 'abismo-key-road', 'atlantic-coast', 'emerald-spring', 'vice-city-downtown-1', 'fast-drive'
+$tour = "[override]`nmotion = `"camera`"`ncamera_nudge_s = 25`n"
+foreach ($area in $areas) {
+    $zone = Get-Content -Raw -LiteralPath "$tracks\zones\$area.toml"
+    Set-Content -LiteralPath "$tracks\zones\tour-$area.toml" -Value ($zone -replace '(?m)^speed_mps\s*=\s*5\.0', 'speed_mps = 2.5') -NoNewline
+    $tour += "`n[[include]]`ntrack = `"zones/tour-$area`"`n"
+}
+Set-Content -LiteralPath "$tracks\leg-tour.toml" -Value $tour
 # A copy of the player's settings, so the runs use the pipelines already in the cache.
 Copy-Item -LiteralPath $SettingsIni -Destination "$settings\settings.ini"
 
@@ -96,6 +104,7 @@ $legs = @(
     @{ tag = 'downtown'; track = 'vice-city-downtown-1'; resolution = '1920x1080'; own = $true }
     @{ tag = 'fastdrive'; track = 'fast-drive'; resolution = '1920x1080'; own = $true }
 )
+$trainOnly = @{ tag = 'tour'; track = 'tour'; resolution = '1920x1080'; own = $true }
 
 # The executable with what it looks for beside itself.
 function New-Stage([string]$Name, [string]$Exe, [string]$Shaders) {
@@ -229,18 +238,22 @@ if ($PSCmdlet.ParameterSetName -eq 'Compare') {
 $exe = "$repo\target\pgo\x86_64-pc-windows-msvc\release\$cargoName.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Build the recording version first: .\scripts\build-local.ps1 -PgoGenerate' }
 $stage = New-Stage 'train' $exe "$repo\target\shader-replace"
-if (-not $Check) { Get-ChildItem -LiteralPath $raw -Filter *.profraw | Remove-Item }
+# play-*.profraw is the same build recorded in normal play. It is merged as well.
+if (-not $Check) {
+    $built = (Get-Item -LiteralPath $exe).LastWriteTime
+    Get-ChildItem -LiteralPath $raw -Filter *.profraw |
+        Where-Object { $_.Name -notlike 'play-*' -or $_.LastWriteTime -lt $built } | Remove-Item
+}
 # A minute is kept for stopping and merging. The most varied route goes first.
 $deadline = $started.AddMinutes($Minutes - 1)
 $longest = [timespan]::Zero
-foreach ($leg in $legs[2], $legs[1], $legs[0]) {
+foreach ($leg in $legs[2], $legs[1], $legs[0], $trainOnly) {
     if (-not $Check -and (Get-Date) + $longest -gt $deadline) {
         Write-Host "$($leg.tag): skipped, not enough time left."
         continue
     }
     $legStarted = Get-Date
-    # %p gives one file per process, replaced by each 30-second flush.
-    # A shared %m file would add the same counters again at every flush.
+    # %p gives one file per process. Each 30-second flush adds all counts so far to its end, and merge-pgo.ps1 uses the last.
     $result = Invoke-Leg $stage $leg "$results\train\$($leg.tag)" "$raw\$($leg.tag)-%p.profraw" $deadline
     if ($Check) { continue }
     $took = (Get-Date) - $legStarted
@@ -252,16 +265,8 @@ foreach ($leg in $legs[2], $legs[1], $legs[0]) {
         Get-ChildItem -LiteralPath $raw -Filter "$($leg.tag)-*.profraw" | Remove-Item
     }
 }
-if (-not $Check -and -not (Get-ChildItem -LiteralPath $raw -Filter *.profraw)) { throw 'No route recorded a profile.' }
+if (-not $Check -and -not (Get-ChildItem -LiteralPath $raw -Filter *.profraw | Where-Object Name -NotLike 'play-*')) { throw 'No route recorded a profile.' }
 if ($Check) { return }
 
-$sysroot = & "$env:USERPROFILE\.cargo\bin\rustc.exe" "+$rust" --print sysroot
-$profdata = "$sysroot\lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-profdata.exe"
-$out = "$repo\pgo\octumbra.profdata"
-& $profdata merge --failure-mode=any -o $out (Get-ChildItem -LiteralPath $raw -Filter *.profraw).FullName
-if ($LASTEXITCODE -ne 0) { throw 'Could not merge the profiles.' }
-$version = [regex]::Match((Get-Content -Raw -LiteralPath "$repo\apps\larp\Cargo.toml"), '(?m)^version = "([^"]+)"').Groups[1].Value
-@{ rustcVersion = (& "$env:USERPROFILE\.cargo\bin\rustc.exe" "+$rust" --version); larpVersion = $version } |
-    ConvertTo-Json | Set-Content -LiteralPath "$work\octumbra.profdata.meta.json"
-& $profdata show $out
-Write-Host "Wrote $out. Next: .\build.cmd"
+& "$PSScriptRoot\merge-pgo.ps1" -Raw $raw
+Write-Host "Wrote $repo\pgo\octumbra.profdata. Next: .\build.cmd"

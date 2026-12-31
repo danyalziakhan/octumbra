@@ -252,7 +252,7 @@ try {
     $groups = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'toolchain.json') | ConvertFrom-Json).groups
     $versions = @{}
     foreach ($group in $groups) { $versions[$group.name] = $group.version }
-    $version = [regex]::Match((Get-Content -Raw -LiteralPath "$repo\apps\larp\src\main.rs"), 'const VERSION: &str = "([^"]+)"').Groups[1].Value
+    $version = [regex]::Match((Get-Content -Raw -LiteralPath "$repo\apps\larp\Cargo.toml"), '(?m)^version = "([^"]+)"').Groups[1].Value
     $kind = if ($PgoGenerate) { 'recording build for the profile' } elseif ($NoPgo) { 'quick build, less optimized' } else { 'optimized build' }
     Write-Host ''
     Write-Host "  OCTUMBRA $version" -ForegroundColor Cyan -NoNewline
@@ -357,6 +357,7 @@ try {
                 New-Item -ItemType Directory -Force -Path $raw | Out-Null
                 $flags += '-C', "profile-generate=$($raw.Replace('\', '/'))"
                 $flags += '--cfg', 'pgo_flush'
+                Set-Env @{ OCTUMBRA_PGO_RAW = $raw.Replace('\', '/') }
                 $runtimeTarget = "$repo\target\pgo"
             }
             Set-Env @{

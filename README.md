@@ -5,21 +5,22 @@
 Better light and shadows on graphics cards with 8 GB. The name joins *octo* for eight and *umbra* for shadow.
 It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX 3070 Ti.
 
-**You can build Octumbra yourself with one command.** The profile we recorded in the game is included, so your build is fully optimized.
+**You can build Octumbra yourself with one command.** A profile recorded in the game is included, so your build is fully optimized.
 
 ## What is different
 
 - **Close textures stay sharp when video memory runs out.** VODKA 0.9.2 also blurs things right in front of you when the card is full. Octumbra takes detail from distant textures first. You can set each of five distances yourself.
+- **Calm bounced light indoors.** Patches of light on chairs, shoes and bottles no longer slowly get brighter and darker. Octumbra measures this light from two sets of points in place of one and keeps no older light, so nothing leaves a trail.
 - **Cleaner reflections with Ray Reconstruction.** Reflections could be built from the ray data of an older frame. Each view now keeps its own. Bright lamps keep their light in water and glass.
 - **Fewer white specks on worn floors and seats.** A bright ray could stay in the reflections as a speck for several frames. It is now averaged with the same surface around it. Faint specks can remain.
-- **Smoother ray-traced lamp shadows.** The filter never blurs wider than we measured in the game, so there is less grain and contact shadows stay sharp.
+- **Smoother ray-traced lamp shadows.** The filter never blurs wider than the game does, so there is less grain and contact shadows stay sharp.
 - **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list. Settings and levels that change nothing are gone from the menus.
 - **Faster startup and more map zoom.** A loaded save can start without the camera flight, and the pause menu map can zoom farther out and closer in.
 - **Keys you expect on a PC.** Nitro, horn, radio stations and melee have keys of their own, 1 to 6 choose weapons on foot, and hints show the key you set.
 - Less work for the graphics card and the processor with the same output.
 - First-person view only in vehicles, as an option.
 - Fixes for dark squares in lamp shadows, dots in sun shadows, glowing hair, stains on the wrong object and dark specks on roads.
-- Fixes for trees that vanish, flicker with frame generation, and crashes.
+- Fixes for crashes, for trees that vanish and for flicker with frame generation.
 - Fixes for controllers, keyboard and mouse, such as short presses that were lost.
 
 [CHANGELOG.md](CHANGELOG.md) lists all changes from VODKA 0.9.2 and where they came from.
@@ -28,7 +29,7 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 > **No game content is included.** This repository contains no original game files, assets, saves, caches or proprietary SDK binaries. You need your own copy of the Xbox Series title. The project is independent of the game's developer and publisher and is not endorsed by them. The replacement shaders are written by hand or adapted from the translator's own output.
 
 > [!WARNING]
-> **Tested on one PC only:** NVIDIA GeForce RTX 3070 Ti 8 GB, Intel Core i5-12600K, 32 GB of memory and Windows 11. On other hardware, above all on AMD and Intel graphics cards, Octumbra has not been tried and may crash or show wrong pictures. If it does, please open an issue with your hardware, your driver version and the log. The untouched VODKA 0.9.2 is a good way to check whether the fault is ours.
+> **Tested on one PC only:** NVIDIA GeForce RTX 3070 Ti 8 GB, Intel Core i5-12600K, 32 GB of memory and Windows 11. On other hardware, above all on AMD and Intel graphics cards, Octumbra has not been tried and may crash or show wrong pictures. If it does, please open an issue with your hardware, your driver version and the log. The untouched VODKA 0.9.2 is a good way to check whether Octumbra causes the fault.
 
 ## Requirements
 
@@ -45,13 +46,45 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 
 You don't have to install anything first or have administrator rights. The first run downloads the build tools from their publishers, including Microsoft's compiler and Windows SDK, Rust and Node.js. They stay in the `.toolchain` folder. By building, you accept their license terms.
 
-After the downloads, a full build takes about 20 to 30 minutes. Most of that goes into optimizing Octumbra with a profile we recorded in the game.
+After the downloads, a full build takes about 20 to 30 minutes. Most of that goes into optimizing Octumbra with a profile recorded in the game. You can [add your own play](#improve-the-profile-optional) to it.
 
 If the build stops with an error, fix the cause and run `build.cmd` again. It continues where it left off. The logs are in `target\logs`.
 
 To start over, open a terminal in the folder and run `build.cmd -Clean`. It asks before it deletes anything and leaves `dist` alone. `build.cmd -Help` lists the other options, such as building only the launcher.
 
 The launcher downloads what your graphics card and settings need, such as DLSS. You can turn this off in its settings.
+
+### Improve the profile (optional)
+
+The file `pgo\octumbra.profdata` tells the compiler which parts of Octumbra are used most in the game, so it can make those faster. The included profile comes from flights through the city and from normal play. You can add your own play to it as often as you like. How much an added session changes the frame rate has not been measured.
+
+You need a finished build in `dist\octumbra-win64` that already runs your game. Then open a terminal in the folder of this repository.
+
+1. Build the recording version:
+
+   ```
+   .\build.cmd -PgoGenerate
+   ```
+
+2. Copy it next to your normal build:
+
+   ```
+   copy target\pgo\x86_64-pc-windows-msvc\release\octumbra.exe dist\octumbra-win64\octumbra-record.exe
+   ```
+
+3. In the launcher, open **Settings → Launcher → Folders** and choose `octumbra-record.exe` as the **Octumbra core**.
+4. Play for about 30 minutes, with as much variety as possible: on foot and driving, in busy streets and indoors, by day and at night. The recording version is slower than normal. It saves every 30 seconds and needs about 1.2 GB of disk space an hour.
+5. Close the game and the launcher, then add the recording to the profile:
+
+   ```
+   powershell -ExecutionPolicy Bypass -File scripts\merge-pgo.ps1
+   ```
+
+6. Run `.\build.cmd` again. Then choose `octumbra.exe` as the **Octumbra core** and delete `octumbra-record.exe`.
+
+The merge keeps the entries of the old profile that still match and adds the new ones. Entries of functions that have changed or no longer exist are deleted. The recordings then move to `.toolchain\pgo\raw\merged`, so they are never counted twice.
+
+If you change the source code, start again from step 1. Recordings made with an older recording version are skipped. To start over with your own recordings only, add `-Fresh` to the command in step 5.
 
 ## License and credits
 
@@ -74,7 +107,7 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
   - **Sinkleberg**, after work by **sh4rron**: less video memory for ray tracing, and fixes for menu clicks and frame generation.
   - **grosterr**, **Habib**, **rodziggy**, **hombx** and **samblian**: missing object data, unused memory and stability.
   - **Ibn_batutta**, **zDiazG**, **hombx**, **Nikita** and **rodziggy**: controller, keyboard and mouse fixes.
-- **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, the shader that our contact shading is based on, the rule that keeps far bounced light calm, the frame timing for XeSS frame generation, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **BadmanMassive**, **PengVIn** and **Kelvaroq** found crashes with vehicles, people and models. **ssobii2** found with it that a clear could erase the settings of the light probes.
+- **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, the shader that the contact shading is based on, the rule that keeps far bounced light calm, the frame timing for XeSS frame generation, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **BadmanMassive**, **dd-drs**, **PengVIn** and **Kelvaroq** found crashes with vehicles, people and models. **napfkuchen1** and **Elinchi** found crashes with road junctions, wheels and objects. **ssobii2** found with it that a clear could erase the settings of the light probes.
 - **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object, two crashes and the overflow of the list of visible objects, the last after **grosterr** and **sanleesam**. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections. **trustno1-coder** fixed the lamps left out in strips of the picture.
 - **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections.
 - **[fast-bcpack](https://github.com/SergeAx/fast-bcpack)** (MIT or Apache-2.0), by **Sergey Aksenov**, unpacks the game's textures. It is based on **[bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs)** by **[Ahmet Dedeler](https://ahmetdedeler.com)**. Octumbra uses its own faster copy.

@@ -300,8 +300,6 @@ fn reflex_with_xefg() -> bool {
 enum Backend {
     Nvapi(&'static Api),
     Streamline,
-    /// XeLL, while Intel's swap chain presents ([`crate::xefg::early`]).
-    Xell,
 }
 
 /// Effective Reflex mode:
@@ -327,7 +325,7 @@ fn effective_now() -> (u8, bool) {
 }
 
 fn wanted_now() -> u8 {
-    if crate::xefg::early() { Mode::On as u8 } else { effective_now().0 }
+    effective_now().0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1026,7 +1024,7 @@ const fn follows_cpu_bound(active: bool, streamline: bool, policy: CpuSleep) -> 
 }
 
 fn follows_cpu_bound_now() -> bool {
-    !crate::xefg::early() && follows_cpu_bound(ACTIVE.load(Relaxed), crate::streamline::active(), cpu_sleep_policy())
+    follows_cpu_bound(ACTIVE.load(Relaxed), crate::streamline::active(), cpu_sleep_policy())
 }
 
 /// A frame of the title's was presented.
@@ -1125,9 +1123,6 @@ fn api() -> Option<Backend> {
     if !ACTIVE.load(Relaxed) {
         return None;
     }
-    if crate::xefg::early() {
-        return Some(Backend::Xell);
-    }
     if streamline {
         return Some(Backend::Streamline);
     }
@@ -1156,12 +1151,6 @@ fn give(wanted: u8, limit: u32) {
         return;
     }
     let on = wanted != Mode::Off as u8;
-    if crate::xefg::early() {
-        set_active(&mut frames(), true);
-        GIVEN_LIMIT.store(limit, Relaxed);
-        GIVEN.store(wanted, Relaxed);
-        return;
-    }
     if crate::streamline::active() {
         // Through Streamline. Off is given to it too, and then nothing: no
         // sleep and no markers. DLSS-G, which needs them, has the mode
@@ -1323,7 +1312,7 @@ fn load() -> Result<Api, String> {
 /// The counter the frames' numbers come from (the first is 1).
 static LAST: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn number() -> u64 {
+fn number() -> u64 {
     LAST.fetch_add(1, Relaxed) + 1
 }
 
@@ -1563,7 +1552,6 @@ static UNSLEPT: AtomicU64 = AtomicU64::new(0);
 fn mark(api: Backend, frame: u64, kind: Kind) {
     let given = match api {
         Backend::Streamline => crate::streamline::marker(kind as u32, frame),
-        Backend::Xell => crate::xefg::early_mark(frame, kind as u32),
         Backend::Nvapi(api) => {
             let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, reserved0: 0, reserved: [0; 56] };
             // SAFETY: the host device and a structure of the version it names.
@@ -1592,7 +1580,6 @@ pub fn tick_begin() {
     let Some(api) = api() else { return };
     let (activation, sleeps) = match api {
         Backend::Streamline => (frames().tick_activation(), sl_sleep_now()),
-        Backend::Xell => (frames().tick_activation(), true),
         Backend::Nvapi(api) => pace_now(api),
     };
     let Some(activation) = activation else { return };
@@ -1605,7 +1592,6 @@ pub fn tick_begin() {
         let before = Instant::now();
         let slept_ok = match api {
             Backend::Streamline => crate::streamline::reflex_sleep(frame),
-            Backend::Xell => crate::xefg::early_sleep(frame),
             // SAFETY: the host device.
             Backend::Nvapi(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
         };

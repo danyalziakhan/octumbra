@@ -95,7 +95,7 @@ fn entry(id: Id) -> (&'static str, &'static str, Field) {
         ),
         Id::WheelWeaponSwitch => (
             "Scroll wheel switches weapons",
-            "Also changes items in the weapon wheel and stations in the radio menu. Requires Extra PC keys.",
+            "Also changes items in the weapon wheel. Requires Extra PC keys.",
             Switch { default: true, get: mnk::wheel_weapon_switch_enabled, set: mnk::set_wheel_weapon_switch_enabled },
         ),
         Id::SprintMode => (

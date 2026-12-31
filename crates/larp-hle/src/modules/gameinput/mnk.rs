@@ -3472,7 +3472,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps, right_stick_active: boo
         radial_wheel && (native_eligible || (!crate::mouselook::installed() && !unlocked && ui == UiMode::None)),
         rs_mouse || (!crate::mouselook::installed() && !unlocked && rs_mouse_held),
         camera_locked,
-        context == StickContext::Radio,
+        context == StickContext::Radio || crate::native_actions::radio_menu(radial_wheel),
     );
     let positional_stick = pos_mode != 0;
     crate::mouselook::set_stick_routed(native_eligible && positional_stick);

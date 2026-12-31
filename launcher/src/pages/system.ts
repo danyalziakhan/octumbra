@@ -365,8 +365,6 @@ async function applySetupFix(id: string): Promise<boolean> {
         return false
       }
       state.setupResults[id] = 'Octumbra now uses its bundled shaders. The old folder was kept.'
-    } else if (id === 'gpu') {
-      await invoke<void>('open_link', { name: 'larpcity-releases' })
     } else if (id === 'driver') {
       await invoke<void>('open_link', { name: 'nvidia-driver' })
     } else {

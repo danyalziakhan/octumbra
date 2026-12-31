@@ -588,7 +588,6 @@ async fn import_runtime(
 /// Links the launcher may open. Only these fixed URLs are accepted.
 const LINKS: &[(&str, &str)] = &[
     ("sdk-license", "https://learn.microsoft.com/legal/windows-sdk/license"),
-    ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
     ("virage", "https://github.com/VIrage-bench/VIrage"),
 ];

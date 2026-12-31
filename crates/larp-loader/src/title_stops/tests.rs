@@ -15,9 +15,9 @@ const DIFFERS: i32 = 101;
 const HANGS: i32 = 102;
 /// Printed by the cases that start with a normal part, which has to pass without the answer as well.
 const NORMAL_DONE: &str = "the normal part is done";
-const WITH_NORMAL: [&str; 12] = [
+const WITH_NORMAL: [&str; 17] = [
     "jobs", "waited", "queues", "request", "vehicle", "vehicle_part", "active", "writhes", "model", "visible",
-    "visible_batch", "visible_batches",
+    "visible_batch", "visible_batches", "junction", "junction_start", "junction_new", "part", "ground",
 ];
 
 std::arch::global_asm!(
@@ -42,10 +42,21 @@ std::arch::global_asm!(
     "add rsp, 0x20",
     "pop r13",
     "ret",
+    // Goes on at rcx in the wheels' loop, with rdx as the entry of the ground and r8 as what is made of it.
+    ".globl octumbra_test_wheel",
+    "octumbra_test_wheel:",
+    "push rsi",
+    "sub rsp, 0x100",
+    "mov rsi, r8",
+    "mov rax, rdx",
+    "mov r10, rcx",
+    "xor ecx, ecx",
+    "jmp r10",
 );
 unsafe extern "system" {
     fn octumbra_test_stall_frame(at: usize);
     fn octumbra_test_script_step(at: usize, top: *mut usize);
+    fn octumbra_test_wheel(at: usize, entry: *const usize, made: *mut Four);
 }
 
 fn run(case: &str, answered: bool) -> i32 {
@@ -90,6 +101,12 @@ fn the_title_stops_without_the_answers_and_goes_on_with_them() {
         ("visible_batch", false, DIFFERS), ("visible_batch", true, 0),
         ("visible_batches", false, HANGS), ("visible_batches", true, 0),
         ("visible_threads", true, 0),
+        ("junction", false, FAULTED), ("junction", true, 0),
+        ("junction_start", false, FAULTED), ("junction_start", true, 0),
+        ("junction_new", false, FAULTED), ("junction_new", true, 0),
+        ("part", false, FAULTED), ("part", true, 0),
+        ("ground", false, FAULTED), ("ground", true, 0),
+        ("touched", false, DIFFERS), ("touched", true, 0),
         ("corners", true, 0),
         // Stops that are not ours stay: a pool that was set up and is full, and a set-up that left nothing.
         ("full", true, STOPPED), ("unset", true, STOPPED),
@@ -117,7 +134,7 @@ fn child() {
     unsafe {
         AddVectoredExceptionHandler(1, Some(crate::crash::handler));
         if answered == "true" {
-            assert_eq!(enable_title_stops(TITLE_HASH, base, true), [true; 15]);
+            assert_eq!(enable_title_stops(TITLE_HASH, base, true), [true; 19]);
         }
         match case {
             "pool" => pool(base),
@@ -137,6 +154,12 @@ fn child() {
             "visible_batch" => visible_batch(base),
             "visible_batches" => visible_batches(base),
             "visible_threads" => visible_threads(base),
+            "junction" => junction(base, 3),
+            "junction_start" => junction(base, 0),
+            "junction_new" => junction(base, -1),
+            "part" => part(base),
+            "ground" => ground(base),
+            "touched" => touched(base),
             "waits" => waits(base),
             "calls" => calls(base),
             "corners" => {
@@ -853,6 +876,185 @@ unsafe fn writhes(base: usize) {
         println!("{NORMAL_DONE}");
         put(&raw mut table[0x25] as usize, NO_PART);
         assert_eq!(writhes(&entity), 0);
+    }
+}
+
+static JUNCTION_LOADED: AtomicUsize = AtomicUsize::new(0);
+
+extern "system" fn answers_junction(_handle: u32) -> usize {
+    JUNCTION_LOADED.load(Ordering::Relaxed)
+}
+
+extern "system" fn answers_yes() -> u8 {
+    1
+}
+
+extern "system" fn twice(_road: usize, along: f32, _: u8) -> f32 {
+    2.0 * along
+}
+
+/// The nearest place of the road: the vehicle's own, 1.5 along.
+extern "system" fn nearest(_road: usize, from: *const Four, to: *mut Four, whole: *mut i32, rest: *mut f32) -> u8 {
+    // SAFETY: the title's own variables.
+    unsafe {
+        to.write(from.read());
+        whole.write(1);
+        rest.write(0.5);
+    }
+    1
+}
+
+#[repr(C, align(32))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Four([f32; 4]);
+
+#[repr(C, align(32))]
+struct Bytes<const N: usize>([u8; N]);
+
+/// The distance to a junction from place `at` of a road, or from none yet: with its record loaded, for a road without a
+/// junction, and with the record gone.
+unsafe fn junction(base: usize, at: i32) {
+    // SAFETY: the title's function. All it calls and reads is ours.
+    unsafe {
+        let mut entry = Bytes([0u8; 0x100]);
+        put(&raw mut entry as usize + 0x8c, 4f32);
+        let mut loaded = Bytes([0u8; 0x100]);
+        put(&raw mut loaded as usize + 0x18, &raw const entry as usize);
+        let mut road = Bytes([0u8; 0x1700]);
+        put(&raw mut road as usize + 0x15f4, 4i32);
+        put(&raw mut road as usize + 0x160c, 7i32);
+        let mut driver = Bytes([0u8; 0x800]);
+        put(&raw mut driver as usize + 0x700, &raw const road as usize);
+        put(&raw mut driver as usize + 0x6e8, 1i16);
+        PART.store(&raw const driver as usize, Ordering::Relaxed);
+        let mut query = Bytes([0u8; 0x100]);
+        let ask_at = &raw mut query as usize;
+        put(ask_at + 0x3c, 1f32);
+        put(ask_at + 0xb4, 7i32);
+        put(ask_at + 0xb8, 4i32);
+        put(ask_at + 0xbc, at);
+        put(ask_at + 0xc0, at);
+        send(base + 0x4e2_4670, answers_part as *const () as usize);
+        send(base + 0x4f4_a7f0, answers_junction as *const () as usize);
+        send(base + 0x4f4_a750, twice as *const () as usize);
+        send(base + 0x4eb_5740, answers_yes as *const () as usize);
+        code(base + 0x4f4_aa40, &[0x31, 0xc0, 0xc3]);
+        send(base + 0x51b_06a0, nearest as *const () as usize);
+        let vehicle = Bytes([0u8; 0x1000]);
+        let mut entity = entity(0x8_0000);
+        entity.0[0x30] = 2;
+        type Distance = extern "system" fn(*const Bytes<0x1000>, *const Entity, usize, *mut f32, *mut f32) -> u8;
+        let distance: Distance = std::mem::transmute(base + 0x4f4_a2f0);
+        let ask = |junction: usize, number: i8| {
+            JUNCTION_LOADED.store(junction, Ordering::Relaxed);
+            put(ask_at + 0xc9, number);
+            let (mut near, mut far) = (0f32, 0f32);
+            let found = distance(&vehicle, &entity, ask_at, &mut near, &mut far);
+            (found, near, far)
+        };
+        let step = get::<f32>(base + 0x5fc_6ed8);
+        let with = match at {
+            3 => (1, 3.0, -1.0),
+            0 => (0, 2.0 * step - 5.0, (4.0 - 2.0 * step) / 4.0),
+            _ => (1, -2.0, 0.25),
+        };
+        assert_eq!(ask(&raw const loaded as usize, 0), with);
+        let without = ask(&raw const loaded as usize, -1);
+        println!("{NORMAL_DONE}");
+        assert_eq!(ask(0, 0), without);
+    }
+}
+
+/// Counts the parts of an object that have a mark, with one part missing in between.
+unsafe fn part(base: usize) {
+    // SAFETY: the title's function with an object of ours. Its clock is answered with 0.
+    unsafe {
+        code(base + 0x4fd_53c0, &[0x31, 0xc0, 0xc3]);
+        let count: extern "system" fn(usize) = std::mem::transmute(base + 0xf4_e5e0);
+        let mut one = Bytes([0u8; 0x100]);
+        put(&raw mut one as usize + 0x58, 0x1_ffffu32);
+        let mut marked = Bytes([0u8; 0x100]);
+        put(&raw mut marked as usize + 0x58, 0x1_ffffu32);
+        put(&raw mut marked as usize + 0xa6, 2u8);
+        let [one, marked] = [&raw const one as usize, &raw const marked as usize];
+        let mut object = Box::new(Bytes([0u8; 0xc000]));
+        let object = &raw mut *object as usize;
+        put(object + 0x2a78, 0x1_ffffu32);
+        put(object + 0x6b78, 1u32);
+        let counted = |parts: &[usize]| {
+            put(object + 0x18, parts.as_ptr());
+            put(object + 0x20, parts.len() as u16);
+            count(object);
+            get::<u8>(object + 0xb214)
+        };
+        assert_eq!(counted(&[one, marked, marked]), 2);
+        println!("{NORMAL_DONE}");
+        assert_eq!(counted(&[marked, 0, one, 0, marked, marked]), 3);
+    }
+}
+
+extern "system" fn moves(made: *mut Four, ground: *const Four) -> *mut Four {
+    // SAFETY: the title's variable, and the ground it read.
+    unsafe { made.write_unaligned(ground.read_unaligned()) };
+    made
+}
+
+unsafe fn ground(base: usize) {
+    // SAFETY: the title's code from the read of the ground on. The end of the loop returns to the test.
+    unsafe {
+        send(base + 0x26_e850, moves as *const () as usize);
+        code(base + GROUND_STILL_RVA, &[0x48, 0x81, 0xc4, 0, 1, 0, 0, 0x5e, 0xc3]); // add rsp,0x100; pop rsi; ret
+        let speed = Four([1.0, 2.0, 3.0, 4.0]);
+        let mut made = Four([0.0; 4]);
+        octumbra_test_wheel(base + GROUND_RVA, &(&raw const speed as usize), &mut made);
+        assert_eq!(made, speed);
+        println!("{NORMAL_DONE}");
+        made = Four([0.0; 4]);
+        octumbra_test_wheel(base + GROUND_RVA, &0, &mut made);
+        assert_eq!(made, Four([0.0; 4]));
+    }
+}
+
+static LET_GO: AtomicUsize = AtomicUsize::new(0);
+static ENDED: AtomicUsize = AtomicUsize::new(0);
+static WHEELS: AtomicUsize = AtomicUsize::new(0);
+
+fn let_go() {
+    // SAFETY: the title's function, with the wheels of the test.
+    let title: extern "system" fn(usize) = unsafe { std::mem::transmute(LET_GO.load(Ordering::Relaxed)) };
+    title(WHEELS.load(Ordering::Relaxed));
+}
+
+/// Ends the object. Another thread lets go of the same wheels meanwhile.
+extern "system" fn ends(_object: usize, _: u32) {
+    if ENDED.fetch_add(1, Ordering::Relaxed) == 0 {
+        std::thread::spawn(let_go).join().unwrap();
+    }
+}
+
+unsafe fn touched(base: usize) {
+    let table = [0, ends as *const () as usize];
+    let object = [table.as_ptr() as usize];
+    let mut contacts = Bytes([7u8; 0x200]);
+    let mut wheel = Bytes([0u8; 0x1000]);
+    // SAFETY: the title's function. It reads and writes the fields set here.
+    unsafe {
+        put(&raw mut wheel as usize + 0xb2a, 0u16);
+        let list = [&raw const wheel as usize; 2];
+        let wheels = &raw mut contacts as usize;
+        put(wheels + 0x94, 2i32);
+        put(wheels + 0x98, list.as_ptr());
+        LET_GO.store(base + 0x518_d310, Ordering::Relaxed);
+        WHEELS.store(wheels, Ordering::Relaxed);
+        for round in 0..3 {
+            put(wheels + 0xc0, object.as_ptr());
+            ENDED.store(0, Ordering::Relaxed);
+            let_go();
+            assert_eq!((ENDED.load(Ordering::Relaxed), get::<usize>(wheels + 0xc0)), (1, 0), "round {round}");
+        }
+        let_go();
+        assert_eq!(ENDED.load(Ordering::Relaxed), 1);
+        assert_eq!(std::slice::from_raw_parts(wheels as *const u8, 0x94), [7; 0x94]);
     }
 }
 

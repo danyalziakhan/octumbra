@@ -16,7 +16,6 @@
 //!    - `WheelDown` / `WheelUp` on foot -> `INPUT_NEXT_WEAPON` / `INPUT_PREV_WEAPON`
 //!      (PC-only created mappings via `0x1405630`, anchored to `INPUT_JUMP`)
 //!    - `WheelDown` / `WheelUp` in Weapon Wheel -> `INPUT_HUD_QUICK_SELECT_NEXT/PREV_ITEM`
-//!    - `WheelDown` / `WheelUp` in the radio menu -> also `INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT/PREV`
 //!    - `Headlights` (`H`) -> `INPUT_VEH_HEADLIGHT_NEXT` (tap without ducking)
 //!    - `QuickThrow` (`G`) -> `INPUT_QUICK_THROW_AIM`, `INPUT_DETONATE`, `INPUT_SCOPED_DETONATE`
 //!    - `SwitchShoulder` (`X`) -> `INPUT_SWITCH_SHOULDER`
@@ -299,14 +298,12 @@ const SLOT_VEHICLE_AIM: usize = 8;
 const SLOT_AIRCRAFT_YAW_LEFT: usize = 9;
 const SLOT_AIRCRAFT_YAW_RIGHT: usize = 10;
 const SLOT_AIRCRAFT_FIRE: usize = 11;
-const SLOT_STATION_NEXT: usize = 12;
-const SLOT_STATION_PREV: usize = 13;
 /// The title's own melee, on foot and from a motorcycle.
-const SLOT_MELEE: usize = 14;
-const SLOT_COUNT: usize = 15;
+const SLOT_MELEE: usize = 12;
+const SLOT_COUNT: usize = 13;
 
 /// Existing-mapping actions to patch: `(control_hash, slot, label)`.
-const PATCH_TARGETS: [(u32, usize, &str); 22] = [
+const PATCH_TARGETS: [(u32, usize, &str); 20] = [
     (HASH_HUD_QUICK_SELECT_NEXT_ITEM, SLOT_WHEEL_NEXT_HUD, "INPUT_HUD_QUICK_SELECT_NEXT_ITEM"),
     (HASH_HUD_QUICK_SELECT_PREV_ITEM, SLOT_WHEEL_PREV_HUD, "INPUT_HUD_QUICK_SELECT_PREV_ITEM"),
     (HASH_VEH_HEADLIGHT_NEXT, SLOT_HEADLIGHTS, "INPUT_VEH_HEADLIGHT_NEXT"),
@@ -322,8 +319,6 @@ const PATCH_TARGETS: [(u32, usize, &str); 22] = [
     (joaat("INPUT_VEH_PLANE_YAW_RIGHT"), SLOT_AIRCRAFT_YAW_RIGHT, "INPUT_VEH_PLANE_YAW_RIGHT"),
     (joaat("INPUT_VEH_FLY_ATTACK"), SLOT_AIRCRAFT_FIRE, "INPUT_VEH_FLY_ATTACK"),
     (joaat("INPUT_VEH_PLANE_ATTACK"), SLOT_AIRCRAFT_FIRE, "INPUT_VEH_PLANE_ATTACK"),
-    (joaat("INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT"), SLOT_STATION_NEXT, "INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT"),
-    (joaat("INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_PREV"), SLOT_STATION_PREV, "INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_PREV"),
     (joaat("INPUT_MELEE_ATTACK"), SLOT_MELEE, "INPUT_MELEE_ATTACK"),
     (joaat("INPUT_MELEE_ATTACK_LIGHT"), SLOT_MELEE, "INPUT_MELEE_ATTACK_LIGHT"),
     (joaat("INPUT_MELEE_ATTACK_HEAVY"), SLOT_MELEE, "INPUT_MELEE_ATTACK_HEAVY"),
@@ -633,6 +628,11 @@ impl StickContext {
 
 pub(crate) fn right_stick_context(seat: impl FnOnce() -> crate::vehicle::Seat) -> StickContext {
     StickContext::resolve(STICK_CONTEXT.load(Ordering::Acquire), seat)
+}
+
+/// Whether the wheel on screen is the radio menu. The weapon wheel leaves the radio's stick control off.
+pub(crate) fn radio_menu(radial_wheel: bool) -> bool {
+    radial_wheel && STICK_CONTEXT.load(Ordering::Acquire) == StickContext::Radio as u8
 }
 
 /// Publish literal routing and pressure together so a poll cannot mix two frames.
@@ -2055,12 +2055,6 @@ unsafe fn may_choose_weapon(base: u64) -> bool {
     }
 }
 
-/// Whether a notch asks for the next or the previous station.
-fn station_step(dir: Option<WheelDir>, radial: bool, context: impl FnOnce() -> StickContext) -> [bool; 2] {
-    let radio = dir.is_some() && radial && context() == StickContext::Radio;
-    [WheelDir::Down, WheelDir::Up].map(|wanted| radio && dir == Some(wanted))
-}
-
 /// The weapon key that went down since the last call. One held where it does nothing has to be let go first.
 fn new_weapon_key(keys: [u8; 6], active: bool, held: impl Fn(u8) -> bool, before: &AtomicU8) -> Option<usize> {
     if !active {
@@ -2179,8 +2173,6 @@ unsafe fn feed_slots(
         Default::default()
     };
     let yaw_enabled = in_world && aircraft_yaw_bound();
-    let [station_next, station_prev] =
-        station_step(wheel_dir, radial, || right_stick_context(crate::vehicle::seat));
     static MELEE_REST: AtomicBool = AtomicBool::new(true);
     let melee_active = in_world && !radial && matches!(seat, Seat::None | Seat::Driver);
     static CLICK: Mutex<Click> = Mutex::new(Click { held: false, with: None });
@@ -2210,8 +2202,6 @@ unsafe fn feed_slots(
         yaw_enabled && (aircraft_pad.yaw_left || vk_down(cfg.aircraft_yaw_left)), // SLOT_AIRCRAFT_YAW_LEFT
         yaw_enabled && (aircraft_pad.yaw_right || vk_down(cfg.aircraft_yaw_right)), // SLOT_AIRCRAFT_YAW_RIGHT
         aircraft_pad.fire && aircraft_fire_ready(), // SLOT_AIRCRAFT_FIRE
-        station_next,                                // SLOT_STATION_NEXT
-        station_prev,                                // SLOT_STATION_PREV
         fresh(vk_down(melee_key), melee_active, &MELEE_REST) || click, // SLOT_MELEE
     ];
 
@@ -2745,16 +2735,10 @@ mod tests {
     }
 
     #[test]
-    fn a_notch_changes_the_station_only_in_the_radio_menu() {
-        assert_eq!(slot_for_hash(0x4649_3f28), Some(SLOT_STATION_NEXT));
-        assert_eq!(slot_for_hash(0xb8cf_12de), Some(SLOT_STATION_PREV));
-        let step = |dir, radial, context| station_step(dir, radial, || context);
-        assert_eq!(step(Some(WheelDir::Down), true, StickContext::Radio), [true, false]);
-        assert_eq!(step(Some(WheelDir::Up), true, StickContext::Radio), [false, true]);
-        assert_eq!(step(None, true, StickContext::Radio), [false; 2]);
-        assert_eq!(step(Some(WheelDir::Down), false, StickContext::Radio), [false; 2], "menu closed");
-        for other in [StickContext::Idle, StickContext::Inferred, StickContext::Minigame] {
-            assert_eq!(step(Some(WheelDir::Down), true, other), [false; 2], "weapon wheel");
+    fn the_radio_menu_keeps_its_own_shoulder_buttons() {
+        // A second source in these mappings turns the value of LB and RB to -1, and the menu ignores that.
+        for station in ["INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT", "INPUT_HUD_QUICK_SELECT_AUDIO_SELECTION_PREV"] {
+            assert_eq!(slot_for_hash(joaat(station)), None);
         }
     }
 

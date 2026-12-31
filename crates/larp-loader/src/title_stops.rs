@@ -1,4 +1,4 @@
-//! Fifteen places where the title stops itself, or faults, although it could go on (Series 1.0.2.1).
+//! Nineteen places where the title stops itself, or faults, although it could go on (Series 1.0.2.1).
 //!
 //! 1. World object pool (title+0xc32580). With all places taken it breaks at +0xc32642. It has an exit
 //!    that answers "none", and each caller found handles that answer.
@@ -41,9 +41,17 @@
 //! 15. Visible objects (+0x25e6310 for one, +0x4f2aad0 for a batch). Neither looks for the end of the 47,500 records,
 //!    behind which lies the list's next pointer. Batch 5,501 looks for a place forever. What has no room is left out.
 //!
+//! 16. Road junction ahead of a vehicle (title+0x4f4a2f0). Its record can be unloaded, and is read at four places
+//!    all the same. Two then go on as without a junction. The other two answer "not found".
+//! 17. Parts of an object (title+0xf4e711). A missing part is tested for, and then read. The next one follows.
+//! 18. Ground under a wheel (title+0x2c7b38). When it is gone since the look before, the wheel keeps "still ground".
+//! 19. What the wheels touch (title+0x518d310). It is given back before its pointer is cleared, so a second thread
+//!    gives it back again. Now one step takes the pointer and clears it.
+//!
 //! Places 10 and 11 are adapted from Darner, commits 7e3f2378 and aa6a3bd0 (TrustNo1). Places 12 to 14 are from
 //! Tequila, commits d85c28a1 (BadmanMassive) and b8632e4d (PengVIn, Kelvaroq). Place 15 is from Darner (TrustNo1),
 //! after grosterr and @sanleesam, reported by @0-afk620. All GPL-3.0-or-later.
+//! Places 16 to 18 are adapted from Tequila, commits eee046ad (napfkuchen1), 2bbae26c (Elinchi) and 9e7d92bf (recompdev).
 //!
 //! Places 3 and 4 are answered in the exception handler, which only counts: [`title_stops_notice`] has a
 //! normal thread say it. The others are patched before the title runs.
@@ -189,6 +197,38 @@ const BATCHES_MOST: usize = 5_500;
 /// In the settings that a job names first: the address of the next pointer it adds to.
 const NEXT_AT: usize = 0x2_8578;
 
+/// The reads of `[rax+0x8c]` in the junction's record, and where each goes on without one.
+const JUNCTION: [(usize, [u8; 8], usize); 4] = [
+    (0x4f4_a401, [0xc5, 0xfa, 0x5e, 0x80, 0x8c, 0, 0, 0], 0x4f4_a419), // vdivss xmm0,xmm0,[..]
+    (0x4f4_a598, [0xc5, 0xca, 0x5c, 0xb0, 0x8c, 0, 0, 0], 0x4f4_a4a3), // vsubss xmm6,xmm6,[..]
+    (0x4f4_a5bb, [0xc5, 0xfa, 0x5e, 0x80, 0x8c, 0, 0, 0], 0x4f4_a4a3), // vdivss xmm0,xmm0,[..]
+    (0x4f4_a603, [0xc5, 0xfa, 0x10, 0x80, 0x8c, 0, 0, 0], 0x4f4_a742), // vmovss xmm0,[..]
+];
+
+/// `mov edx,[rax+0x58]; cmp rdx,0x1ffff`.
+const PART_RVA: usize = 0xf4_e711;
+const PART: [u8; 10] = [0x8b, 0x50, 0x58, 0x48, 0x81, 0xfa, 0xff, 0xff, 0x01, 0x00];
+const PART_NEXT_RVA: usize = 0xf4_e887;
+
+/// `mov rdx,[rax+rcx]; mov ecx,[rsp+0x30]`.
+const GROUND_RVA: usize = 0x2c_7b38;
+const GROUND: [u8; 8] = [0x48, 0x8b, 0x14, 0x08, 0x8b, 0x4c, 0x24, 0x30];
+const GROUND_STILL_RVA: usize = 0x2c_7812;
+
+/// `mov rax,[rcx+0xc0]; test rax,rax; jne <give back>; mov qword ptr [rcx+0xc0],0` becomes
+/// `xor eax,eax; xchg [rcx+0xc0],rax; test rax,rax; jne <give back>`, and the jump back skips the rest.
+const TOUCHED_RVA: usize = 0x518_d317;
+const TOUCHED: [u8; 23] = [
+    0x48, 0x8b, 0x81, 0xc0, 0, 0, 0, 0x48, 0x85, 0xc0, 0x75, 0x55, 0x48, 0xc7, 0x81, 0xc0, 0, 0, 0, 0, 0, 0, 0,
+];
+const TOUCHED_NEW: [u8; 23] = [
+    0x31, 0xc0, 0x48, 0x87, 0x81, 0xc0, 0, 0, 0, 0x48, 0x85, 0xc0, 0x75, 0x53, 0x66, 0x90, 0x0f, 0x1f, 0x80, 0, 0, 0, 0,
+];
+/// `mov rcx,rsi; jmp <behind the jne>`.
+const TOUCHED_BACK_RVA: usize = 0x518_d38a;
+const TOUCHED_BACK: [u8; 5] = [0x48, 0x89, 0xf1, 0xeb, 0x94];
+const TOUCHED_BACK_NEW: [u8; 5] = [0x48, 0x89, 0xf1, 0xeb, 0x9f];
+
 static PLACED_FULL: AtomicU64 = AtomicU64::new(0);
 static POOL_SIZE: AtomicUsize = AtomicUsize::new(0);
 /// The mapped image, or 0 while that answer is off.
@@ -202,13 +242,13 @@ static SHOWS_BATCH: AtomicUsize = AtomicUsize::new(0);
 static VISIBLE_BASE: AtomicUsize = AtomicUsize::new(0);
 static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 
-/// Which of the fifteen are in place, in the order above.
+/// Which of the nineteen are in place, in the order above.
 ///
 /// # Safety
 /// `base` is the mapped image with the original hash `hash`, and no title code runs yet.
-pub unsafe fn enable_title_stops(hash: &str, base: usize, script_lists: bool) -> [bool; 15] {
+pub unsafe fn enable_title_stops(hash: &str, base: usize, script_lists: bool) -> [bool; 19] {
     if hash != TITLE_HASH || base == 0 {
-        return [false; 15];
+        return [false; 19];
     }
     // SAFETY: as this function's contract. Both keep whole instructions.
     let patched = |rva, old: &[u8], new: &[u8]| unsafe { crate::detour::patch(base + rva, old, new) }.is_ok();
@@ -251,7 +291,32 @@ pub unsafe fn enable_title_stops(hash: &str, base: usize, script_lists: bool) ->
             crate::detour(base + SHOW_RVA, &SHOW, &[], show as *const () as usize, &SHOWS).is_ok()
                 && crate::detour(base + SHOW_BATCH_RVA, &SHOW_BATCH, &[], batch, &SHOWS_BATCH).is_ok()
         };
-    [pool, stall, room, list, placed, items, waits, calls, jobs, queues, request, vehicle, parts, model, visible]
+    let junction = JUNCTION.iter().all(|&(rva, old, _)| has(base, rva, old))
+        && JUNCTION.iter().all(|&(rva, old, without)| stub(rva, &old, &unless_none(rva, &[], TEST_RAX, &old, without)));
+    let part = stub(PART_RVA, &PART, &unless_none(PART_RVA, &[], TEST_RAX, &PART, PART_NEXT_RVA));
+    // The stub's own return address moves what the second instruction reads by 8.
+    let rest = [0x8b, 0x4c, 0x24, 0x38];
+    let ground = stub(GROUND_RVA, &GROUND, &unless_none(GROUND_RVA, &GROUND[..4], TEST_RDX, &rest, GROUND_STILL_RVA));
+    let touched = has(base, TOUCHED_BACK_RVA, TOUCHED_BACK)
+        && patched(TOUCHED_RVA, &TOUCHED, &TOUCHED_NEW)
+        && patched(TOUCHED_BACK_RVA, &TOUCHED_BACK, &TOUCHED_BACK_NEW);
+    [
+        pool, stall, room, list, placed, items, waits, calls, jobs, queues, request, vehicle, parts, model, visible,
+        junction, part, ground, touched,
+    ]
+}
+
+const TEST_RAX: [u8; 3] = [0x48, 0x85, 0xc0];
+const TEST_RDX: [u8; 3] = [0x48, 0x85, 0xd2];
+
+/// The stub for a call at `rva`: runs `first`, then `rest` and returns. Where the tested register is 0 it goes on
+/// at `without` in place of `rest`.
+fn unless_none(rva: usize, first: &[u8], test: [u8; 3], rest: &[u8], without: usize) -> Vec<u8> {
+    let mut stub = [first, &test, &[0x74, rest.len() as u8 + 1], rest, &[0xc3]].concat();
+    stub.extend_from_slice(&[0x48, 0x81, 0x04, 0x24]); // add qword ptr [rsp], <without - return address>
+    stub.extend_from_slice(&(without as i32 - (rva as i32 + 5)).to_le_bytes());
+    stub.push(0xc3);
+    stub
 }
 
 /// Counts, writes an empty handle to `[rsi]` and leaves as the function's own end does.

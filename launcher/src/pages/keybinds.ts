@@ -492,7 +492,7 @@ function renderKeybindsTab(bindingsOnly = true): string {
           'Use your mouse to click menus and drag the map.')}
 
         ${renderBindingSwitch('wheelWeaponSwitch', 'Scroll wheel switches weapons',
-          'Scroll wheel cycles weapons on foot and in the Weapon Wheel, and stations in the radio menu.')}
+          'Scroll wheel cycles weapons on foot and in the Weapon Wheel.')}
 
       </div>
     </div>

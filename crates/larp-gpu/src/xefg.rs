@@ -16,7 +16,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
@@ -595,10 +595,6 @@ fn build(
         card_mb_after = card_mb(),
         "XeSS frame generation: its swap chain presents"
     );
-    if std::env::var("LARP_XELL_TICK").is_ok_and(|v| v.trim() == "1") {
-        EARLY.store(xell as usize, Release);
-        tracing::info!("XeLL waits before the title reads its input");
-    }
     let running = Running {
         fg: generation.transfer(), xell: latency.transfer(), id: 0, flags, enabled: false,
         tagged: false, begun: None, frame_time: FrameTime::default(),
@@ -638,18 +634,14 @@ pub(crate) fn tag(
     let mut running = held();
     let r = running.as_mut()?;
     let api = api()?;
-    if early() {
-        r.id = early_id();
-    } else {
-        begin(api, r);
-        // SAFETY: a live XeLL context; markers of the frame's id.
-        unsafe {
-            for marker in [XELL_SIMULATION_END, XELL_RENDERSUBMIT_START] {
-                (api.xell_marker)(r.xell, r.id, marker);
-            }
+    let id = r.id;
+    begin(api, r);
+    // SAFETY: a live XeLL context; markers of the frame's id.
+    unsafe {
+        for marker in [XELL_SIMULATION_END, XELL_RENDERSUBMIT_START] {
+            (api.xell_marker)(r.xell, id, marker);
         }
     }
-    let id = r.id;
     // Every frame, generated or not, so that a pause does not lose the rate.
     let frame_ms = r.frame_time.tick(std::time::Instant::now());
     r.tagged = false;
@@ -725,14 +717,6 @@ pub(crate) fn tag(
 // Adapted from hombx / vodka-rdna 56b14f0a (GPL-3.0-or-later).
 /// Allow `LARP_XESS_FG` to start with the menu off. After the first change,
 /// F10 controls generation while the startup multiplier stays fixed.
-/// The number the frame at hand has from its tick, or a new one.
-fn early_id() -> u32 {
-    match crate::reflex::presenting_frame() {
-        0 => crate::reflex::number() as u32,
-        frame => frame as u32,
-    }
-}
-
 fn follows_live(start: u32, live: u32, follows: &mut bool) -> bool {
     *follows |= live != start;
     !*follows || live > 0
@@ -764,86 +748,6 @@ impl FrameTime {
     }
 }
 
-/// To compare in play (`LARP_XELL_TICK=1`): XeLL waits before the title reads its input and hears of each part of a
-/// frame where it happens, through [`crate::reflex`]. Its handle then, for as long as the process runs, else 0.
-static EARLY: AtomicUsize = AtomicUsize::new(0);
-
-pub(crate) fn early() -> bool {
-    EARLY.load(Acquire) != 0
-}
-
-const TOLD_WAIT: u8 = 1 << 7;
-
-/// The frames XeLL was told of, each with a bit for each marker and one for its wait.
-#[derive(Default)]
-struct Told(std::collections::VecDeque<(u32, u8)>);
-
-impl Told {
-    const MOST: usize = 16;
-
-    fn of(&mut self, id: u32) -> &mut u8 {
-        let i = self.0.iter().position(|&(of, _)| of == id).unwrap_or_else(|| {
-            if self.0.len() == Self::MOST {
-                self.0.pop_front();
-            }
-            self.0.push_back((id, 0));
-            self.0.len() - 1
-        });
-        &mut self.0[i].1
-    }
-
-    /// XeLL needs every marker of a frame, also of one that no tick of the title made: `marker` and all before it that
-    /// are missing.
-    fn owed(&mut self, id: u32, marker: u32) -> Vec<u32> {
-        let told = self.of(id);
-        let owed: Vec<u32> = (XELL_SIMULATION_START..=marker).filter(|m| *told & 1 << m == 0).collect();
-        owed.iter().for_each(|m| *told |= 1 << m);
-        owed
-    }
-
-    /// Whether the wait of `id` is still to come. It comes once, before the first marker.
-    fn claim_wait(&mut self, id: u32) -> bool {
-        let told = self.of(id);
-        let first = *told & TOLD_WAIT == 0;
-        *told |= TOLD_WAIT;
-        first
-    }
-}
-
-fn told() -> std::sync::MutexGuard<'static, Told> {
-    static TOLD: Mutex<Told> = Mutex::new(Told(std::collections::VecDeque::new()));
-    TOLD.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// XeLL's wait before `frame` begins, on the title's thread that is about to read its input.
-pub(crate) fn early_sleep(frame: u64) -> bool {
-    let id = frame as u32;
-    let (handle, Some(api)) = (EARLY.load(Acquire), api()) else { return false };
-    if handle == 0 || !told().claim_wait(id) {
-        return false;
-    }
-    let started = std::time::Instant::now();
-    // SAFETY: XeLL's context, which is never destroyed once the swap chain presents.
-    let code = unsafe { (api.xell_sleep)(handle as Handle, id) };
-    crate::host::note_hitch_us(crate::host::HITCH_XELL, started.elapsed().as_micros() as u64);
-    code == SUCCESS
-}
-
-/// Marks a part of `frame`. The markers have NVIDIA's numbers.
-pub(crate) fn early_mark(frame: u64, marker: u32) -> bool {
-    let id = frame as u32;
-    let (handle, Some(api)) = (EARLY.load(Acquire), api()) else { return false };
-    if handle == 0 {
-        return false;
-    }
-    let owed = told().owed(id, marker);
-    if owed.first() == Some(&XELL_SIMULATION_START) {
-        early_sleep(frame);
-    }
-    // SAFETY: as above.
-    owed.into_iter().all(|m| unsafe { (api.xell_marker)(handle as Handle, id, m) } == SUCCESS)
-}
-
 fn claim_begin(begun: &mut Option<u32>, id: u32) -> bool {
     begun.replace(id) != Some(id)
 }
@@ -852,7 +756,7 @@ fn claim_begin(begun: &mut Option<u32>, id: u32) -> bool {
 /// Right after the present before it, so that XeLL sees the frame's whole time on the CPU.
 /// Adapted from recompdev/tequila 5652dfb1 (GPL-3.0-or-later).
 fn begin(api: &Api, r: &mut Running) {
-    if !early() && claim_begin(&mut r.begun, r.id) {
+    if claim_begin(&mut r.begun, r.id) {
         let started = std::time::Instant::now();
         // SAFETY: a live XeLL context.
         let code = unsafe { (api.xell_sleep)(r.xell, r.id) };
@@ -894,12 +798,6 @@ pub(crate) fn before_present() {
     // Not running: nothing to load (the loader's "not loaded" line is for a run that asked).
     let Some(r) = running.as_ref() else { return };
     let Some(api) = api() else { return };
-    if early() {
-        // SAFETY: a live context.
-        unsafe { (api.set_present_id)(r.fg, r.id) };
-        early_mark(r.id.into(), XELL_PRESENT_START);
-        return;
-    }
     // SAFETY: live contexts.
     unsafe {
         (api.xell_marker)(r.xell, r.id, XELL_RENDERSUBMIT_END);
@@ -927,15 +825,12 @@ pub(crate) fn after_present() {
     let Some(r) = running.as_mut() else { return };
     let Some(api) = api() else { return };
     let mut status = PresentStatus::default();
-    if early() {
-        early_mark(r.id.into(), XELL_PRESENT_END);
-    } else {
-        // SAFETY: a live context.
-        unsafe { (api.xell_marker)(r.xell, r.id, XELL_PRESENT_END) };
-        r.id = r.id.wrapping_add(1);
-    }
-    // SAFETY: a live context and room for the answer.
-    let status_code = unsafe { (api.last_status)(r.fg, &mut status) };
+    // SAFETY: live contexts and room for the answer.
+    let status_code = unsafe {
+        (api.xell_marker)(r.xell, r.id, XELL_PRESENT_END);
+        (api.last_status)(r.fg, &mut status)
+    };
+    r.id = r.id.wrapping_add(1);
     let first_generated = record_present(&SHOWN_EACH, &GENERATED, r.enabled, status_code, &status);
     if status_code != SUCCESS {
         crate::dlssfg::OBSERVED.clear();
@@ -1021,25 +916,6 @@ mod tests {
             assert!(claim_begin(&mut begun, id));
             assert!(!claim_begin(&mut begun, id));
         }
-    }
-
-    #[test]
-    fn xell_hears_every_marker_once_and_in_order_also_without_a_tick() {
-        let mut told = Told::default();
-        assert!(told.claim_wait(7));
-        let parts = [XELL_SIMULATION_START, XELL_SIMULATION_END, XELL_RENDERSUBMIT_START, XELL_RENDERSUBMIT_END, XELL_PRESENT_START, XELL_PRESENT_END];
-        for part in parts {
-            assert_eq!(told.owed(7, part), [part]);
-            assert!(told.owed(7, part).is_empty());
-        }
-        assert!(!told.claim_wait(7));
-        // No tick made this frame: its present brings all that is missing.
-        assert_eq!(told.owed(8, XELL_PRESENT_START), parts[..5]);
-        assert!(told.claim_wait(8));
-        for id in 9..40 {
-            told.owed(id, XELL_PRESENT_END);
-        }
-        assert_eq!(told.0.len(), Told::MOST);
     }
 
     #[test]

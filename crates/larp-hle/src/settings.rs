@@ -747,7 +747,7 @@ fn save_choices(path: &Path, file: &mut file::File, choices: &[(&Setting, &str)]
         Some(text) => file::File::parse(text),
         None => file::File::parse(&file.text()),
     };
-    take_old_keys(&mut pending);
+    pending.drop_unknown(known);
     for (def, value) in choices {
         pending.set(def.key, value, def.page);
     }
@@ -799,21 +799,9 @@ fn known(key: &str) -> bool {
     definitions().any(|def| def.key == key)
 }
 
-/// Takes settings that no longer exist out of the file and names them. What one of them asked for stays, as the choice
-/// of the setting in its place.
-fn take_old_keys(file: &mut file::File) -> Vec<String> {
-    let old = larp_game::settings::choice_of_old_key(file.entries().map(|e| (e.key, e.value)));
-    if let Some((key, value)) = old
-        && let Some(def) = definitions().find(|def| def.key == key)
-    {
-        file.set(key, value, def.page);
-    }
-    file.drop_unknown(known)
-}
-
 /// Takes settings that no longer exist out of the file, and names the choice where it says `default`.
 fn tidy(path: &Path, text: &str, file: &mut file::File) {
-    let dropped = take_old_keys(file);
+    let dropped = file.drop_unknown(known);
     let named = file.name_defaults(|key| definitions().find(|def| def.key == key).and_then(start_choice));
     if dropped.is_empty() && !named {
         return;
@@ -3099,61 +3087,6 @@ mod tests {
         let hdr = definitions().find(|def| def.key == "hdr").unwrap();
         save_choice(&path, &mut file::File::parse(old), hdr, "on").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), clean.replace("hdr = off", "hdr = on"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// "Motion blur" was a switch beside its strength: turned off there, it stays off.
-    #[test]
-    fn a_motion_blur_turned_off_by_the_old_switch_stays_off() {
-        let dir = std::env::temp_dir().join(format!("larp-old-blur-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings.ini");
-        let hdr = definitions().find(|def| def.key == "hdr").unwrap();
-        let blur = definitions().find(|def| def.key == "motion_blur_strength").unwrap();
-        let strengths = |text: &str| -> Vec<String> {
-            assert!(!file::File::parse(text).entries().any(|e| e.key == "motion_blur"), "{text}");
-            file::File::parse(text).entries().filter(|e| e.key == "motion_blur_strength").map(|e| e.value.to_owned()).collect()
-        };
-        for (old, want) in [
-            ("motion_blur = off\n", &["0"][..]),
-            ("motion_blur = OFF ; no blur\n", &["0"]),
-            ("motion_blur = 0\n", &["0"]),
-            ("motion_blur = false\n", &["0"]),
-            ("motion_blur = no\n", &["0"]),
-            ("motion_blur = off\nmotion_blur_strength = 7\n", &["0"]),
-            ("motion_blur_strength = 7\nmotion_blur = off\n", &["0"]),
-            ("motion_blur = on\nmotion_blur = off\n", &["0"]),
-            ("motion_blur = off\nmotion_blur = on\n", &[]),
-            ("motion_blur = on\nmotion_blur_strength = 7\n", &["7"]),
-            ("motion_blur = on\n", &[]),
-            ("motion_blur = default\n", &[]),
-            ("motion_blur = nonsense\n", &[]),
-            ("; motion_blur = off\n", &[]),
-            ("motion_blur_strength = 7\n", &["7"]),
-        ] {
-            let text = format!("[picture]\nhdr = off\n{old}[engine]\nmirror_quality = low\n");
-            // At the start.
-            std::fs::write(&path, &text).unwrap();
-            let mut parsed = file::File::parse(&text);
-            tidy(&path, &text, &mut parsed);
-            let saved = std::fs::read_to_string(&path).unwrap();
-            assert_eq!(strengths(&saved), want, "{old:?}");
-            assert_eq!(parsed.text(), saved);
-            // Again: nothing more to do.
-            let mut parsed = file::File::parse(&saved);
-            tidy(&path, &saved, &mut parsed);
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
-            // An older version wrote it while this one runs.
-            std::fs::write(&path, &text).unwrap();
-            save_choice(&path, &mut file::File::parse(""), hdr, "on").unwrap();
-            let saved = std::fs::read_to_string(&path).unwrap();
-            assert_eq!(strengths(&saved), want, "{old:?}");
-            assert!(saved.contains("hdr = on"));
-            // The strength chosen now counts more than the old switch.
-            std::fs::write(&path, &text).unwrap();
-            save_choice(&path, &mut file::File::parse(""), blur, "5").unwrap();
-            assert_eq!(strengths(&std::fs::read_to_string(&path).unwrap()), ["5"], "{old:?}");
-        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

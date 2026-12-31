@@ -86,15 +86,7 @@ pub(crate) fn parse(text: &str) -> Values {
             }
         }
     }
-    if let Some((key, value)) = choice_of_old_key(text) {
-        values.insert(key.into(), value.into());
-    }
     values
-}
-
-/// What the file still asks for with a key of an earlier version.
-fn choice_of_old_key(text: &str) -> Option<(&'static str, &'static str)> {
-    title::choice_of_old_key(text.trim_start_matches('\u{feff}').lines().filter_map(entry))
 }
 
 pub fn read_optional(path: &Path) -> Result<String> {
@@ -267,12 +259,7 @@ fn named(changes: &Values) -> Values {
 }
 
 fn rewrite(text: &str, changes: &Values) -> Result<String> {
-    let mut changes = named(changes);
-    // The line of the old key goes with this write, and its choice stays.
-    if let Some((key, value)) = choice_of_old_key(text) {
-        changes.entry(key.into()).or_insert_with(|| value.into());
-    }
-    let changes = &changes;
+    let changes = &named(changes);
     let defs: HashMap<_, _> = SETTINGS.iter().map(|def| (def.key, def)).collect();
     for (key, value) in changes {
         let def = defs
@@ -834,42 +821,6 @@ mod tests {
         let edit = |value: &str| Values::from([("mirror_quality".into(), value.into())]);
         assert!(rewrite(text, &edit("default")).is_err());
         assert_eq!(rewrite(text, &edit("low")).unwrap(), "[engine]\nmirror_quality = low\n; note\n");
-    }
-
-    #[test]
-    fn a_motion_blur_turned_off_by_the_old_switch_stays_off() {
-        for (old, want) in [
-            ("motion_blur = off\n", Some("0")),
-            ("motion_blur = OFF ; no blur\n", Some("0")),
-            ("motion_blur = 0\n", Some("0")),
-            ("motion_blur = off\nmotion_blur_strength = 7\n", Some("0")),
-            ("motion_blur_strength = 7\nmotion_blur = off\n", Some("0")),
-            ("motion_blur = off\nmotion_blur = on\n", None),
-            ("motion_blur = on\nmotion_blur_strength = 7\n", Some("7")),
-            ("motion_blur = on\n", None),
-            ("; motion_blur = off\n", None),
-        ] {
-            let temp = tempfile::tempdir().unwrap();
-            let dir = temp.path();
-            let text = format!("[picture]\nhdr = off\n{old}");
-            let put = || atomic_write(&path(dir), text.as_bytes()).unwrap();
-            let shown = |values: &Values| values.get("motion_blur_strength").cloned();
-            let want = want.map(str::to_owned);
-            put();
-            assert_eq!(shown(&load(dir).unwrap()), want, "{old:?}");
-            // Another setting is saved: the old line goes, and its choice stays.
-            let saved = save(dir, &Values::from([("hdr".into(), "on".into())])).unwrap();
-            assert_eq!(shown(&saved), want, "{old:?}");
-            assert_eq!(shown(&load(dir).unwrap()), want, "{old:?}");
-            let file = fs::read_to_string(path(dir)).unwrap();
-            assert!(!file.lines().filter_map(entry).any(|(key, _)| key == "motion_blur"), "{file}");
-            // The strength chosen now, and a reset, count more than the old switch.
-            for (choice, want) in [("5", "5"), (DEFAULT, "3")] {
-                put();
-                let saved = save(dir, &Values::from([("motion_blur_strength".into(), choice.into())])).unwrap();
-                assert_eq!(shown(&saved).as_deref(), Some(want), "{old:?}");
-            }
-        }
     }
 
     #[test]

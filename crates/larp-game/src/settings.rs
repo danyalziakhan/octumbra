@@ -1086,17 +1086,6 @@ const fn engine_field(
 /// Keys of `settings.ini` that only the F10 menu offers. The launcher leaves their lines alone.
 pub const MENU_KEYS: &[&str] = &["panel_position", "menu_scale", "overlay_opacity"];
 
-/// The switch "Motion blur" of earlier versions, which `motion_blur_strength` took the place of.
-const OLD_MOTION_BLUR: &str = "motion_blur";
-
-/// What a settings file of an earlier version still asks for with a key that is gone, as the option and the choice that
-/// stand for it now. `entries` are the file's keys and values in order, the last of a key counting. It wins over the
-/// new option's own line: with the switch off, the strength did nothing.
-pub fn choice_of_old_key<'a>(entries: impl Iterator<Item = (&'a str, &'a str)>) -> Option<(&'static str, &'static str)> {
-    let (_, value) = entries.filter(|(key, _)| *key == OLD_MOTION_BLUR).last()?;
-    ["off", "false", "no", "0"].iter().any(|off| value.eq_ignore_ascii_case(off)).then_some(("motion_blur_strength", "0"))
-}
-
 /// Every option: those of the file and the menu in their order there, and
 /// the one given at the launch alone. Left out of the
 /// title's graphics, advanced graphics and video parts: what the layer's

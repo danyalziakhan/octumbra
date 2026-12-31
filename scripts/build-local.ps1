@@ -8,7 +8,7 @@ Needs no git checkout. The settings come from the release this project is based 
 
   rustc 1.100.1 (20ddd0171)   Embedded in both executables. rust-toolchain.toml says 1.98.1.
   MSVC 14.51.36260            From the PE linker version and Rich header. Shipped in VS 18.11.2.
-  clang-cl 23.1.4             For the Opus decoder (crates/larp-opus/build.rs).
+  clang-cl 23.1.4             For the Opus and Deflate decoders (crates/larp-opus/build.rs, crates/larp-deflate/build.rs).
                               23.1.1 to 23.1.4 reproduce the published functions. MSVC and 23.1.5+ do not.
   dxc 1.8.2502.11             From Windows SDK 10.0.26100.7705. Reproduces the published shaders.
   target-cpu=x86-64-v3        octumbra.exe only.

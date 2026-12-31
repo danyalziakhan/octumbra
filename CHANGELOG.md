@@ -52,9 +52,11 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - Added **Faster startup**. It skips the camera flight between loading a save and playing.
 - Added **Max map zoom out** and **Max map zoom in**. They let the pause menu map zoom up to 100% farther out and closer in. The original limits are the default.
 - **DLSS INT8** for RTX 20 and 30 cards is now two settings. **DLSS RR INT8** speeds up Ray Reconstruction and is on by default. **DLSS SR INT8** is for upscaling.
+- Fixed **DLSS RR INT8**, which was never loaded while **DLSS SR INT8** was off, as it is by default.
 - **Draw distance, traffic and pedestrian density** move in steps of 5%.
 - **Vignette**, **Aim and speed vignette**, **Dark screen edges** and **Heat haze** take any value from 0% to 100% and change without a restart.
 - Added sliders for **Bloom**, **Lens flares**, **Lens distortion** and **Film grain**, from 0% to 100%. They change without a restart. At 0%, lens flares and the two largest bloom passes are skipped.
+- **Motion blur** that was turned off with its old switch stays off after an update. The strength slider is then at 0.
 - **Vignette** no longer changes the darkening while you aim or drive fast. **Aim and speed vignette** sets that alone.
 - **Motion blur scale** and **Motion blur limit** are now engine tweaks and part of the console presets. **PS5 Pro** uses its real scale of 1.5.
 - The setting for the yellow cast is now called **Yellow tint**. 100% is the original look and 0% removes the most, like the other effect sliders.
@@ -70,6 +72,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Decals now match the game in two rare cases** where color or surface direction was slightly off. In our tests the largest error in color fell from 17 steps of 255 to less than one. Metal decals with a very bright color can no longer store an invalid value either.
 - The widths of hair strands are now copied together with their colors, before the game can write the next frame over them.
 - Fixed textures that could keep a black block when a part of them arrived during the copy.
+- Fixed a texture that could stay half updated when the graphics card had written its memory and it was read before all of it was back.
 - **Fixed stains and markings of one object that could appear on the object below it,** in tiles of 8 by 8 pixels. Our version compares the whole tile at once. In our test on the graphics card it sorted 852,421 made-up tiles without an error and took no longer than before. (Tequila `54a1893c`, @recompdev; original in Darner `637c992`, @TrustNo1)
 - **Trees** on High or Ultra now keep their branches farther out. Before, trees could vanish between their last model and the flat stand-in. (larp-more-better [`8e44352`](https://github.com/larp-more-better/larp-more-better/commit/8e4435261e))
 - Fixed far trees and plants that vanished for a single frame. (larp-more-better [#571](https://github.com/larp-more-better/larp-more-better/pull/571), @manupa14)
@@ -84,6 +87,10 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - **Unpacked textures are saved on more PCs.** They are kept on the drive, so that the processor does not unpack them again. This stopped below 12 to 16 GB of free space, and saved textures were deleted. Now 4 to 8 GB are enough.
 - **Many new textures at once hold up a frame less.** After a fast turn, hundreds can arrive together. They now go to the graphics card while the program waits for other work anyway. In one session, long frames spent less time on that wait than in two earlier ones. A higher frame rate is not proven.
 - **The most detailed textures unpack faster.** In our test, textures in the BC7 format took 16 to 30% less time, with the same result. The gain in the game is not measured.
+- **Textures and sounds unpack faster again.** Our own changes to the decoders save another 30% for BC7 textures, 8 to 15% for the other formats and about 7% for the zlib compression around them. Sounds in the console's XMA format take about 40% less time. The results are identical to the bit. We measured this with made-up textures and sounds, not in the game. (texture decoder: fast-bcpack, Sergey Aksenov)
+- **Asking for a texture or other data costs the game less.** Only the loading threads that are needed wake up, not all of them. On a processor with 8 threads this halves the time of the wake, and with more loading threads it saves more.
+- **Less processor work in several small places.** The game's graphics memory is read directly instead of through Windows, which took 1.4 microseconds less for a typical block in our test. Buffers and textures that are no longer used are freed in the background, not while a frame is being prepared. Sound commands need fewer checks and wake fewer threads. The gain in the game is not measured. (Tequila `23606295`, `3e5bdaf0`, `35d066e2`, `cde8452e` and `c2785d1c`, @recompdev)
+- **Slightly faster start on processors with more than 8 threads.** A search through the game's code takes a third less time, about 0.1 seconds in our test.
 - **Shorter freeze when water first appears.** Two shaders for Ray Reconstruction were prepared at that moment, for 40 to 80 ms in our logs. They are now made in the background at the start.
 - **Less processor work in two busy functions of the game.** One hands out memory for each frame, the other clears a table that is nearly always empty. Both gave the same results in our tests. The gain in the game is not measured.
 - A changed setting no longer closes the game after the launcher has ended.
@@ -97,6 +104,7 @@ Code from other projects keeps its GPL-3.0-or-later license.
 - XeSS frame generation can be turned off and on in F10 without a restart. (vodka-rdna `56b14f0`, @hombx; Vodka Continued `ed0915b`, @Sinkleberg)
 - One processor instruction that Intel processors do not have is now replaced once at the start, in 19 places. Before, each use stopped the thread for a moment. (list by Lewis Wood; Vodka Continued #679, @Sanjxz)
 - Fixed a crash on the title screen. (Vodka Continued `38f85f8`, @hombx)
+- **Ultrawide and other sizes the game does not list** are now set up in one step while the game loads. Before, this ran beside the loading and could crash it or be left out. We tested it on the game's program in memory, for six screen sizes, without starting the game.
 - The game keeps running when Windows refuses a new thread. (Vodka Continued `80d95ec`, @rodziggy)
 - A save in progress is finished before a graphics failure closes the game. (Vodka Continued #208, @Selene0623; original by @iTwiixZ)
 - A particle effect in explosions can no longer ask for more work than a card can do at once. (Vodka Continued `2ceec4f`, @samblian)

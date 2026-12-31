@@ -1594,7 +1594,7 @@ unsafe impl Sync for Late {}
 
 enum ReadBy {
     Either,
-    /// `ours` can run before the write. Only the drain may read its result.
+    /// A write of the layer's own ([`ours`]). Only the drain may read its result.
     DrainOnly,
 }
 
@@ -7834,6 +7834,42 @@ mod registry_tests {
             }).is_none());
         };
         (view, insert)
+    }
+
+    /// The upload queued for our own write reads title memory whenever a drain takes it. Queued before the bytes are
+    /// in, it could go up half written, and nothing would queue the texture again.
+    #[test]
+    fn our_write_queues_its_textures_only_once_the_bytes_are_in() {
+        if crate::descriptor::stage::run_isolated(
+            "texevents::registry_tests::our_write_queues_its_textures_only_once_the_bytes_are_in",
+        ) {
+            return;
+        }
+        let mut memory = vec![0u8; 3 << 16];
+        let at = (memory.as_mut_ptr() as usize).next_multiple_of(1 << 16);
+        let (_, insert) = ready_texture(at as u64);
+        with_registry(|r| insert(r));
+        let queued = || with_queue(|q| q.uploads.iter().filter(|p| p.late.address == at as u64).count());
+        let start = at + 16;
+        crate::watch::our_write(start, 256, || {
+            assert_eq!(queued(), 0, "told before the write");
+            // SAFETY: inside `memory`, which nothing else uses.
+            unsafe { std::ptr::write_bytes(start as *mut u8, 7, 256) };
+            assert_eq!(queued(), 0, "told while it is written");
+        });
+        assert_eq!(queued(), 1, "told once the bytes are in");
+        // SAFETY: as above.
+        assert!(unsafe { std::slice::from_raw_parts(start as *const u8, 256) }.iter().all(|&b| b == 7));
+
+        // A write that ends early has changed some of the bytes: told as well.
+        with_queue(|q| q.uploads.clear());
+        let ended = std::panic::catch_unwind(|| crate::watch::our_write(start, 256, || panic!("ends early")));
+        assert!(ended.is_err());
+        assert_eq!(queued(), 1, "told after a write that ended early");
+        // Elsewhere: nothing here.
+        with_queue(|q| q.uploads.clear());
+        crate::watch::our_write(at + (1 << 16), 256, || {});
+        assert_eq!(queued(), 0);
     }
 
     #[test]

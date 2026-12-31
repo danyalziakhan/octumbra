@@ -214,7 +214,14 @@ struct Shared {
 struct State {
     /// Results not yet dequeued, per stream.
     queued: Vec<u32>,
+    /// Which command (as `commands` counts them) each stream queued last;
+    /// of no meaning for a stream with nothing in `queued`.
+    last: Vec<u32>,
     results: VecDeque<Arc<Slot>>,
+    /// The results from the front on already seen done. One stays done until
+    /// it is dequeued, so a count goes on from here.
+    /// Adapted from recompdev/tequila cde8452e (GPL-3.0).
+    ready: usize,
     commands: u32,
     dequeued: u32,
 }
@@ -252,6 +259,10 @@ struct Job {
     stream: usize,
     signal: bool,
     wake_owed: bool,
+    /// A notification with nothing of its stream left to do before it: it is
+    /// run where it was queued, a worker would only be woken to do nothing.
+    /// Adapted from recompdev/tequila c2785d1c (GPL-3.0).
+    here: bool,
     command: Command,
     slot: Arc<Slot>,
 }
@@ -281,7 +292,7 @@ thread_local! {
 }
 
 fn run(job: Job) {
-    let Job { shared, stream, signal, wake_owed, command, slot } = job;
+    let Job { shared, stream, signal, wake_owed, here: _, command, slot } = job;
     // SAFETY: this job owns the unpublished result (see Slot).
     let before = unsafe { slot.result.get().read() };
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -431,6 +442,8 @@ pub extern "system" fn XApuConnect(
         }),
         state: Mutex::new(State {
             queued: vec![0; streams],
+            last: vec![0; streams],
+            ready: 0,
             results: VecDeque::with_capacity(streams * input.commands_per_stream as usize),
             commands: 0,
             dequeued: 0,
@@ -498,7 +511,7 @@ pub extern "system" fn XApuEnqueueCommand(
             // SAFETY: optional out parameter.
             unsafe { total.write(commands) };
         }
-        if connection.asynchronous {
+        if connection.asynchronous && !job.here {
             if let Err(job) = workers().send(stream, job) {
                 run(job);
             }
@@ -537,6 +550,11 @@ fn enqueue(
     if state.queued[stream] >= connection.per_stream {
         return QUEUE_FULL;
     }
+    // The stream's last command stands this far behind the front of the queue.
+    let before = state.last[stream].wrapping_sub(state.dequeued) as usize;
+    let here = matches!(command, Command::Notify)
+        && (state.queued[stream] == 0 || state.results[before].is_done());
+    state.last[stream] = state.commands;
     state.queued[stream] += 1;
     state.commands = state.commands.wrapping_add(1);
     state.results.push_back(Arc::clone(&slot));
@@ -546,6 +564,7 @@ fn enqueue(
         stream,
         signal,
         wake_owed: connection.asynchronous,
+        here,
         command,
         slot,
     };
@@ -654,14 +673,17 @@ pub extern "system" fn XApuDequeueResult(handle: *mut Connection, out: *mut ApuR
     // SAFETY: a connection from `XApuConnect`.
     let connection = unsafe { &*handle };
     let mut state = lock(connection);
-    if !state.results.front().is_some_and(|s| s.is_done()) {
+    if state.ready != 0 {
+        state.ready -= 1;
+    } else if !state.results.front().is_some_and(|s| s.is_done()) {
         return PENDING_RESULTS;
     }
     let slot = state.results.pop_front().expect("checked front");
     if slot.signal {
         connection.shared.owed.fetch_sub(1, Ordering::AcqRel);
     }
-    // SAFETY: is_done acquired this slot's publication under the queue lock.
+    // SAFETY: is_done acquired this slot's publication under the queue lock,
+    // now or at an earlier count.
     let result = unsafe { slot.result.get().read() };
     let stream = result.id.stream as usize;
     state.queued[stream] -= 1;
@@ -676,12 +698,15 @@ pub extern "system" fn XApuGetResultCount(handle: *mut Connection, total: *mut u
         return 0;
     }
     // SAFETY: a connection from `XApuConnect`.
-    let state = lock(unsafe { &*handle });
+    let mut state = lock(unsafe { &*handle });
     if !total.is_null() {
         // SAFETY: optional out parameter.
         unsafe { total.write(state.dequeued) };
     }
-    state.results.iter().take_while(|s| s.is_done()).count() as u32
+    while state.results.get(state.ready).is_some_and(|s| s.is_done()) {
+        state.ready += 1;
+    }
+    state.ready as u32
 }
 
 pub(crate) fn module() -> HleModule {
@@ -791,4 +816,95 @@ fn result_reservation_stays_exclusive_through_dispatch() {
     }
     assert_eq!(connection.shared.in_flight.load(Ordering::Acquire), 0);
     assert_eq!(XApuDisconnect(handle), S_OK);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connect(streams: u32) -> *mut Connection {
+        let input = ConnectInput {
+            process: DECODE_OPUS,
+            streams,
+            commands_per_stream: 16,
+            memory: 4096,
+            frames_per_output: 0,
+            options: RESULT_EVENT,
+        };
+        let mut output = ConnectOutput { memory: std::ptr::null_mut(), result_event: std::ptr::null_mut() };
+        let mut handle = std::ptr::null_mut();
+        assert_eq!(XApuConnect(&input, &mut output, &mut handle), S_OK);
+        handle
+    }
+
+    /// Commands of three streams finish in any order, between counts and
+    /// dequeues: the count is always what a look at every result gives, the
+    /// results come in the order of their commands, and a notification is
+    /// run at once just when nothing of its stream is left to run.
+    #[test]
+    fn counts_and_early_notifications_follow_every_order_of_completion() {
+        let handle = connect(3);
+        // SAFETY: disconnected at the end only.
+        let connection = unsafe { &*handle };
+        // The counters may wrap while results wait.
+        {
+            let mut state = lock(connection);
+            state.commands = u32::MAX - 100;
+            state.dequeued = state.commands;
+        }
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        let mut waiting: Vec<Job> = Vec::new();
+        let (mut queued, mut dequeued, mut early) = (0u32, 0u32, 0);
+        for _ in 0..20_000 {
+            match random(4) {
+                0 | 1 => {
+                    let stream = random(3);
+                    let (kind, command) = if random(2) == 0 { (NOTIFY, Command::Notify) } else { (RESET, Command::Reset) };
+                    let id = CommandId { kind, stream: stream as u32, sequence: queued, options: SIGNAL, context: 7 };
+                    let left = waiting.iter().any(|j| j.stream == stream);
+                    let done = enqueue(connection, id, command, |_, job| {
+                        assert_eq!(job.here, kind == NOTIFY && !left);
+                        if job.here {
+                            early += 1;
+                            run(job);
+                        } else {
+                            waiting.push(job);
+                        }
+                    });
+                    assert!(done == S_OK || done == QUEUE_FULL);
+                    queued += u32::from(done == S_OK);
+                }
+                2 if !waiting.is_empty() => {
+                    // The first of a stream, as its worker takes them.
+                    let stream = waiting[random(waiting.len())].stream;
+                    let at = waiting.iter().position(|j| j.stream == stream).unwrap();
+                    run(waiting.remove(at));
+                }
+                _ => {
+                    let ready = lock(connection).results.iter().take_while(|s| s.is_done()).count() as u32;
+                    if random(2) == 0 {
+                        assert_eq!(XApuGetResultCount(handle, std::ptr::null_mut()), ready);
+                    }
+                    let mut out = std::mem::MaybeUninit::<ApuResult>::uninit();
+                    if ready == 0 {
+                        assert_eq!(XApuDequeueResult(handle, out.as_mut_ptr()), PENDING_RESULTS);
+                    } else {
+                        assert_eq!(XApuDequeueResult(handle, out.as_mut_ptr()), S_OK);
+                        // SAFETY: a dequeue that succeeds writes the result.
+                        assert_eq!({ unsafe { out.assume_init() }.id.sequence }, dequeued);
+                        dequeued += 1;
+                    }
+                }
+            }
+        }
+        waiting.drain(..).for_each(run);
+        assert!(early > 100 && dequeued > 1000, "{early} {dequeued}");
+        assert_eq!(XApuDisconnect(handle), S_OK);
+    }
 }

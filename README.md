@@ -77,6 +77,7 @@ Octumbra is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE). Third-p
 - **[Tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), by **recompdev**, provided faster shaders for meshes on bones, the shader that our contact shading is based on, the rule that keeps far bounced light calm, the frame timing for XeSS frame generation, a fix for shaders that could read a neighboring pixel's data, the fix for stains on the wrong object, saves that wait for other programs, and fixes for lost controller presses and PlayStation controllers. **BadmanMassive**, **PengVIn** and **Kelvaroq** found crashes with vehicles, people and models. **ssobii2** found with it that a clear could erase the settings of the light probes.
 - **Darner** (GPL-3.0-or-later): **NotGomenesai** first fixed the erased light probe settings, and **TrustNo1** the stains on the wrong object, two crashes and the overflow of the list of visible objects, the last after **grosterr** and **sanleesam**. **Baphomet** found how to keep important data on a full graphics card. **luoshengjin** first found the cause of the white specks in raw reflections. **trustno1-coder** fixed the lamps left out in strips of the picture.
 - **vodka-reflection-fixes** (GPL-3.0-or-later), by **LITH**, provided the worn surface fix and a bright sky fix for raw reflections.
+- **[fast-bcpack](https://github.com/SergeAx/fast-bcpack)** (MIT or Apache-2.0), by **Sergey Aksenov**, unpacks the game's textures. It is based on **[bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs)** by **[Ahmet Dedeler](https://ahmetdedeler.com)**. Octumbra uses its own faster copy.
 - **[VIrage](https://github.com/VIrage-bench/VIrage)** is the benchmark that the launcher downloads.
 
 ### VODKA
@@ -94,7 +95,7 @@ These projects and people are credited by VODKA, which Octumbra is built on.
 **Graphics and shaders**
 
 - **[larp-more-better](https://github.com/larp-more-better/larp-more-better)** (GPL-3.0-or-later): faster texture loading by **EmanuelErnesto**, buffer packing, streaming limits, graphics presets and frame timing. Some presets came by way of **recompdev/tequila**.
-- **Tequila** (GPL-3.0-or-later), by **recompdev**: scheduling, keeping of pipelines and a report on long frames.
+- **Tequila** (GPL-3.0-or-later), by **recompdev**: scheduling, keeping of pipelines, a report on long frames, direct reads of graphics memory, freeing in the background and lighter sound commands.
 - **[LarpCeption](https://github.com/larpalpatin/LarpCeption)** (GPL-3.0-or-later), by **larpalpatin** and **REA**: better scheduling of graphics work, by way of **larp-frontier** by **cuddlyblanket**.
 - **Jaxe** (GPL-3.0), by **MrEikka**: XeSS frame generation, with cube map checks by **ByBogdy** and rounding fixes ported by **notgoodatstocks**.
 - **[Clancy](https://github.com/ka1qux/clancy-larp)**, by **ka1qux**: the table that verifies translated shaders. **LinkoArts**: recovery for the script guard.

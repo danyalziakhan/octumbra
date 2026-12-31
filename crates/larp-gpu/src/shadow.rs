@@ -1333,6 +1333,18 @@ fn plan_stale_piece_spans(
 // Only the first or last unequal chunk needs a byte-wise search.
 const DIFF_CHUNK: usize = 32;
 
+/// `a != b`. A comparison of slices is the C runtime's `memcmp`, which on
+/// Windows goes eight bytes at a time; this one goes 128.
+fn differs(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    let (a_chunks, a_tail) = a.as_chunks::<128>();
+    let (b_chunks, b_tail) = b.as_chunks::<128>();
+    a_chunks.iter().zip(b_chunks).any(|(x, y)| x.iter().zip(y).fold(0, |d, (x, y)| d | (x ^ y)) != 0)
+        || a_tail.iter().zip(b_tail).any(|(x, y)| x != y)
+}
+
 /// Where `a` and `b` first differ within their common length.
 fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
     let len = a.len().min(b.len());
@@ -1837,7 +1849,7 @@ fn find_pieces(scans: Vec<(usize, usize, usize, usize, usize)>) -> Vec<Vec<(usiz
                         std::slice::from_raw_parts((before + at) as *const u8, n),
                     )
                 };
-                if now != old {
+                if differs(now, old) {
                     pieces.push((at, n));
                 }
                 at += n;
@@ -2029,6 +2041,50 @@ unsafe fn changed_runs_avx2(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
         runs.push((begin, n - begin));
     }
     runs
+}
+
+#[cfg(test)]
+mod differs_tests {
+    use super::*;
+
+    #[test]
+    fn differs_answers_as_the_comparison_of_slices() {
+        for len in (0..=300).chain([4095, 4096, 65535, 65536]) {
+            let mut a: Vec<u8> = (0..len + 8).map(|i| (i * 31 % 251) as u8).collect();
+            let b = a.clone();
+            // Neither side need be aligned.
+            for skip in [0, 1, 7] {
+                assert!(!differs(&a[skip..skip + len], &b[skip..skip + len]), "{len}");
+            }
+            let places: Vec<usize> = if len <= 300 { (0..len).collect() } else { vec![0, 1, 127, 128, len / 2, len - 1] };
+            for at in places {
+                for bit in [1, 0x80] {
+                    a[at + 1] ^= bit;
+                    assert!(differs(&a[1..1 + len], &b[1..1 + len]), "{len}: {at}");
+                    a[at + 1] ^= bit;
+                }
+            }
+        }
+        assert!(differs(&[1], &[]));
+        assert!(differs(&[], &[1]));
+    }
+
+    /// `cargo test --release -p larp-gpu --lib differs_time -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn differs_time() {
+        use std::hint::black_box;
+        let a = vec![5u8; 16 * PIECE];
+        let b = a.clone();
+        let time = |f: &dyn Fn(&[u8], &[u8]) -> bool| {
+            (0..200).map(|_| {
+                let start = std::time::Instant::now();
+                for (a, b) in a.chunks(PIECE).zip(b.chunks(PIECE)) { assert!(!black_box(f(black_box(a), black_box(b)))) }
+                start.elapsed().as_nanos() as f64 / 16.0
+            }).fold(f64::MAX, f64::min)
+        };
+        println!("64 KiB without a difference: {:.0} ns before, {:.0} ns now", time(&|a, b| a != b), time(&differs));
+    }
 }
 
 #[cfg(test)]
@@ -2570,7 +2626,7 @@ impl Shadow {
         (self.start + width).saturating_sub(address)
     }
 
-    fn copy_width(&self) -> u64 {
+    pub(crate) fn copy_width(&self) -> u64 {
         self.direct_slab.as_ref().map_or_else(|| self.len.next_multiple_of(1 << 16), |s| s.0)
     }
 

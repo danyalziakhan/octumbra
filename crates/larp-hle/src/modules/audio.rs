@@ -939,7 +939,8 @@ impl Xma {
     /// `busy` is the caller's list, kept between calls for its memory.
     /// Returns how many contexts are enabled.
     fn pump_partition(&self, busy: &mut Vec<u32>, worker: usize, workers: usize) -> u32 {
-        let start = Instant::now();
+        // The time is for the log and the counts only.
+        let start = (cfg!(feature = "diagnostics") || tracing::enabled!(tracing::Level::DEBUG)).then(Instant::now);
         busy.clear();
         // Two workers own even and odd slots. A lone successful spawn owns both.
         let partition = match workers {
@@ -976,6 +977,7 @@ impl Xma {
             });
             first = false;
         }
+        let Some(start) = start else { return active };
         let took = start.elapsed();
         if took.as_millis() >= 4 {
             tracing::debug!(active, ms = took.as_millis(), "XMA decoding: a slow pass");
@@ -1333,6 +1335,23 @@ fn unpark_decoder_slot(threads: &[std::thread::Thread], index: u32) {
     }
 }
 
+/// Gives `visit` each context below `count` whose bit is set in the command's
+/// words, in order, each word read once.
+/// Adapted from recompdev/tequila cde8452e (GPL-3.0).
+fn selected_contexts(count: usize, word: impl Fn(usize) -> Option<u32>, mut visit: impl FnMut(u32)) {
+    for base in (0..count).step_by(32) {
+        let mut mask = word(base / 32).unwrap_or(0);
+        while mask != 0 {
+            let index = base + mask.trailing_zeros() as usize;
+            if index >= count {
+                break;
+            }
+            visit(index as u32);
+            mask &= mask - 1;
+        }
+    }
+}
+
 /// Runs an XMA command; false for one this does not know.
 fn xma_command(command: u32, word: impl Fn(usize) -> Option<u32>) -> bool {
     let xma = xma();
@@ -1340,14 +1359,10 @@ fn xma_command(command: u32, word: impl Fn(usize) -> Option<u32>) -> bool {
         ENABLE_XMA => xma.enable(word(0).unwrap_or(u32::MAX), wake_decoder_slot),
         DISABLE_XMA => xma.disable(word(0).unwrap_or(u32::MAX)),
         ENABLE_XMAS | DISABLE_XMAS => {
-            for i in 0..xma.slots.len() as u32 {
-                if word(i as usize / 32).unwrap_or(0) & (1 << (i % 32)) != 0 {
-                    match command {
-                        ENABLE_XMAS => xma.enable(i, wake_decoder_slot),
-                        _ => xma.disable(i),
-                    }
-                }
-            }
+            selected_contexts(xma.slots.len(), word, |i| match command {
+                ENABLE_XMAS => xma.enable(i, wake_decoder_slot),
+                _ => xma.disable(i),
+            });
         }
         ADVANCE_XMA_READ => xma.advance_read(word(0).unwrap_or(u32::MAX), word(1).unwrap_or(0)),
         _ => return false,
@@ -1594,6 +1609,25 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_contexts_are_the_bits_set_each_word_read_once() {
+        for count in [0, 1, 31, 32, 33, 66, 256] {
+            for seed in 0..50u32 {
+                let words = |i: usize| match (i as u32 + seed) % 5 {
+                    0 => None,
+                    1 => Some(u32::MAX),
+                    n => Some((i as u32 + 1).wrapping_mul(0x9E37_79B9).rotate_left(seed) & (n - 2).wrapping_neg()),
+                };
+                let reads = std::cell::Cell::new(0);
+                let mut found = Vec::new();
+                selected_contexts(count, |i| { reads.set(reads.get() + 1); words(i) }, |i| found.push(i));
+                let bits: Vec<u32> =
+                    (0..count as u32).filter(|&i| words(i as usize / 32).unwrap_or(0) & (1 << (i % 32)) != 0).collect();
+                assert_eq!((found, reads.get()), (bits, count.div_ceil(32)));
+            }
+        }
+    }
 
     #[test]
     fn active_slots_follow_enable_disable_and_single_worker_fallback() {

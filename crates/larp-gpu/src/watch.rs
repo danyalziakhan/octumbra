@@ -2709,9 +2709,10 @@ pub(crate) fn our_write<R>(at: usize, len: usize, write: impl FnOnce() -> R) -> 
     // Buffer objects of `crate::bufobj`'s class there leave it.
     crate::bufobj::layer_writes(at, len);
     // Textures of the title's events (`crate::texevents`) there: what the
-    // card wrote through a view of the memory is in title memory only now,
-    // so they are counted and uploaded again, as for [`writing`].
-    crate::texevents::ours(at, len);
+    // card wrote through a view of the memory is in title memory only after
+    // `write`, so they are counted and uploaded again then, as for
+    // [`writing`]. Dropped last of all, without the guards' lock.
+    let _told = Writing(at, len);
     let end = at.saturating_add(len);
     let _stripes = lock_block_stripes(at, end);
     let mut g = guards_mut();

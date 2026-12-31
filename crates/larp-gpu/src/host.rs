@@ -9801,7 +9801,10 @@ struct Deferred {
     /// descriptor heaps): the title may release its objects before it
     /// submits the list.
     kept: Vec<windows::core::IUnknown>,
-    /// The objects of `kept`, by interface pointer: each is kept once
+    /// The buffers and textures among them. The title may have let go of one
+    /// since, and then the list's hold is the last ([`Deferred::take_last`]).
+    kept_resources: Vec<ID3D12Resource>,
+    /// The objects of both, by interface pointer: each is kept once
     /// however often the list's commands name it.
     kept_ids: FastSet<usize>,
     /// Host copies whose card buffer is the layer's that the list's commands
@@ -9951,7 +9954,66 @@ impl Deferred {
     }
 }
 
+/// Whether `object` is held by the interface of a buffer or a texture.
+fn is_resource<T: Interface>(_: &T) -> bool {
+    T::IID == ID3D12Resource::IID
+}
+
+/// The most bytes [`in_batches`] puts together.
+const LAST_HOLDS_BATCH: u64 = 8 << 20;
+
+/// `gone`, each with its bytes, in runs of up to [`LAST_HOLDS_BATCH`]: the
+/// release thread takes or refuses a batch whole.
+fn in_batches<T>(gone: impl Iterator<Item = (T, u64)>) -> Vec<(Vec<T>, u64)> {
+    let mut batches: Vec<(Vec<T>, u64)> = Vec::new();
+    for (item, bytes) in gone {
+        match batches.last_mut() {
+            Some((batch, sum)) if *sum + bytes <= LAST_HOLDS_BATCH => {
+                batch.push(item);
+                *sum += bytes;
+            }
+            _ => batches.push((vec![item], bytes)),
+        }
+    }
+    batches
+}
+
+type LastHolds = (Vec<(Vec<std::sync::Arc<crate::shadow::Shadow>>, u64)>, Vec<(Vec<ID3D12Resource>, u64)>);
+
 impl Deferred {
+    /// The buffers' copies, buffers and textures that nothing but this
+    /// recording holds any more, for the release thread: freeing them is the
+    /// driver's work, and a burst of them on the thread that resets the list
+    /// holds the frame. The other holds of copies go here and now.
+    ///
+    /// Adapted from recompdev/tequila 35d066e2 (GPL-3.0).
+    fn take_last(&mut self) -> LastHolds {
+        let mut last = Vec::new();
+        // (A count of 1 is this hold. Two lists that let go at once may both
+        // see 2: the later one then frees the copy itself, as before.)
+        let mut let_go = |copy: std::sync::Arc<crate::shadow::Shadow>| {
+            if std::sync::Arc::strong_count(&copy) == 1 {
+                let bytes = copy.copy_width();
+                last.push((copy, bytes));
+            }
+        };
+        for step in self.copies.drain(..) {
+            match step {
+                Step::Refresh(copy, ..) | Step::GpuWrite(copy, ..) | Step::Exact(copy, ..) => let_go(copy),
+                other => drop(other),
+            }
+        }
+        self.copies_held.drain().for_each(|(_, copy)| let_go(copy));
+        let resources = self.kept_resources.extract_if(.., |r| references(r) == 1).map(|r| {
+            // SAFETY: a live resource.
+            let desc = unsafe { r.GetDesc() };
+            let texels = desc.Width.saturating_mul(u64::from(desc.Height)).saturating_mul(u64::from(desc.DepthOrArraySize));
+            let bytes = if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER { desc.Width } else { texels.saturating_mul(4) };
+            (r, bytes)
+        });
+        (in_batches(last.into_iter()), in_batches(resources))
+    }
+
     /// Another title recording goes on in the same host list (a carrier,
     /// [`carriers_on`]): its first clamp zeroes the card's copy of the
     /// indirect budget again, in the list, as the first clamp of a list of
@@ -9988,6 +10050,7 @@ impl Deferred {
             upload_bytes: _,
             upload_held: _,
             kept,
+            kept_resources,
             kept_ids,
             copies_held,
             held,
@@ -10015,6 +10078,7 @@ impl Deferred {
         gpu_writes.reuse();
         uploads.reuse();
         kept.reuse();
+        kept_resources.reuse();
         kept_ids.reuse();
         copies_held.reuse();
         held.reuse();
@@ -10041,8 +10105,9 @@ impl Deferred {
 
 /// Reset has exclusive use of the closed list. Empty the pointer cache
 /// with the recording, then run even arbitrary boxed destructors on this
-/// thread with neither kind of recording lock held. Only uploads can go
-/// to the release worker, after the other holds have gone.
+/// thread with neither kind of recording lock held. Only uploads and the
+/// last holds of copies, buffers and textures can go to the release worker,
+/// after the other holds have gone.
 fn clear_deferred(record: &Recording, held_lately: &HeldLately) {
     let mut retired = {
         let mut deferred = record.deferred();
@@ -10055,10 +10120,12 @@ fn clear_deferred(record: &Recording, held_lately: &HeldLately) {
         }
         std::mem::take(&mut *deferred)
     };
+    let last = retired.take_last();
     let (uploads, bytes) = retired.clear();
     // Return the cleared vectors and maps before opening the next recording.
     std::mem::swap(&mut *record.deferred(), &mut retired);
     release_later(uploads, bytes);
+    release_last(last);
 }
 
 /// Reset owns the closed list until the empty storage goes back. Detach
@@ -10170,9 +10237,17 @@ impl<K, S: Default> Reuse for std::collections::HashSet<K, S> {
 
 impl Drop for Deferred {
     fn drop(&mut self) {
+        let last = self.take_last();
         let (uploads, bytes) = self.take_uploads();
         release_later(uploads, bytes);
+        release_last(last);
     }
+}
+
+/// [`Deferred::take_last`]'s go to the release thread, a batch at a time.
+fn release_last((copies, resources): LastHolds) {
+    copies.into_iter().for_each(|(gone, bytes)| release_later(gone, bytes));
+    resources.into_iter().for_each(|(gone, bytes)| release_later(gone, bytes));
 }
 
 /// Whether a queue's submissions go to the card without a wait for each:
@@ -10567,6 +10642,41 @@ impl<S> std::ops::DerefMut for SubmissionGuard<'_, S> {
 mod retirement_tests {
     use super::*;
     use std::sync::{Arc, Weak};
+
+    #[test]
+    fn batches_keep_the_order_and_their_size() {
+        const M: u64 = 1 << 20;
+        let sizes = [3 * M, 5 * M, 1, 7 * M, 20 * M, M, 0, 7 * M];
+        let batches = in_batches(sizes.into_iter().enumerate());
+        assert_eq!(batches, [(vec![0, 1], 8 * M), (vec![2, 3], 7 * M + 1), (vec![4], 20 * M), (vec![5, 6, 7], 8 * M)]);
+        assert!(in_batches(std::iter::empty::<((), u64)>()).is_empty());
+    }
+
+    /// A reset hands over a buffer only the list still holds, and leaves
+    /// alone one the title still has.
+    #[test]
+    fn a_reset_hands_over_only_the_last_holds() {
+        let Some(host) = host() else { return };
+        for cached in [true, false] {
+            let record = Recording::new(cached);
+            let (gone, _) = host.upload_buffer(Pool::Upload, 1 << 16).unwrap();
+            let (stays, _) = host.upload_buffer(Pool::Upload, 1 << 16).unwrap();
+            {
+                let mut d = record.deferred();
+                d.kept_resources.extend([stays.clone(), gone]);
+            }
+            let mut detached = std::mem::take(&mut *record.deferred());
+            let (copies, resources) = detached.take_last();
+            assert!(copies.is_empty());
+            assert_eq!(resources.len(), 1);
+            assert_eq!((resources[0].0.len(), resources[0].1), (1, 1 << 16));
+            assert_eq!(references(&resources[0].0[0]), 1);
+            assert_eq!(detached.kept_resources, [stays.clone()]);
+            assert_eq!(references(&stays), 2);
+            drop(detached);
+            assert_eq!(references(&stays), 1);
+        }
+    }
 
     #[test]
     fn deferred_drops_in_order_on_the_caller_with_recording_unlocked() {
@@ -19933,6 +20043,7 @@ impl HostList {
             deferred.copies.is_empty()
                 && deferred.uploads.is_empty()
                 && deferred.kept.is_empty()
+                && deferred.kept_resources.is_empty()
                 && deferred.copies_held.is_empty()
                 && deferred.held.is_empty()
                 && deferred.textures.is_empty()
@@ -20846,10 +20957,13 @@ impl HostList {
         let mut deferred = self.deferred();
         // Once per list: a pipeline and its root signature are named at
         // every change of pipeline, and one hold keeps them.
-        if deferred.kept_ids.insert(object.as_raw() as usize)
-            && let Ok(object) = object.cast::<windows::core::IUnknown>()
-        {
-            deferred.kept.push(object);
+        if !deferred.kept_ids.insert(object.as_raw() as usize) {
+            return;
+        }
+        if is_resource(object) {
+            deferred.kept_resources.extend(object.cast::<ID3D12Resource>());
+        } else {
+            deferred.kept.extend(object.cast::<windows::core::IUnknown>());
         }
     }
 

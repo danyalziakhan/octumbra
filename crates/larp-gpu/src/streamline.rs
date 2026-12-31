@@ -589,15 +589,8 @@ fn dlss_int8_ini(sr_mode: &str, rr_mode: &str, fg: bool) -> String {
 pub(crate) fn load_dlss_int8() {
     static LOAD: std::sync::Once = std::sync::Once::new();
     LOAD.call_once(|| {
-        let Some(value) = std::env::var_os("LARP_DLSS_INT8") else { return };
-        let (sr_mode, rr_mode) = match value.to_str().ok_or(()).and_then(dlss_int8_modes) {
-            Ok(Some(modes)) => modes,
-            Ok(None) => return,
-            Err(()) => {
-                tracing::warn!(?value, "DLSS INT8: unrecognized LARP_DLSS_INT8 mode");
-                return;
-            }
-        };
+        // Ray Reconstruction alone (`LARP_DLSS_INT8=off`, `LARP_RR_INT8` on) needs the package too.
+        let Some((sr_mode, rr_mode)) = int8_asked() else { return };
         let dir = match std::env::var_os("LARP_DLSS_INT8_DIR").filter(|dir| !dir.is_empty()) {
             Some(dir) => std::path::absolute(dir),
             None => std::env::current_exe().map(|exe| exe.with_file_name("dlss-int8")),
@@ -1436,6 +1429,69 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
 
 #[cfg(test)]
 mod tests {
+    /// What the launcher sends for "DLSS RR INT8" alone. The package's loader runs once per process and reads the
+    /// environment, so a process of its own runs it, on a folder with stand-ins for the package's two files.
+    #[test]
+    fn ray_reconstruction_int8_alone_loads_the_package() {
+        const CHILD: &str = "LARP_TEST_INT8_CHILD";
+        let ini = |dir: &std::path::Path| dir.join("dlssg_sm86.ini");
+        if let Some(dir) = std::env::var_os(CHILD) {
+            super::load_dlss_int8();
+            // With both off, nothing is loaded or written.
+            let asked = ["LARP_DLSS_INT8", "LARP_RR_INT8"].iter().any(|key| std::env::var(key).is_ok_and(|v| v != "off"));
+            assert_eq!(super::DLSS_INT8_FG_LOADED.load(std::sync::atomic::Ordering::Relaxed), asked);
+            assert_eq!(ini(std::path::Path::new(&dir)).is_file(), asked);
+            return;
+        }
+        for (sr, rr, wrote) in [
+            (Some("off"), Some("mixed"), Some(("Off", "Mixed"))),
+            (None, Some("performance"), Some(("Off", "Performance"))),
+            (Some("m-int8"), None, Some(("M-INT8", "Mixed"))),
+            (Some("off"), Some("off"), None),
+            (Some("off"), None, None),
+        ] {
+            let dir = std::env::temp_dir().join(format!(
+                "larp-int8-{}-{}-{}",
+                std::process::id(),
+                sr.unwrap_or("unset"),
+                rr.unwrap_or("unset")
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("dlssg_sm86").join("backend")).unwrap();
+            // A small DLL of Windows' own that does nothing when it is loaded.
+            let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+            std::fs::copy(system.join("version.dll"), dir.join("dlssg_sm86.dll")).unwrap();
+            std::fs::write(dir.join("dlssg_sm86").join("backend").join("sm86_backend.dll"), b"").unwrap();
+
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["--exact", "streamline::tests::ray_reconstruction_int8_alone_loads_the_package", "--nocapture"])
+                .env(CHILD, &dir)
+                .env("LARP_DLSS_INT8_DIR", &dir)
+                .env("LARP_DLSS_INT8_FG", "1");
+            for (key, value) in [("LARP_DLSS_INT8", sr), ("LARP_RR_INT8", rr)] {
+                match value {
+                    Some(value) => child.env(key, value),
+                    None => child.env_remove(key),
+                };
+            }
+            let out = child.output().unwrap();
+            let text = std::fs::read_to_string(ini(&dir)).ok();
+            let _ = std::fs::remove_dir_all(&dir);
+            let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && said.contains("1 passed"), "sr {sr:?} rr {rr:?}: {said}");
+            match wrote {
+                Some((sr_mode, rr_mode)) => {
+                    let text = text.expect("the package's configuration");
+                    assert!(text.contains("[General]\nEnabled=1\n"), "{text}");
+                    assert!(text.contains(&format!("[SuperResolution]\nMode={sr_mode}\n")), "{text}");
+                    assert!(text.contains(&format!("[RayReconstruction]\nMode={rr_mode}\n")), "{text}");
+                }
+                None => assert_eq!(text, None, "sr {sr:?} rr {rr:?}"),
+            }
+        }
+    }
+
     #[test]
     fn normalize_dlssg_formats_preserves_typed_sdr_hdr10_and_scrgb() {
         use windows::Win32::Graphics::Dxgi::Common::*;

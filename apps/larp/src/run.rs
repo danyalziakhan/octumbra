@@ -137,6 +137,8 @@ pub fn run(
     // DirectStorage's decoded results, beside the translations.
     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
     let image = larp_loader::load(&prepared, &images)?;
+    // Here and on this thread: the loader has rewritten what it does, no hook is in and no title code runs.
+    larp_ultrawide::patch_image(image.base());
     // The title's watchdog is fed while a draw or dispatch waits for its
     // pipeline (`larp_gpu::pipeline`, "wait for every pipeline").
     if let Some(heartbeat) = larp_loader::watchdog_heartbeat(image.base(), &prepared.original_hash) {
@@ -857,6 +859,39 @@ mod tests {
         let title = Title { storage, ..load_title(&f.0, || None) };
         assert_eq!(window_file(&data, &f.0), Some(title.window_file()));
         assert!(!data.exists());
+    }
+
+    /// The game's own program, loaded as for a run and never started: the loader's changes leave every place as the
+    /// ultrawide patches expect it. The patches go in once per process, so each size has its own.
+    #[test]
+    #[ignore = "needs the title's program in LARP_TEST_IMAGE"]
+    fn the_ultrawide_patches_fit_the_title_as_the_loader_leaves_it() {
+        const CHILD: &str = "LARP_TEST_ULTRAWIDE_SIZE";
+        let sizes = [(3440, 1440), (2560, 1600), (2560, 1080), (5120, 1440), (3840, 2400), (1440, 1080)];
+        let Ok(size) = std::env::var(CHILD) else {
+            for (w, h) in sizes {
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "run::tests::the_ultrawide_patches_fit_the_title_as_the_loader_leaves_it"])
+                    .args(["--ignored", "--nocapture"])
+                    .env(CHILD, format!("{w}x{h}"))
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success() && said.contains("1 passed"), "{w}x{h}: {said}");
+            }
+            return;
+        };
+        let (w, h) = size.split_once('x').unwrap();
+        let program = fs::read(std::env::var("LARP_TEST_IMAGE").unwrap()).unwrap();
+        let prepared = larp_loader::prepare(&program).unwrap();
+        let folder = Fixture::new();
+        let started =
+            larp_ultrawide::start_at(folder.0.clone(), None, Some((w.parse().unwrap(), h.parse().unwrap())), || None);
+        assert!(started.patching);
+        // The program is mapped from a file, which can only be deleted once it is unmapped: kept between runs.
+        let image = larp_loader::load(&prepared, &std::env::temp_dir().join("octumbra-ultrawide-test")).unwrap();
+        larp_ultrawide::patch_image(image.base());
+        assert!(larp_ultrawide::settle(), "{size}: not patched");
     }
 
     #[test]

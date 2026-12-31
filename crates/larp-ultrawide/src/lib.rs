@@ -6,8 +6,8 @@
 //! Resolution option and memory budgets, and outcome's pause map fix (b97f616).
 //! Its `dxgi.dll` proxy, Wine check and test pad are left out.
 //!
-//! [`start`] reads (or creates) `uw-options.ini` in the given folder and
-//! starts the in-memory patcher, which waits for the title image to be mapped.
+//! [`start`] reads (or creates) `uw-options.ini` in the given folder.
+//! [`patch_image`] then writes the patches it asks for into the mapped title.
 #![allow(unsafe_code, clippy::all)]
 mod options;
 mod patches;
@@ -32,7 +32,7 @@ pub struct Started {
     pub ui: Option<(u32, u32)>,
     /// VODKA owns the heap, alias pool and back-buffer sizes.
     pub hosted: bool,
-    /// True when any memory patch was asked for (and the patcher thread started).
+    /// True when any memory patch was asked for: [`patch_image`] writes them.
     pub patching: bool,
     /// The options file.
     pub ini: PathBuf,
@@ -46,8 +46,8 @@ fn resolve_options(custom: Option<(u32, u32)>, ini: impl FnOnce() -> options::Op
     options::Options { hosted: patches::host_covers(&o), ..o }
 }
 
-/// Reads `uw-options.ini` in `dir` (created there on first start) and starts
-/// the patcher and the borderless watcher it asks for. `game_dir` is the
+/// Reads `uw-options.ini` in `dir` (created there on first start), starts the
+/// borderless watcher and keeps the patches it asks for for [`patch_image`]. `game_dir` is the
 /// title's folder, for the version check (its `MicrosoftGame.Config`).
 /// Call once, before the title is mapped.
 pub fn start(dir: PathBuf, game_dir: Option<PathBuf>) -> Started {
@@ -85,13 +85,10 @@ pub fn start_at(
     if o.disable_upscaling != options::DisableUpscaling::Off {
         set_env("VICTORY_RENDER_SCALE", "1");
     }
-    let patching = patches::wanted(&o) && {
-        let o2 = o.clone();
-        std::thread::Builder::new()
-            .name("ultrawide-patcher".into())
-            .spawn(move || patches::memory_patcher(o2))
-            .is_ok()
-    };
+    let patching = patches::wanted(&o);
+    if patching {
+        *patches::pending() = Some(o.clone());
+    }
     if o.borderless != options::Borderless::Off {
         let (mode, res) = (o.borderless, o.res);
         std::thread::Builder::new()
@@ -102,12 +99,28 @@ pub fn start_at(
     Started { res: o.res, ui, hosted: o.hosted, patching, ini: dir.join("uw-options.ini") }
 }
 
+/// VODKA: writes the patches [`start_at`] asked for into the title mapped at
+/// `base`, all of them or none. Without any this does nothing.
+///
+/// Upstream's DLL has a thread that looks for the image and patches it when
+/// it appears. Here the host maps the image itself, and then rewrites places
+/// in it: each time it makes whole sections writable for a moment and read-only
+/// again. A thread patching meanwhile could lose its own page's protection
+/// between opening and writing it, and crash. So the host calls this on the
+/// thread that mapped the image, after the loader is done with it and before
+/// any hook goes in and any title code runs.
+pub fn patch_image(base: usize) {
+    if let Some(o) = patches::pending().take() {
+        patches::patch(&o, base, &patches::GATE);
+    }
+}
+
 /// VODKA: whether the patches [`start_at`] asked for are in the game, for
 /// sizing memory from them: true once every patch of its list is written
-/// (waiting while they are being written); otherwise false, and the
-/// patcher then writes none for the rest of the run (no late patch to a
-/// size the host has already gone without). Call once the game image is
-/// loaded, before what depends on the answer.
+/// (waiting while they are being written); otherwise false, and none is
+/// written for the rest of the run (no late patch to a size the host has
+/// already gone without). Call after [`patch_image`], before what depends on
+/// the answer.
 pub fn settle() -> bool {
     patches::GATE.settle()
 }

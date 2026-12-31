@@ -1072,10 +1072,10 @@ pub fn restore_exe() {
     }
 }
 
-// ---- patch the mapped image in memory as soon as VIctory has mapped it ----
-#[repr(C)] struct Mbi { base: usize, alloc: usize, ap: u32, _p1: u32, size: usize, state: u32, protect: u32, ty: u32, _p2: u32 }
+// ---- patch the mapped image in memory ----
+#[cfg(test)] #[repr(C)] struct Mbi { base: usize, alloc: usize, ap: u32, _p1: u32, size: usize, state: u32, protect: u32, ty: u32, _p2: u32 }
 unsafe extern "system" {
-    fn VirtualQuery(a: *const c_void, i: *mut Mbi, n: usize) -> usize;
+    #[cfg(test)] fn VirtualQuery(a: *const c_void, i: *mut Mbi, n: usize) -> usize;
     fn ReadProcessMemory(p: *mut c_void, a: *const c_void, b: *mut c_void, n: usize, read: *mut usize) -> i32;
 }
 /// Copies n bytes, or None if any page is unreadable. Unlike a plain read it cannot fault: the host
@@ -1119,6 +1119,12 @@ impl Gate {
         self.0.store(Self::IN, std::sync::atomic::Ordering::Release);
     }
 
+    /// The patcher, when it could write nothing after all.
+    pub(crate) fn give_up(&self) {
+        self.0.store(Self::CLOSED, std::sync::atomic::Ordering::Release);
+    }
+
+    #[cfg(test)]
     pub(crate) fn closed(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::Acquire) == Self::CLOSED
     }
@@ -1145,97 +1151,101 @@ impl Gate {
 /// The gate of this process's patcher.
 pub(crate) static GATE: Gate = Gate::new();
 
-pub fn memory_patcher(o: Options) {
-    let start = std::time::Instant::now();
-    // VODKA: built into vodka.exe, whose own image is large enough to look like a candidate; skip it.
-    let own = unsafe { crate::sys::GetModuleHandleW(std::ptr::null()) } as usize;
-    let (mut hud_mem, mut hud_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, stub page)
-    let (mut pages_mem, mut pages_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, page array)
-    let mut seen: Vec<(usize, (u32, u32), bool)> = vec![]; // (base, id, patchable)
-    let mut bad: Vec<usize> = vec![]; // differing offsets
-    // 30 min: a fork may prepare thousands of pipelines before it maps the game (VIctory-xmem: 8 min)
-    while start.elapsed() < std::time::Duration::from_secs(1800) {
-        if GATE.closed() {
-            eprintln!("uw: the host went on without the patches; none made");
-            return;
+/// What [`crate::start_at`] asked for, until [`crate::patch_image`] writes it.
+pub(crate) fn pending() -> std::sync::MutexGuard<'static, Option<Options>> {
+    static PENDING: std::sync::Mutex<Option<Options>> = std::sync::Mutex::new(None);
+    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Writes every patch of `list` into the image at `base`, or none: all their pages are made writable before the first
+/// byte is changed. Err: the offset of the patch whose pages could not be.
+fn write_all(base: usize, list: &[Patch]) -> Result<(), usize> {
+    let mut opened: Vec<(usize, usize, u32)> = Vec::with_capacity(list.len());
+    let mut refused = None;
+    for (at, _, new) in list {
+        let (to, mut old) = (base.wrapping_add(*at), 0u32);
+        // SAFETY: only the protection changes, and it is put back below.
+        if unsafe { VirtualProtect(to as *mut c_void, new.len(), 0x40, &mut old) } == 0 {
+            refused = Some(*at);
+            break;
         }
-        let mut addr = 0x10000usize;
-        let mut m = Mbi { base: 0, alloc: 0, ap: 0, _p1: 0, size: 0, state: 0, protect: 0, ty: 0, _p2: 0 };
-        while addr < 0x7fff_ffff_0000 && unsafe { VirtualQuery(addr as *const c_void, &mut m, size_of::<Mbi>()) } != 0 {
-            // peek(), not a raw read: a plain read here crashed (0xc0000005) on Dar***.
-            if m.state == 0x1000 && m.base == m.alloc && m.base != own && m.size >= 0x1000 && peek(m.base, 2).is_some_and(|b| b == b"MZ") {
-                let base = m.base;
-                let read = |rva: usize, n: usize| -> Option<Vec<u8>> { peek(base.wrapping_add(rva), n) };
-                let Some(id) = image_id(&read).filter(|id| id.1 >= GAME_MIN_SIZE) else { addr = m.base + m.size.max(0x1000); continue };
-                let ok = match seen.iter().find(|s| s.0 == base && s.1 == id) {
-                    Some(&(_, _, ok)) => ok,
-                    None => {
-                        let ok = is_game_image(id, &read) && version_ok(&o, id);
-                        seen.push((base, id, ok));
-                        ok
-                    }
-                };
-                if !ok { addr = m.base + m.size.max(0x1000); continue }
-                if !hud_tried && hud_k(&o).is_some() && read(SETVP, 6) == Some(hex("56574883ec68")) {
-                    hud_tried = true;
-                    hud_mem = alloc_near(base, &read, HUD_MEM).map(|m| (base, m));
-                    if hud_mem.is_none() { eprintln!("uw: no memory near the game for the HUD scale"); }
-                }
-                // Memory below the image gets a negative RVA, held wrapped: rel() and the wrapping adds here take it.
-                let hud_at = hud_mem.filter(|h| h.0 == base).map(|h| h.1.wrapping_sub(base));
-                // VODKA (`hosted`) grows the page pool itself.
-                if !pages_tried && !o.hosted && pool_px(&o).is_some() && read(0x1d488b1, 5) == Some(hex("be602c0000")) {
-                    pages_tried = true;
-                    pages_mem = alloc_near(base, &read, PAGES_MEM).map(|m| (base, m));
-                    if pages_mem.is_none() { eprintln!("uw: no memory near the game for the page pool"); }
-                }
-                let pages_at = pages_mem.filter(|h| h.0 == base).map(|h| h.1.wrapping_sub(base));
-                let extra = memory_only(&o, hud_at, pages_at);
-                let extra_bad = differing(&extra, &read);
-                let plane = hud_at.filter(|_| extra_bad.is_empty() && plane_requested(&o));
-                let list = patch_list(&o, &read).map(|mut l| {
-                    if extra_bad.is_empty() { l.extend(extra) } else { eprintln!("uw: game code differs at {}; HUD scale, menu and page pool patches left out", offsets(&extra_bad)) }
-                    l
-                });
-                if let Err(b) = &list && !b.is_empty() { bad = b.clone() }
-                if let Ok(list) = list {
-                    if o.disable_upscaling == DisableUpscaling::Full && list.iter().any(|(at, _, _)| *at == 0x007e_9421 || *at == 0x028e_f69a) {
-                        eprintln!("uw: disable_upscaling = full: disabled active FSR_4K/upscaler patch in memory");
-                    }
-                    // VODKA: nothing between begin and finish but the writes (a host settling waits for finish).
-                    if !GATE.begin() {
-                        eprintln!("uw: the host went on without the patches; none made");
-                        return;
-                    }
-                    for (at, _, new) in &list {
-                        let (to, mut old) = (base.wrapping_add(*at), 0u32);
-                        unsafe {
-                            VirtualProtect(to as *mut c_void, new.len(), 0x40, &mut old);
-                            std::ptr::copy_nonoverlapping(new.as_ptr(), to as *mut u8, new.len());
-                            VirtualProtect(to as *mut c_void, new.len(), old, &mut old);
-                        }
-                    }
-                    if let Some(at) = plane {
-                        // SAFETY: alloc_near owns this writable page for the process
-                        // lifetime. The patch list just initialized its header.
-                        // Only the generated byte comparisons read this flag.
-                        let ptr = (base.wrapping_add(at) + PLANE_FLAG) as *mut u8;
-                        let _ = PLANE.set(unsafe { std::sync::atomic::AtomicU8::from_ptr(ptr) });
-                    }
-                    GATE.finish();
-                    eprintln!("uw: patched the game in memory at {base:#x} ({} patches)", list.len());
-                    return;
-                }
-            }
-            addr = m.base + m.size.max(0x1000);
+        opened.push((to, new.len(), old));
+    }
+    if refused.is_none() {
+        for (at, _, new) in list {
+            // SAFETY: made writable above, whole, and `patch_list` found the expected bytes there.
+            unsafe { std::ptr::copy_nonoverlapping(new.as_ptr(), base.wrapping_add(*at) as *mut u8, new.len()) };
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    if bad.is_empty() {
-        eprintln!("uw: game image not found in memory; no ultrawide patches");
-    } else {
-        eprintln!("uw: game code differs at {}; no ultrawide patches", offsets(&bad));
+    // Backwards: a page of several patches ends as the first of them found it.
+    for &(to, len, mut old) in opened.iter().rev() {
+        // SAFETY: opened above. The pseudo handle is this process.
+        unsafe {
+            VirtualProtect(to as *mut c_void, len, old, &mut old);
+            FlushInstructionCache(-1isize as *mut c_void, to as *const c_void, len);
+        }
     }
+    refused.map_or(Ok(()), Err)
+}
+
+/// Patches the title mapped at `base` as `o` asks, once: no other code of the image may change or run meanwhile
+/// ([`crate::patch_image`]). True when every patch is in; false when none is.
+pub(crate) fn patch(o: &Options, base: usize, gate: &Gate) -> bool {
+    // peek(), not a raw read: a plain read here crashed (0xc0000005) on Dar***.
+    let read = |rva: usize, n: usize| -> Option<Vec<u8>> { peek(base.wrapping_add(rva), n) };
+    let Some(id) = image_id(&read).filter(|id| id.1 >= GAME_MIN_SIZE && is_game_image(*id, &read)) else {
+        eprintln!("uw: the program at {base:#x} is not the game; no ultrawide patches");
+        return false;
+    };
+    if !version_ok(o, id) {
+        return false;
+    }
+    let mut hud_at = None;
+    if hud_k(o).is_some() && read(SETVP, 6) == Some(hex("56574883ec68")) {
+        // Memory below the image gets a negative RVA, held wrapped: rel() and the wrapping adds here take it.
+        hud_at = alloc_near(base, &read, HUD_MEM).map(|m| m.wrapping_sub(base));
+        if hud_at.is_none() { eprintln!("uw: no memory near the game for the HUD scale"); }
+    }
+    let mut pages_at = None;
+    // VODKA (`hosted`) grows the page pool itself.
+    if !o.hosted && pool_px(o).is_some() && read(0x1d488b1, 5) == Some(hex("be602c0000")) {
+        pages_at = alloc_near(base, &read, PAGES_MEM).map(|m| m.wrapping_sub(base));
+        if pages_at.is_none() { eprintln!("uw: no memory near the game for the page pool"); }
+    }
+    let mut list = match patch_list(o, &read) {
+        Ok(list) => list,
+        Err(bad) => {
+            eprintln!("uw: game code differs at {}; no ultrawide patches", if bad.is_empty() { "unreadable places".into() } else { offsets(&bad) });
+            return false;
+        }
+    };
+    let extra = memory_only(o, hud_at, pages_at);
+    let extra_bad = differing(&extra, &read);
+    let plane = hud_at.filter(|_| extra_bad.is_empty() && plane_requested(o));
+    if extra_bad.is_empty() { list.extend(extra) } else { eprintln!("uw: game code differs at {}; HUD scale, menu and page pool patches left out", offsets(&extra_bad)) }
+    if o.disable_upscaling == DisableUpscaling::Full && list.iter().any(|(at, _, _)| *at == 0x007e_9421 || *at == 0x028e_f69a) {
+        eprintln!("uw: disable_upscaling = full: disabled active FSR_4K/upscaler patch in memory");
+    }
+    // VODKA: nothing between begin and finish but the writes (a host settling waits for finish).
+    if !gate.begin() {
+        eprintln!("uw: the host went on without the patches; none made");
+        return false;
+    }
+    if let Err(at) = write_all(base, &list) {
+        gate.give_up();
+        eprintln!("uw: the game's memory at {at:#x} could not be made writable; no ultrawide patches");
+        return false;
+    }
+    if let Some(at) = plane {
+        // SAFETY: alloc_near owns this writable page for the process
+        // lifetime. The patch list just initialized its header.
+        // Only the generated byte comparisons read this flag.
+        let ptr = (base.wrapping_add(at) + PLANE_FLAG) as *mut u8;
+        let _ = PLANE.set(unsafe { std::sync::atomic::AtomicU8::from_ptr(ptr) });
+    }
+    gate.finish();
+    eprintln!("uw: patched the game in memory at {base:#x} ({} patches)", list.len());
+    true
 }
 
 
@@ -1268,6 +1278,234 @@ mod tests {
         assert!(!host.is_finished());
         g.finish();
         assert!(host.join().unwrap());
+    }
+
+    /// Memory laid out as the game's image as far as the patches of `o` look: its header, and their expected bytes at
+    /// their places. The rest is zero. Read-only as code is, but for what the game itself writes.
+    #[cfg(windows)]
+    struct FakeGame {
+        base: usize,
+    }
+
+    #[cfg(windows)]
+    impl FakeGame {
+        const SIZE: usize = super::BUILDS[0].1 as usize;
+        const PAGE: usize = 4096;
+
+        fn new(o: &crate::options::Options) -> (FakeGame, Vec<super::Patch>) {
+            // SAFETY: fresh memory of our own, freed on drop.
+            let base = unsafe { super::VirtualAlloc(std::ptr::null_mut(), Self::SIZE, 0x3000, 0x04) } as usize;
+            assert_ne!(base, 0);
+            let game = FakeGame { base };
+            game.put(0x3c, &0x80u32.to_le_bytes());
+            game.put(0x80, b"PE\0\0");
+            game.put(0x88, &super::BUILDS[0].0.to_le_bytes());
+            game.put(0xd0, &super::BUILDS[0].1.to_le_bytes());
+            game.put(super::SETVP, &super::hex("56574883ec68"));
+            game.put(0x1d488b1, &super::hex("be602c0000"));
+            game.put(0x28f1e78, &super::hex("c78190000000abaa2a3f"));
+            // Each round puts what was still missing: some places decide what others are expected to hold.
+            let mut list = Vec::new();
+            for _ in 0..8 {
+                let read = |rva: usize, n: usize| super::peek(base + rva, n);
+                list = super::resolution(o.res.unwrap(), super::ui_size(o).unwrap(), super::pool_px(o), o.hosted, &read).unwrap();
+                if let Some(scale) = o.fov { list.extend(super::fov(scale, &read).unwrap()) }
+                list.extend(Self::beside(o, Self::SIZE + 0x10000));
+                let bad = super::differing(&list, &read);
+                if bad.is_empty() && super::patch_list(o, &read).is_ok() { break }
+                for (at, old, _) in list.iter().filter(|p| bad.contains(&p.0)) { game.put(*at, old) }
+            }
+            let read = |rva: usize, n: usize| super::peek(base + rva, n);
+            assert_eq!(super::patch_list(o, &read).map(|_| ()), Ok(()));
+            game.protect(0, Self::SIZE, 0x20);
+            (game, list)
+        }
+
+        /// The patches in the image of [`super::memory_only`], with the memory near the game at the offset `near`.
+        fn beside(o: &crate::options::Options, near: usize) -> Vec<super::Patch> {
+            let pages = (!o.hosted && super::pool_px(o).is_some()).then_some(near + 0x10_0000);
+            super::memory_only(o, Some(near), pages).into_iter().filter(|p| p.0 < Self::SIZE).collect()
+        }
+
+        fn put(&self, at: usize, bytes: &[u8]) {
+            assert!(at + bytes.len() <= Self::SIZE);
+            // SAFETY: inside our block, still writable, used by this thread alone.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), (self.base + at) as *mut u8, bytes.len()) };
+        }
+
+        fn protect(&self, at: usize, len: usize, to: u32) {
+            let mut old = 0;
+            // SAFETY: our own block.
+            assert_ne!(unsafe { super::VirtualProtect((self.base + at) as *mut _, len, to, &mut old) }, 0);
+        }
+
+        fn get(&self, at: usize, len: usize) -> Vec<u8> {
+            super::peek(self.base + at, len).expect("readable")
+        }
+
+        fn all(&self) -> Vec<u8> {
+            self.get(0, Self::SIZE)
+        }
+
+        /// The runs of pages of one protection, in order: (offset, protection).
+        fn protections(&self) -> Vec<(usize, u32)> {
+            let (mut runs, mut at): (Vec<(usize, u32)>, usize) = (vec![], 0);
+            while at < Self::SIZE {
+                // SAFETY: a plain structure the call fills.
+                let mut m: super::Mbi = unsafe { std::mem::zeroed() };
+                assert_ne!(unsafe { super::VirtualQuery((self.base + at) as *const _, &mut m, size_of::<super::Mbi>()) }, 0);
+                if runs.last().is_none_or(|r| r.1 != m.protect) { runs.push((at, m.protect)) }
+                at = m.base + m.size - self.base;
+            }
+            runs
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for FakeGame {
+        fn drop(&mut self) {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn VirtualFree(addr: *mut std::ffi::c_void, size: usize, kind: u32) -> i32;
+            }
+            // SAFETY: the block of `new`, whole.
+            unsafe { VirtualFree(self.base as *mut _, 0, 0x8000) };
+        }
+    }
+
+    /// Outputs of every shape the launcher offers, and an ini run with a field of view of its own.
+    #[cfg(windows)]
+    fn asked() -> Vec<crate::options::Options> {
+        let hosted = |res| crate::options::Options { res: Some(res), hosted: true, ..Default::default() };
+        vec![
+            hosted((3440, 1440)),
+            hosted((2560, 1600)),
+            hosted((5120, 1440)),
+            hosted((1440, 1080)),
+            crate::options::Options { hosted: false, fov: Some(1.15), ..hosted((3440, 1440)) },
+        ]
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn every_patch_is_in_when_the_call_returns() {
+        for o in asked() {
+            let (game, list) = FakeGame::new(&o);
+            let before = game.all();
+            let gate = Gate::new();
+            assert!(super::patch(&o, game.base, &gate));
+            assert!(gate.settle(), "the host hears that they are in");
+            let after = game.all();
+            // What leads to the memory near the game, whose place is chosen anew each time: changed, but not compared.
+            let elsewhere = FakeGame::beside(&o, FakeGame::SIZE + 0x20000);
+            let mut leading = 0;
+            for (at, old, new) in &list {
+                assert_eq!(old.len(), new.len(), "{at:#x}");
+                assert_eq!(&before[*at..at + old.len()], old, "{at:#x}");
+                let now = &after[*at..at + new.len()];
+                if elsewhere.iter().any(|p| p.0 == *at && p.2 != *new) {
+                    assert_ne!(now, old, "{at:#x}");
+                    leading += 1;
+                } else {
+                    assert_eq!(now, new, "{at:#x}");
+                }
+            }
+            assert!(leading >= super::HUD_SITES.len(), "the HUD's patches are in: {leading}");
+            // Nothing beside the patches changed.
+            let known = |i: usize| {
+                list.iter().any(|(at, _, new)| (*at..at + new.len()).contains(&i))
+            };
+            let other = (0..after.len() / FakeGame::PAGE)
+                .map(|page| page * FakeGame::PAGE..(page + 1) * FakeGame::PAGE)
+                .filter(|page| before[page.clone()] != after[page.clone()])
+                .flatten()
+                .filter(|&i| before[i] != after[i] && !known(i))
+                .count();
+            assert_eq!(other, 0, "bytes no patch names");
+            assert_eq!(game.protections(), [(0, 0x20)], "the pages are as they were");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_page_that_cannot_be_opened_leaves_the_whole_image_as_it_was() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn VirtualFree(addr: *mut std::ffi::c_void, size: usize, kind: u32) -> i32;
+        }
+        let o = asked().remove(0);
+        let (game, list) = FakeGame::new(&o);
+        let before = game.all();
+        // A patch past the image's end: nothing is there to open.
+        let mut broken = list.clone();
+        broken.push((FakeGame::SIZE + 0x40_0000_0000, vec![0], vec![1]));
+        assert_eq!(super::write_all(game.base, &broken), Err(FakeGame::SIZE + 0x40_0000_0000));
+        assert!(game.all() == before, "no byte changed");
+        assert_eq!(game.protections(), [(0, 0x20)]);
+        // The page of a place that has to be patched is gone: told so, and later answers say none is in.
+        let page = super::HOOK / FakeGame::PAGE * FakeGame::PAGE;
+        // SAFETY: a page of our own block, not used again.
+        assert_ne!(unsafe { VirtualFree((game.base + page) as *mut _, FakeGame::PAGE, 0x4000) }, 0);
+        let gate = Gate::new();
+        assert!(!super::patch(&o, game.base, &gate));
+        assert!(!gate.settle());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn another_program_or_a_host_that_went_on_gets_no_patch() {
+        let o = asked().remove(0);
+        let (game, _) = FakeGame::new(&o);
+        let before = game.all();
+        let closed = Gate::new();
+        assert!(!closed.settle());
+        assert!(!super::patch(&o, game.base, &closed));
+        assert!(game.all() == before);
+        // Another build, and code that is not as expected.
+        game.protect(0, FakeGame::PAGE, 0x04);
+        game.put(0x88, &1u32.to_le_bytes());
+        assert!(!super::patch(&o, game.base, &Gate::new()));
+        game.put(0x88, &super::BUILDS[0].0.to_le_bytes());
+        let page = super::HOOK / FakeGame::PAGE * FakeGame::PAGE;
+        game.protect(page, FakeGame::PAGE, 0x04);
+        game.put(super::HOOK, &[0x90]);
+        assert!(!super::patch(&o, game.base, &Gate::new()));
+        // Memory that holds no program at all.
+        assert!(!super::patch(&o, 0x1000, &Gate::new()));
+    }
+
+    /// The loader rewrites some instructions of the image before the patches look at it. None may lie where a patch
+    /// expects the game's own bytes, or no patch would ever go in.
+    #[cfg(windows)]
+    #[test]
+    fn no_patch_expects_bytes_that_the_loader_rewrites() {
+        // `mov r64, gs:[0x58]`: 65 REX 8B ModRM 25 58 00 00 00, None for the two bytes that vary.
+        let tls = [Some(0x65), None, Some(0x8b), None, Some(0x25), Some(0x58), Some(0), Some(0), Some(0)];
+        // The offsets of the loader's list of `insertq` instructions, each nine bytes at most.
+        let source = include_str!("../../larp-loader/src/console_insn.rs");
+        let table = &source[source.find("const INSERTQ_SITES").unwrap()..];
+        let insertq: Vec<usize> = table[..table.find("];").unwrap()]
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("(0x")?.split(',').next())
+            .map(|n| usize::from_str_radix(&n.replace('_', ""), 16).unwrap())
+            .collect();
+        assert_eq!(insertq.len(), 19);
+        for o in asked() {
+            let (_game, list) = FakeGame::new(&o);
+            for (at, old, _) in &list {
+                assert!(!old.windows(3).any(|w| w == [0x0f, 0x01, 0xfc]), "{at:#x} holds a clzero loop");
+                assert!(insertq.iter().all(|&i| i + 9 <= *at || i >= at + old.len()), "{at:#x} holds an insertq");
+                // The whole load, or its start or end reaching three bytes or more into the patch.
+                for shift in 3 - tls.len() as isize..=old.len() as isize - 3 {
+                    let meets: Vec<_> = tls.iter().enumerate()
+                        .filter_map(|(i, b)| Some((old.get(usize::try_from(shift + i as isize).ok()?)?, b)))
+                        .collect();
+                    let fixed = meets.iter().filter(|(_, b)| b.is_some_and(|b| b != 0)).count();
+                    let same = meets.iter().all(|(have, b)| b.is_none_or(|b| b == **have));
+                    assert!(fixed < 2 || !same, "{at:#x} can hold a TLS load");
+                }
+            }
+        }
     }
 
     #[test]

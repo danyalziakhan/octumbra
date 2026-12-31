@@ -23,6 +23,8 @@ $files['licenses/NIS-LICENSE.txt'] = "$repo\crates\larp-gpu\src\nis\LICENSE.txt"
 $files['licenses/Ultrawide-CREDITS.txt'] = "$repo\crates\larp-ultrawide\CREDITS.txt"
 $files['licenses/libdeflate-COPYING.txt'] = "$repo\third-party\libdeflate-1.27\COPYING"
 $files['licenses/opus-COPYING.txt'] = "$repo\third-party\opus-1.5.2\COPYING"
+$files['licenses/fast-bcpack-LICENSE.txt'] = "$repo\third-party\fast-bcpack-0.2.1\LICENSE-MIT"
+$files['licenses/fast-bcpack-NOTICES.txt'] = "$repo\third-party\fast-bcpack-0.2.1\THIRD_PARTY_NOTICES.md"
 $shaders = Get-ChildItem -LiteralPath "$build\shader-replace" -File -Recurse | Sort-Object FullName
 if (-not $shaders) { throw 'dist holds no shaders. Run .\build.cmd first.' }
 foreach ($file in $shaders) {

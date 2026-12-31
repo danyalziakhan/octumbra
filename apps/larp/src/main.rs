@@ -584,6 +584,21 @@ mod tests {
         assert!(again < run.find("require_gameplay_device()").unwrap());
     }
 
+    /// The loader and the hooks open and close pages of the title's code. The ultrawide patches go in between them, on
+    /// the same thread, so that neither takes a page's protection from under the other.
+    #[test]
+    fn the_ultrawide_patches_go_in_between_the_loader_and_the_hooks() {
+        let run = include_str!("run.rs");
+        let run = &run[..run.find("\nmod tests {").unwrap()];
+        let at = |text: &str| run.find(text).unwrap_or_else(|| panic!("{text}"));
+        let patched = at("larp_ultrawide::patch_image(image.base());");
+        assert!(at("larp_loader::load(&prepared") < patched);
+        for later in ["load_title_dlls(", ".bind_imports(", "larp_hle::settings::load(", "crate::hooks::", ".spawn_main("] {
+            assert!(patched < at(later), "{later}");
+        }
+        assert!(!include_str!("../../../crates/larp-ultrawide/src/lib.rs").contains("ultrawide-patcher"));
+    }
+
     #[test]
     fn legacy_translate_dispatch_is_unchanged() {
         let cli = Cli::try_parse_from(["vodka", "translate", "--list", "--pipelines"]).unwrap();

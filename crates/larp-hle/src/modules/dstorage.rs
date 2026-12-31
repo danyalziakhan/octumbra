@@ -578,8 +578,11 @@ type QueueRef = *const Instance<Queue>;
 /// Every queue's requests, run by a pool of workers.
 struct Scheduler {
     lanes: Mutex<Lanes>,
-    /// Requests to start, or staging space freed.
+    /// Requests to start, or staging space freed: where the primary workers
+    /// rest.
     work: Condvar,
+    /// The same for the burst workers, which most submits have nothing for.
+    burst_work: Condvar,
     /// A request finished (for full queues and `close`).
     finished: Condvar,
 }
@@ -641,6 +644,13 @@ impl Scheduling {
 fn scheduling() -> &'static Scheduling {
     static POLICY: OnceLock<Scheduling> = OnceLock::new();
     POLICY.get_or_init(|| Scheduling::from_env(|key| std::env::var(key).ok()))
+}
+
+/// The workers to wake, `usize::MAX` primaries for all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Wakes {
+    primaries: usize,
+    burst: bool,
 }
 
 struct Lanes {
@@ -854,6 +864,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                 finished_waiters: 0,
             }),
             work: Condvar::new(),
+            burst_work: Condvar::new(),
             finished: Condvar::new(),
         });
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -927,7 +938,9 @@ impl Scheduler {
         } else if let Ok(mut lanes) = self.lanes.try_lock() {
             inflate_cache::set_pressure(true);
             lanes.reclaim_zlib = true;
+            // Whichever is free first takes it.
             self.work.notify_one();
+            self.burst_work.notify_one();
         }
     }
 
@@ -942,7 +955,25 @@ impl Scheduler {
     fn wake_staging(&self, lanes: &mut Lanes) {
         if std::mem::take(&mut lanes.starved) {
             self.work.notify_all();
+            self.burst_work.notify_all();
         }
+    }
+
+    /// Wakes the workers a submit has reads for ([`Lanes::wakes`]).
+    fn wake(&self, wakes: Wakes) {
+        match wakes.primaries {
+            usize::MAX => self.work.notify_all(),
+            n => (0..n).for_each(|_| self.work.notify_one()),
+        }
+        if wakes.burst {
+            self.burst_work.notify_all();
+        }
+    }
+
+    /// Lets a worker sleep until it is woken. It rechecks for work after.
+    fn rest<'a>(&self, burst: bool, lanes: MutexGuard<'a, Lanes>) -> MutexGuard<'a, Lanes> {
+        let bell = if burst { &self.burst_work } else { &self.work };
+        bell.wait(lanes).unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -1103,7 +1134,7 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize, guard: bool) 
             lanes = scheduler.lock();
             continue;
         }
-        let mut job = match lanes.start_for(burst, guard, &scheduler.work) {
+        let mut job = match lanes.start_for(burst, guard, &scheduler.burst_work) {
             Some(job) => job,
             None => {
                 if current != base {
@@ -1121,14 +1152,14 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize, guard: bool) 
                     if lanes.reclaim_zlib {
                         continue;
                     }
-                    if let Some(next) = lanes.start_for(burst, guard, &scheduler.work) {
+                    if let Some(next) = lanes.start_for(burst, guard, &scheduler.burst_work) {
                         next
                     } else {
-                        lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
+                        lanes = scheduler.rest(burst, lanes);
                         continue;
                     }
                 } else {
-                    lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
+                    lanes = scheduler.rest(burst, lanes);
                     continue;
                 }
             }
@@ -1210,7 +1241,7 @@ impl Lanes {
     /// threshold or a High/Realtime lane (`class >= 2`) is waiting while the
     /// primary workers are occupied. Declining due to low load must not mark
     /// staging as starved or count a refusal.
-    fn start_for(&mut self, burst: bool, guard: bool, work: &Condvar) -> Option<Job> {
+    fn start_for(&mut self, burst: bool, guard: bool, burst_work: &Condvar) -> Option<Job> {
         if burst && !self.burst_needed() {
             return None;
         }
@@ -1220,10 +1251,24 @@ impl Lanes {
             // A helper can wake on submit, see an idle primary, and sleep
             // again. Taking the last primary changes that predicate too.
             if self.busy_primaries == self.primary_workers && self.burst_needed() {
-                work.notify_all();
+                burst_work.notify_all();
             }
         }
         Some(job)
+    }
+
+    /// Whom to wake for the reads that wait: a primary for each and one to
+    /// spare, so that a read need not wait for one worker's busy CPU while
+    /// another could run, and the burst workers only when they would take one.
+    /// A worker that is awake looks for more reads before it rests, and a
+    /// read held back for staging space gets its wake when space is freed.
+    fn wakes(&self) -> Wakes {
+        let waiting: usize = self.lanes.values().map(|l| l.reads.len()).sum();
+        if waiting == 0 {
+            return Wakes::default();
+        }
+        let primaries = if waiting + 1 < self.primary_workers { waiting + 1 } else { usize::MAX };
+        Wakes { primaries, burst: self.burst_needed() }
     }
 
     fn burst_needed(&self) -> bool {
@@ -1918,7 +1963,7 @@ impl Scheduler {
             drop(batch);
             if submit {
                 lanes.submit(id);
-                self.work.notify_all();
+                self.wake(lanes.wakes());
                 continue;
             }
             lanes.finished_waiters += 1;
@@ -1943,25 +1988,24 @@ extern "system" fn submit(this: QueueRef) {
 impl Scheduler {
     /// The title's own Submit: the batch goes to the workers through
     /// [`Lanes::submit`] (flush, clocks and pressure as for any submit),
-    /// and the workers are woken unless the batch added no read and no
-    /// read waits on any lane. Returns whether it woke them.
+    /// and workers are woken for the reads that wait ([`Lanes::wakes`]),
+    /// none if the batch added no read and no read waits on any lane.
+    /// Returns whether it woke any.
     ///
     /// Skipping that empty wake is adapted from recompdev/tequila v0.3.0
     /// (49973e7, GPL-3.0), after larp-more-better (GPL-3.0-or-later),
-    /// narrowed to the explicit Submit: a full queue's automatic submit
-    /// ([`Scheduler::enqueue`]) always wakes. A status-only batch has
-    /// nothing for a worker to start: its entries are written by
-    /// [`Lane::flush`] here or by the finish of an earlier read, which has
-    /// its own wakes. A backlog keeps the broadcast.
+    /// and a full queue's automatic submit ([`Scheduler::enqueue`]) wakes by
+    /// the same rule. A status-only batch has nothing for a worker to start:
+    /// its entries are written by [`Lane::flush`] here or by the finish of
+    /// an earlier read, which has its own wakes. A backlog counts as waiting.
     fn submit_explicit(&self, id: u64) -> bool {
         let mut lanes = self.lock();
         let wake = lanes.submit(id);
+        let wakes = lanes.wakes();
         // Workers recheck the lane predicate under this lock. Release it first
         // so a woken worker can start a read without contending with Submit.
         drop(lanes);
-        if wake {
-            self.work.notify_all();
-        }
+        self.wake(wakes);
         wake
     }
 }
@@ -2825,6 +2869,7 @@ mod queue_tests {
         let scheduler = Scheduler {
             lanes: Mutex::new(lanes),
             work: Condvar::new(),
+            burst_work: Condvar::new(),
             finished: Condvar::new(),
         };
         std::thread::scope(|scope| {
@@ -2832,16 +2877,16 @@ mod queue_tests {
             let s = &scheduler;
             let helper = scope.spawn(move || {
                 let mut lanes = s.lock();
-                assert!(lanes.start_for(true, false, &s.work).is_none());
+                assert!(lanes.start_for(true, false, &s.burst_work).is_none());
                 // The primaries cannot acquire the lock until the helper waits.
                 ready.send(()).unwrap();
                 let deadline = Instant::now() + LIMIT;
                 loop {
                     let left = deadline.saturating_duration_since(Instant::now());
-                    let (guard, timeout) = s.work.wait_timeout(lanes, left).unwrap();
+                    let (guard, timeout) = s.burst_work.wait_timeout(lanes, left).unwrap();
                     lanes = guard;
                     assert!(!timeout.timed_out() && Instant::now() < deadline, "helper stayed asleep");
-                    if let Some(job) = lanes.start_for(true, false, &s.work) {
+                    if let Some(job) = lanes.start_for(true, false, &s.burst_work) {
                         lanes.finish(&job, Ok(()));
                         return job.seq;
                     }
@@ -2849,9 +2894,9 @@ mod queue_tests {
             });
             waiting.recv_timeout(LIMIT).unwrap();
             let mut lanes = scheduler.lock();
-            let first = lanes.start_for(false, false, &scheduler.work).unwrap();
+            let first = lanes.start_for(false, false, &scheduler.burst_work).unwrap();
             assert!(!lanes.burst_needed());
-            let second = lanes.start_for(false, false, &scheduler.work).unwrap();
+            let second = lanes.start_for(false, false, &scheduler.burst_work).unwrap();
             drop(lanes);
             assert_eq!(helper.join().unwrap(), 2);
             let mut lanes = scheduler.lock();
@@ -3589,6 +3634,7 @@ mod queue_tests {
         let scheduler = Scheduler {
             lanes: Mutex::new(lanes),
             work: Condvar::new(),
+            burst_work: Condvar::new(),
             finished: Condvar::new(),
         };
         let read = |at: usize| {
@@ -3664,6 +3710,7 @@ mod queue_tests {
         let scheduler = Scheduler {
             lanes: Mutex::new(lanes),
             work: Condvar::new(),
+            burst_work: Condvar::new(),
             finished: Condvar::new(),
         };
         let read = |i: usize| {
@@ -3767,6 +3814,7 @@ mod queue_tests {
         let scheduler = Scheduler {
             lanes: Mutex::new(lanes),
             work: Condvar::new(),
+            burst_work: Condvar::new(),
             finished: Condvar::new(),
         };
         let array = test_status_array();
@@ -4192,6 +4240,7 @@ mod queue_tests {
         let scheduler = Scheduler {
             lanes: Mutex::new(lanes),
             work: Condvar::new(),
+            burst_work: Condvar::new(),
             finished: Condvar::new(),
         };
         std::thread::scope(|scope| {
@@ -4631,7 +4680,7 @@ mod queue_tests {
     }
 
     fn test_scheduler(lanes: Lanes) -> Scheduler {
-        Scheduler { lanes: Mutex::new(lanes), work: Condvar::new(), finished: Condvar::new() }
+        Scheduler { lanes: Mutex::new(lanes), work: Condvar::new(), burst_work: Condvar::new(), finished: Condvar::new() }
     }
 
     #[test]
@@ -4656,7 +4705,7 @@ mod queue_tests {
             .push(Command::Read(QueuedRequest::new(test_req(64, 0)), None));
         assert!(s.submit_explicit(1));
         assert!(s.lock().reads_waiting());
-        // While that read waits, even an empty Submit keeps the broadcast.
+        // While that read waits, even an empty Submit wakes.
         assert!(s.submit_explicit(1));
         let job = s.lock().start().expect("the submitted read runs");
         assert!(!s.lock().reads_waiting());
@@ -4667,6 +4716,126 @@ mod queue_tests {
         // A Submit for a queue already closed adds nothing and wakes nobody.
         s.close_lane(1);
         assert!(!s.submit_explicit(1));
+    }
+
+    #[test]
+    fn a_submit_wakes_a_worker_per_read_and_one_to_spare() {
+        let mut lanes = test_lanes(STAGING);
+        lanes.primary_workers = 8;
+        lanes.busy_primaries = 0;
+        lanes.burst_threshold = Some(4);
+        assert_eq!(lanes.wakes(), Wakes::default());
+        lanes.lanes.insert(1, Lane::new(0, 64));
+        for (primaries, burst) in [(2, false), (3, false), (4, false), (5, true), (6, true), (7, true), (usize::MAX, true)] {
+            push_read(&mut lanes, 1, 4096);
+            assert_eq!(lanes.wakes(), Wakes { primaries, burst });
+        }
+        // An urgent read needs the helpers as soon as no primary is free.
+        let mut lanes = test_lanes(STAGING);
+        lanes.primary_workers = 2;
+        lanes.busy_primaries = 0;
+        lanes.burst_threshold = Some(4);
+        lanes.lanes.insert(1, Lane::new(1, 8));
+        push_read(&mut lanes, 1, 4096);
+        assert_eq!(lanes.wakes(), Wakes { primaries: usize::MAX, burst: false });
+        lanes.busy_primaries = 2;
+        assert_eq!(lanes.wakes(), Wakes { primaries: usize::MAX, burst: true });
+    }
+
+    /// Every submitted read runs, however submits, starts, finishes, scarce
+    /// staging and full queues fall together: no wake is lost. Each round
+    /// ends with every read done, so that no later submit covers for one.
+    #[test]
+    fn no_read_is_left_behind_by_sleeping_workers() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::time::{Duration, Instant};
+        const ROUNDS: usize = 600;
+        const QUEUES: u64 = 3;
+        for (primaries, helpers, staging) in [(1, 0, STAGING), (2, 2, STAGING), (2, 2, 3 << 20), (6, 2, 5 << 20)] {
+            let mut lanes = test_lanes(staging);
+            lanes.primary_workers = primaries;
+            lanes.burst_threshold = burst_threshold(primaries, helpers, 8, false);
+            for id in 1..=QUEUES {
+                lanes.lanes.insert(id, Lane::new(id as i8 - 1, 8));
+            }
+            let s = test_scheduler(lanes);
+            let (stop, done, sent) = (AtomicBool::new(false), AtomicUsize::new(0), AtomicUsize::new(0));
+            let (stuck, round_over) = (AtomicBool::new(false), Barrier::new(QUEUES as usize));
+            std::thread::scope(|scope| {
+                for worker in 0..primaries + helpers {
+                    let (s, stop, done) = (&s, &stop, &done);
+                    scope.spawn(move || {
+                        let burst = worker >= primaries;
+                        let mut lanes = s.lock();
+                        while !stop.load(Ordering::Acquire) {
+                            let Some(job) = lanes.start_for(burst, false, &s.burst_work) else {
+                                lanes = s.rest(burst, lanes);
+                                continue;
+                            };
+                            drop(lanes);
+                            (0..job.seq % 5 * 300).for_each(|_| std::hint::spin_loop());
+                            lanes = s.lock();
+                            lanes.finish(&job, Ok(()));
+                            s.wake_staging(&mut lanes);
+                            if lanes.finished_waiters > 0 {
+                                s.finished.notify_all();
+                            }
+                            done.fetch_add(1, Ordering::Release);
+                        }
+                    });
+                }
+                let submitters: Vec<_> = (1..=QUEUES)
+                    .map(|id| {
+                        let (s, done, sent, stuck, round_over) = (&s, &done, &sent, &stuck, &round_over);
+                        scope.spawn(move || {
+                            let pending = s.lock().lanes[&id].unsubmitted.clone();
+                            for round in 0..ROUNDS {
+                                // Often one read alone, sometimes more than a queue holds.
+                                let reads = match (round * 7 + id as usize * 5) % 9 {
+                                    k @ 0..4 => usize::from(k == 0),
+                                    k => k * 2 - 6,
+                                };
+                                for k in 0..reads {
+                                    let size = if k % 3 == 0 { 2 << 20 } else { 4096 };
+                                    sent.fetch_add(1, Ordering::Relaxed);
+                                    // Compressed, so that it counts against staging.
+                                    s.enqueue(id, &pending, Command::Read(QueuedRequest::new(test_req(size, ZLIB)), None));
+                                }
+                                s.submit_explicit(id);
+                                if round_over.wait().is_leader() {
+                                    let since = Instant::now();
+                                    while done.load(Ordering::Acquire) != sent.load(Ordering::Relaxed) {
+                                        if since.elapsed() > Duration::from_secs(5) {
+                                            stuck.store(true, Ordering::Relaxed);
+                                            break;
+                                        }
+                                        std::thread::yield_now();
+                                    }
+                                    // Let the workers fall asleep.
+                                    (0..round % 4 * 2000).for_each(|_| std::hint::spin_loop());
+                                }
+                                round_over.wait();
+                                if stuck.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                            }
+                        })
+                    })
+                    .collect();
+                submitters.into_iter().for_each(|t| t.join().unwrap());
+                // Under the lock, so that no worker is between its check and its sleep.
+                let lanes = s.lock();
+                stop.store(true, Ordering::Release);
+                drop(lanes);
+                s.work.notify_all();
+                s.burst_work.notify_all();
+            });
+            assert!(
+                !stuck.load(Ordering::Relaxed),
+                "{primaries}+{helpers} workers, {staging} bytes of staging: {done:?} of {sent:?} reads ran"
+            );
+        }
     }
 
     #[test]
@@ -4701,8 +4870,7 @@ mod queue_tests {
         s.lock().finish(&job, Ok(()));
         assert_eq!(observer.entry().load(Ordering::Acquire), S_OK);
 
-        // A status-only Submit while another lane has a backlog: the
-        // broadcast stays.
+        // A status-only Submit while another lane has a backlog still wakes.
         observer.entry().store(E_PENDING, Ordering::Release);
         s.lock().lanes[&2]
             .unsubmitted

@@ -2025,7 +2025,7 @@ mod tests {
             hash.update(std::fs::read_to_string(source).unwrap().replace("\r\n", "\n").as_bytes());
             hash.update(bytes);
         }
-        assert_eq!(hash.finalize().to_hex().as_str(), "e2cd65c490bfb507f616b0d899341b0b8823845b256e7ca64d9eb73e860586a6");
+        assert_eq!(hash.finalize().to_hex().as_str(), "87c8675ee4178b3eebb13ecb729ea6c4962e6ba52f0dbfa6726acb9e5cab02db");
     }
 
     #[test]

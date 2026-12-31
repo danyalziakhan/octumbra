@@ -190,8 +190,8 @@ impl Band {
         let at = self.at;
         let motors = self.rumble.next();
         let mut out = [0.0; 2];
-        for (channel, out) in out.iter_mut().enumerate() {
-            let below = dot(&self.history[channel][at..at + TAPS], &FILTER[..]);
+        let below = dots(self.history.each_ref().map(|h| h[at..].first_chunk().unwrap()), &FILTER);
+        for (channel, (out, below)) in out.iter_mut().zip(below).enumerate() {
             let [low, engine, hit] = self.felt[channel].push(below);
             let ([low, engine, hit], gain) = self.limit[channel].push([low + motors[channel], engine, hit]);
             let ([sum], _) = self.last[channel].push([fuller(low, gain) + engine + hit]);
@@ -416,7 +416,7 @@ impl<const N: usize> Limit<N> {
         const HOLD: u32 = (LIMIT_HOLD_S * RATE as f64) as u32;
         let level = x.iter().sum::<f32>().abs();
         let need = if level > self.knee { self.bent(level) / level } else { 1.0 };
-        let want = self.needs.iter().fold(need, |a, &b| a.min(b));
+        let want = least(need, &self.needs);
         let out = std::mem::replace(&mut self.late[self.at], x);
         self.needs[self.at] = need;
         self.at = (self.at + 1) % LOOK;
@@ -446,7 +446,30 @@ fn fuller(x: f32, gain: f32) -> f32 {
     x + (round - x) * part
 }
 
+/// The least of `need` and `needs`, all from 0 to 1. The bits of such numbers have the order of the numbers, and as
+/// integers the compiler takes eight at a time, which `f32::min` with its rule for NaN keeps it from.
+fn least(need: f32, needs: &[f32; LOOK]) -> f32 {
+    f32::from_bits(needs.iter().fold(need.to_bits(), |a, b| a.min(b.to_bits())))
+}
+
+/// `a . f` and `b . f` in one pass over `f`, each summed as [`dot`] does, to the bit.
+fn dots([a, b]: [&[f32; TAPS]; 2], f: &[f32; TAPS]) -> [f32; 2] {
+    let mut lanes = [[0f32; 8]; 2];
+    let ((a8, at), (b8, bt), (f8, ft)) = (a.as_chunks::<8>(), b.as_chunks::<8>(), f.as_chunks::<8>());
+    for ((a, b), f) in a8.iter().zip(b8).zip(f8) {
+        for i in 0..8 {
+            lanes[0][i] += a[i] * f[i];
+        }
+        for i in 0..8 {
+            lanes[1][i] += b[i] * f[i];
+        }
+    }
+    let tail = |x: &[f32]| x.iter().zip(ft).map(|(x, y)| x * y).sum::<f32>();
+    [lanes[0].iter().sum::<f32>() + tail(at), lanes[1].iter().sum::<f32>() + tail(bt)]
+}
+
 /// `a . b`, in eight lanes (vectorised).
+#[cfg(test)]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut lanes = [0f32; 8];
     let (a8, b8) = (a.chunks_exact(8), b.chunks_exact(8));
@@ -1690,6 +1713,82 @@ pub(super) fn install(exact: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn noise(seed: &mut u32) -> f32 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 17;
+        *seed ^= *seed << 5;
+        *seed as i32 as f32 / i32::MAX as f32
+    }
+
+    #[test]
+    fn both_channels_in_one_pass_are_each_channels_own_sum_to_the_bit() {
+        let mut seed = 0x9e37_79b9;
+        for case in 0..2000 {
+            let mut line = || -> [f32; TAPS] {
+                std::array::from_fn(|i| match case % 5 {
+                    0 => [0.0, -0.0, f32::from_bits(1), 1000.0, -1000.0][(noise(&mut seed).abs() * 4.9) as usize],
+                    1 if i % 7 != 0 => 0.0,
+                    2 => noise(&mut seed) * 1e-38,
+                    _ => noise(&mut seed) * 1000.0,
+                })
+            };
+            let (a, b) = (line(), line());
+            let own = [dot(&a, &FILTER[..]), dot(&b, &FILTER[..])];
+            assert_eq!(dots([&a, &b], &FILTER).map(f32::to_bits), own.map(f32::to_bits), "case {case}");
+        }
+    }
+
+    #[test]
+    fn the_least_need_is_the_same_to_the_bit() {
+        let mut seed = 0x1357_9bdf;
+        for case in 0..5000 {
+            let mut need = || match case % 4 {
+                0 => 1.0,
+                1 => [0.0, 1.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0 - f32::EPSILON / 2.0][(noise(&mut seed).abs() * 4.9) as usize],
+                _ => noise(&mut seed).abs(),
+            };
+            let needs: [f32; LOOK] = std::array::from_fn(|_| need());
+            let now = need();
+            let plain = needs.iter().fold(now, |a, &b| a.min(b));
+            assert_eq!(least(now, &needs).to_bits(), plain.to_bits(), "case {case}");
+        }
+    }
+
+    /// [`least`] takes only what a limit can need: whatever comes in, that is from 0 to 1 and never -0.
+    #[test]
+    fn a_limit_needs_no_less_than_nothing_and_no_more_than_all() {
+        for knees in [LIMIT, LAST_LIMIT] {
+            let mut limit = Limit::<1>::new(knees);
+            for x in [0.0, -0.0, 1.0, -1.0, 0.8, 0.95, 1e3, -1e6, 1e20, f32::MAX, f32::MIN, f32::INFINITY, f32::NAN, f32::from_bits(1)] {
+                limit.push([x]);
+                assert!(limit.needs.iter().all(|n| n.is_sign_positive() && (0.0..=1.0).contains(n)), "{x}: {:?}", limit.needs);
+            }
+        }
+    }
+
+    /// `cargo test --release -p larp-hle --lib haptics_time -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn haptics_time() {
+        use std::hint::black_box;
+        let mut seed = 7;
+        let a: [f32; TAPS] = std::array::from_fn(|_| noise(&mut seed));
+        let needs: [f32; LOOK] = std::array::from_fn(|_| noise(&mut seed).abs());
+        let time = |f: &mut dyn FnMut() -> f32| {
+            (0..100).map(|_| {
+                let start = Instant::now();
+                for _ in 0..5000 { black_box(f()); }
+                start.elapsed().as_nanos() as f64 / 5000.0
+            }).fold(f64::MAX, f64::min)
+        };
+        let two = time(&mut || dot(black_box(&a), &FILTER[..]) + dot(black_box(&a), &FILTER[..]));
+        let one = time(&mut || dots([black_box(&a), black_box(&a)], &FILTER).iter().sum());
+        println!("the filter of two channels: {two:.0} ns before, {one:.0} ns now");
+        let plain = time(&mut || black_box(&needs).iter().fold(0.9, |a: f32, &b| a.min(b)));
+        let bits = time(&mut || least(0.9, black_box(&needs)));
+        println!("the limit's least: {plain:.1} ns before, {bits:.1} ns now");
+    }
 
     /// The mixer comes to the title's own step unless a DualSense plays, and
     /// what of a pad that is gone still runs does not change that.

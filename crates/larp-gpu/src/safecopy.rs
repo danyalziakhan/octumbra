@@ -388,12 +388,15 @@ pub(crate) mod how {
     /// In place: the source lies whole in a heap of the title's committed
     /// at its reservation, for the run ([`super::read`]).
     pub(crate) const HEAPS: u8 = 7;
+    /// In place: private memory of the graphics heap
+    /// ([`super::private_graphics_heap`]).
+    pub(crate) const PRIVATE: u8 = 9;
     /// No read of title memory (nothing to copy, or a diagnostics copy
     /// mode).
     #[cfg(feature = "diagnostics")]
     pub(crate) const NONE: u8 = 8;
     #[cfg(feature = "diagnostics")]
-    pub(crate) const N: usize = 9;
+    pub(crate) const N: usize = 10;
 }
 
 /// Outside a step.
@@ -489,13 +492,14 @@ pub(crate) fn steps_line(frames: f64) {
         };
         tracing::debug!(
             "  copy and fill steps per frame, {}: {steps:.0} steps, {mb:.2} MB; in place by the runtime's views {}, \
-             by the guards' rule {}, in a heap committed at its reservation {}; on the card {}; through the kernel {kernel:.0}: the destination title memory {}, \
+             by the guards' rule {}, in a heap committed at its reservation {}, in private memory of the graphics heap {}; on the card {}; through the kernel {kernel:.0}: the destination title memory {}, \
              views not showing every byte {}, the runtime changing the mapping {}, the copy in place faulted {}; \
              no read {}",
             from.name(),
             f(how::VIEWS),
             f(how::GUARDS),
             f(how::HEAPS),
+            f(how::PRIVATE),
             f(how::CARD),
             f(how::TITLE_DST),
             f(how::NOT_SHOWN),
@@ -531,6 +535,60 @@ pub(crate) fn copy_known(src: *const u8, dst: *mut u8, len: usize) -> bool {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+thread_local! {
+    /// Runs of the graphics heap this thread found private, committed and
+    /// read-write ([`private_graphics_heap`]), the newest first.
+    static PRIVATE_RUNS: std::cell::Cell<[(usize, usize); 4]> = const { std::cell::Cell::new([(0, 0); 4]) };
+    #[cfg(test)]
+    static PRIVATE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether `[at, end)`, in the title's graphics heap, is private memory,
+/// committed and read-write. Asked of the system once for a run and kept: the
+/// heap's reservations stand for the run of the title
+/// ([`crate::regions::graphics_heap`]), private memory in them is never
+/// replaced by a view (only placeholders are), and the title has no call that
+/// changes a protection. A page given back since faults, and the kernel is
+/// asked as before.
+///
+/// Adapted from recompdev/tequila 23606295 and 3e5bdaf0 (GPL-3.0).
+#[cfg(target_arch = "x86_64")]
+fn private_graphics_heap(mut at: usize, end: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery,
+    };
+    while at < end {
+        let mut runs = PRIVATE_RUNS.get();
+        if let Some(&(_, to)) = runs.iter().find(|&&(from, to)| from <= at && at < to) {
+            at = to;
+            continue;
+        }
+        let mut info = MEMORY_BASIC_INFORMATION::default();
+        #[cfg(test)]
+        PRIVATE_QUERIES.set(PRIVATE_QUERIES.get() + 1);
+        let size = size_of_val(&info);
+        let n = crate::vmcalls::timed(
+            // SAFETY: only looks at the address and fills a local structure.
+            || unsafe { VirtualQuery(at as *const _, &mut info, size) },
+            |_| crate::vmcalls::Vm::Query,
+        );
+        if n != size || info.State != MEM_COMMIT || info.Type != MEM_PRIVATE || info.Protect != PAGE_READWRITE {
+            return false;
+        }
+        let from = info.BaseAddress as usize;
+        let to = from.saturating_add(info.RegionSize);
+        if at < from || to <= at {
+            return false;
+        }
+        runs.rotate_right(1);
+        runs[0] = (from, to);
+        PRIVATE_RUNS.set(runs);
+        at = to;
+    }
+    true
+}
+
 /// Copies `len` bytes of title memory at `src` to `dst` in place; false if
 /// it did not (the source is not known readable, the runtime is changing
 /// the range's mapping, or reads in place are off): the caller then reads
@@ -556,6 +614,12 @@ pub(crate) fn copy_known(src: *const u8, dst: *mut u8, len: usize) -> bool {
 /// faults, the vectored handler sends it to the failure return, and the
 /// kernel reads the range (counted as "the copy faulted").
 pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
+    read_with_heap(src, dst, len, crate::regions::in_graphics_heap)
+}
+
+/// [`read`]; `in_heap` says whether a range lies in the title's graphics heap.
+#[inline]
+fn read_with_heap(src: *const u8, dst: *mut u8, len: usize, in_heap: impl FnOnce(usize, usize) -> bool) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         install();
@@ -589,12 +653,20 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
             // Known readable (0 = read-only by us, 4 = committed non-absent title view
             // memory open for writing; guaranteed never a thread stack guard page).
             let why = crate::watch::read_only_why(src as usize, len);
-            if why != 0 && why != 4 {
+            if why == 0 || why == 4 {
+                how::GUARDS
+            } else if why == 3
+                && len != 0
+                && (src as usize).checked_add(len).is_some_and(|end| in_heap(src as usize, end) && private_graphics_heap(src as usize, end))
+            {
+                // Memory the guards do not keep, but private and the title's
+                // own for the run: no call into the system for it.
+                how::PRIVATE
+            } else {
                 not_in_place(2 + usize::from(why), len);
                 step_read(how::NOT_SHOWN);
                 return false;
             }
-            how::GUARDS
         };
         // SAFETY: `dst` is the caller's mapped writable memory of `len`
         // bytes; the source's pages are committed title view memory (never a stack
@@ -609,7 +681,7 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        let _ = (src, dst, len);
+        let _ = (src, dst, len, in_heap);
         false
     }
 }
@@ -617,6 +689,60 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_private_graphics_heap_is_read_in_place_and_nothing_beside_it() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_GUARD, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
+        };
+        const PAGE: usize = 4096;
+        const MEM_WRITE_WATCH: u32 = 0x20_0000;
+        let all = 24 * PAGE;
+        // SAFETY: a fresh allocation, with a page in it that must not be touched.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), all, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) }.cast::<u8>();
+        assert!(!base.is_null());
+        let bytes: Vec<u8> = (0..all).map(|i| (i * 31 ^ (i >> 7)) as u8).collect();
+        let guard = base.wrapping_add(20 * PAGE);
+        let mut old = 0;
+        // SAFETY: all of the allocation's own pages.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), base, all);
+            assert_ne!(VirtualProtect(guard.cast(), PAGE, PAGE_GUARD | PAGE_READWRITE, &mut old), 0);
+        }
+        let at = base as usize;
+        let heap = |from: usize, to: usize| at <= from && to <= at + all;
+        let mut into = vec![0u8; 21 * PAGE];
+        let mut read = |from: usize, len: usize, in_heap: bool| {
+            into[..len].fill(0);
+            let done = read_with_heap(base.wrapping_add(from), into.as_mut_ptr(), len, |a, b| in_heap && heap(a, b));
+            assert!(!done || into[..len] == bytes[from..from + len], "{from} {len}");
+            done
+        };
+        // Not a heap the title told of: the kernel's, as before.
+        assert!(!read(0, 64, false));
+        let before = PRIVATE_QUERIES.get();
+        for i in 0..500 {
+            assert!(read(i * 79, 25_100, true));
+        }
+        assert_eq!(PRIVATE_QUERIES.get() - before, 1, "asked once for the run");
+        // Up to the guarded page, never into it: it would lose its guard.
+        assert!(read(0, 20 * PAGE, true));
+        assert!(!read(20 * PAGE - 16, 32, true));
+        assert!(!read(20 * PAGE, 1, true));
+        // While the runtime changes the mapping there, nothing is read in place.
+        let changing = crate::watch::title_memory_remapping(at, PAGE);
+        assert!(!read(0, 64, true));
+        drop(changing);
+        // A page gone although its run is known: a fault, then the kernel.
+        // SAFETY: the allocation's own page.
+        assert_ne!(unsafe { VirtualFree(base.wrapping_add(PAGE).cast(), PAGE, MEM_DECOMMIT) }, 0);
+        assert!(!read(0, PAGE + 1, true));
+        assert!(read(0, PAGE, true));
+        PRIVATE_RUNS.set([(0, 0); 4]);
+        // SAFETY: allocated above.
+        assert_ne!(unsafe { VirtualFree(base.cast(), 0, MEM_RELEASE) }, 0);
+    }
 
     #[cfg(target_arch = "x86_64")]
     #[test]

@@ -15,7 +15,18 @@ fn main() {
         panic!("libdeflate: no sources at {} (set LARP_DEFLATE_SRC)", root.display());
     }
     let lib = root.join("lib");
+    // Prefer clang-cl for the native Windows release build when installed, as larp-opus does: it compiles the BMI2
+    // decoder for BMI2 as a whole, where cl.exe has the instructions only where the source names them. Measured
+    // 7% faster. Keep cc's explicit CC / CC_PREFER_CLANG_CL_OVER_MSVC choices and the normal cl.exe fallback.
+    let prefer_clang = std::env::var("PROFILE").as_deref() == Ok("release")
+        && std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc")
+        && std::env::var("HOST") == std::env::var("TARGET")
+        && std::process::Command::new("clang-cl.exe")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
     cc::Build::new()
+        .prefer_clang_cl_over_msvc(prefer_clang)
         .include(&root)
         // (Its atomics, `stdatomic.h`, need C11: `/std:c11` under MSVC.)
         .std("c11")

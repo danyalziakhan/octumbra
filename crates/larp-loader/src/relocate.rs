@@ -186,6 +186,41 @@ unsafe fn decode(base: usize, begin: u32, end: u32, mut each: impl FnMut(&Instru
     }
 }
 
+/// Adds the offsets of the fields of `code`, which starts at `start` in the
+/// image, that as a RIP-relative displacement (with the 0, 1, 2 or 4 bytes of
+/// an immediate behind them) or as an offset from the image base land in one
+/// of `ranges`, all of them in `span`.
+fn candidates_in(code: &[u8], start: u32, ranges: &[(u32, u32, usize)], span: (u32, u32), found: &mut Vec<u32>) {
+    // The ranges lie far apart, so much of the code reaches between them.
+    // One look says whether a range is near an address: a bit for each
+    // `1 << GRAIN` bytes from `from` on, set also just before a range, for
+    // the immediates.
+    const GRAIN: u32 = 8;
+    let (lowest, highest) = span;
+    let from = lowest.wrapping_sub(4);
+    let len = highest - lowest + 4;
+    let mut near = vec![0u64; (len >> GRAIN) as usize / 64 + 1];
+    for &(begin, size, _) in ranges {
+        for grain in (begin - lowest) >> GRAIN..=(begin - lowest + size + 3) >> GRAIN {
+            near[grain as usize / 64] |= 1 << (grain % 64);
+        }
+    }
+    let is_near = |rva: u32| {
+        let at = rva.wrapping_sub(from);
+        at < len && near[(at >> GRAIN) as usize / 64] >> (at >> GRAIN & 63) & 1 != 0
+    };
+    for (i, w) in code.windows(4).enumerate() {
+        let value = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        let next = start.wrapping_add(i as u32 + 4).wrapping_add(value);
+        if (is_near(next) || is_near(value))
+            && ([0u32, 1, 2, 4].iter().any(|&tail| holder(ranges, next.wrapping_add(tail)).is_some())
+                || holder(ranges, value).is_some())
+        {
+            found.push(start + i as u32);
+        }
+    }
+}
+
 /// Every reference of the image's code to the ranges of `moved`, checked
 /// against the counts `moved` gives, with the lowest and highest offset the
 /// ranges span and the image's executable sections.
@@ -217,19 +252,7 @@ pub unsafe fn search(base: usize, moved: &[Moved]) -> Result<(Vec<Site>, u32, u3
     for section in &layout.code {
         // SAFETY: a section of the mapped image.
         let code = unsafe { std::slice::from_raw_parts((base + section.start as usize) as *const u8, section.len()) };
-        for (i, w) in code.windows(4).enumerate() {
-            let value = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-            let next = section.start.wrapping_add(i as u32 + 4).wrapping_add(value);
-            // One compare for the common case: nowhere near.
-            if next.wrapping_sub(lowest.wrapping_sub(4)) >= highest - lowest + 4 && value.wrapping_sub(lowest) >= highest - lowest {
-                continue;
-            }
-            if [0u32, 1, 2, 4].iter().any(|&tail| holder(&ranges, next.wrapping_add(tail)).is_some())
-                || holder(&ranges, value).is_some()
-            {
-                candidates.push(section.start + i as u32);
-            }
-        }
+        candidates_in(code, section.start, &ranges, (lowest, highest), &mut candidates);
     }
 
     // The instructions around them, function by function.
@@ -424,4 +447,65 @@ pub unsafe fn function_ends(base: usize, starts: &[u32]) -> Vec<Option<u32>> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The search for candidates as it was, one position at a time.
+    fn candidates_one_by_one(code: &[u8], start: u32, ranges: &[(u32, u32, usize)], (lowest, highest): (u32, u32)) -> Vec<u32> {
+        let mut found = Vec::new();
+        for (i, w) in code.windows(4).enumerate() {
+            let value = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            let next = start.wrapping_add(i as u32 + 4).wrapping_add(value);
+            if next.wrapping_sub(lowest.wrapping_sub(4)) >= highest - lowest + 4 && value.wrapping_sub(lowest) >= highest - lowest {
+                continue;
+            }
+            if [0u32, 1, 2, 4].iter().any(|&tail| holder(ranges, next.wrapping_add(tail)).is_some()) || holder(ranges, value).is_some() {
+                found.push(start + i as u32);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn candidates_are_the_ones_found_position_by_position() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut hits = 0;
+        for round in 0..3000 {
+            let start = [0x1000, 0, 3, 0x5A3_1001][round % 4];
+            // Also ranges at the very start of the image, where offsets wrap.
+            let lowest = [0x20_0000, 0, 2, 0x600_0010][round / 4 % 4];
+            let mut ranges = Vec::new();
+            let mut at: u32 = lowest;
+            for index in 0..1 + random() as usize % 5 {
+                let len = 1 + random() as u32 % 90;
+                ranges.push((at, len, index));
+                at += len + random() as u32 % 200;
+            }
+            let end = ranges.last().map_or(0, |&(begin, len, _)| begin + len);
+            let mut code: Vec<u8> = (0..random() % 400).map(|_| random() as u8).collect();
+            // References to the ranges and to just beside them, anywhere.
+            for _ in 0..random() % 12 {
+                if code.len() >= 4 {
+                    let i = random() as usize % (code.len() - 3);
+                    let to = lowest.wrapping_sub(6).wrapping_add(random() as u32 % (end - lowest + 12));
+                    let field = if random() % 3 == 0 { to } else { to.wrapping_sub(start + i as u32 + 4) };
+                    code[i..i + 4].copy_from_slice(&field.to_le_bytes());
+                }
+            }
+            let mut found = Vec::new();
+            candidates_in(&code, start, &ranges, (lowest, end), &mut found);
+            assert_eq!(found, candidates_one_by_one(&code, start, &ranges, (lowest, end)), "round {round}");
+            hits += found.len();
+        }
+        assert!(hits > 5000, "{hits}");
+    }
 }

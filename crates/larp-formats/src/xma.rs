@@ -685,6 +685,9 @@ fn imdct_half_inner(
     let input = &input[..n];
     let out = &mut out[..n];
     let im = &mut im[..m];
+    if kernels.rotate_and_transform(rotations, input, re, im) {
+        return kernels.post_rotate(rotations, re, im, out, scale);
+    }
     // Pre-rotation, each point stored at its bit-reversed place, which is
     // where the FFT's input permutation would move it.
     let pre = rotations
@@ -702,6 +705,16 @@ fn imdct_half_inner(
         im[to] = a * s + b * c;
     }
     rotations.butterflies(re, im, kernels);
+    kernels.post_rotate(rotations, re, im, out, scale);
+}
+
+/// The last step: each point turned by its post-rotation, and its two parts put at their mirrored places of `out`.
+#[inline(always)]
+fn post_rotate(rotations: &Rotations, re: &[f64], im: &[f64], out: &mut [f32], scale: f32) {
+    let m = re.len();
+    let n = m * 2;
+    let out = &mut out[..n];
+    let im = &im[..m];
     if m.is_multiple_of(2) {
         let half = m / 2;
         let (out_lo, out_hi) = out.split_at_mut(m);
@@ -973,6 +986,19 @@ mod kernels {
             }
         }
 
+        /// The pre-rotation and every stage of the FFT, where the vectors take them: `false` leaves all to the
+        /// caller. The same operations on the same values as one stage after the other, so the same bits.
+        pub(super) fn rotate_and_transform(self, plan: &Rotations, input: &[f32], re: &mut [f64], im: &mut [f64]) -> bool {
+            #[cfg(target_arch = "x86_64")]
+            if self.avx2_fma && re.len() >= 16 && re.len().is_power_of_two() {
+                // SAFETY: select checked both features before enabling this path.
+                unsafe { transform_avx2(plan, input, re, im) };
+                return true;
+            }
+            let _ = (plan, input, re, im);
+            false
+        }
+
         pub(super) fn late_stages(self, plan: &Rotations, re: &mut [f64], im: &mut [f64]) {
             #[cfg(target_arch = "x86_64")]
             if self.avx2_fma {
@@ -980,6 +1006,15 @@ mod kernels {
                 return unsafe { fft_avx2(plan, re, im) };
             }
             plan.late_stages(re, im, super::butterfly_block);
+        }
+
+        pub(super) fn post_rotate(self, plan: &Rotations, re: &[f64], im: &[f64], out: &mut [f32], scale: f32) {
+            #[cfg(target_arch = "x86_64")]
+            if self.avx2_fma && re.len() >= 8 && re.len().is_multiple_of(8) {
+                // SAFETY: same feature check as for the FFT.
+                return unsafe { post_rotate_avx2(plan, re, im, out, scale) };
+            }
+            super::post_rotate(plan, re, im, out, scale);
         }
 
         pub(super) fn window_overlap(self, block: &mut [f32], window: &[f32]) {
@@ -1110,6 +1145,162 @@ mod kernels {
                 }
             }
         });
+    }
+
+    // The pre-rotation and the FFT with fewer passes over the points: the
+    // pre-rotation with the first two stages, then two stages a pass. Each
+    // butterfly computes what it would in its own pass.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn transform_avx2(plan: &Rotations, input: &[f32], re: &mut [f64], im: &mut [f64]) {
+        type Point = (__m256d, __m256d);
+        // Preserve exact scalar f64 rounding across multiply and add/sub.
+        #[inline(always)]
+        unsafe fn turn((r, i): Point, c: __m256d, s: __m256d) -> Point {
+            // SAFETY: only called from this function, which has AVX2.
+            unsafe {
+                (
+                    _mm256_sub_pd(_mm256_mul_pd(r, c), _mm256_mul_pd(i, s)),
+                    _mm256_add_pd(_mm256_mul_pd(r, s), _mm256_mul_pd(i, c)),
+                )
+            }
+        }
+        #[inline(always)]
+        unsafe fn butterfly(a: Point, b: Point) -> (Point, Point) {
+            // SAFETY: as for `turn`.
+            unsafe {
+                (
+                    (_mm256_add_pd(a.0, b.0), _mm256_add_pd(a.1, b.1)),
+                    (_mm256_sub_pd(a.0, b.0), _mm256_sub_pd(a.1, b.1)),
+                )
+            }
+        }
+
+        let m = re.len();
+        assert!(m >= 16 && m.is_power_of_two() && im.len() == m && input.len() == 2 * m);
+        assert!([&plan.pre_re, &plan.pre_im].iter().all(|v| v.len() == m) && plan.reversed.len() == m);
+        assert!(plan.twiddle_re.len() == m - 1 && plan.twiddle_im.len() == m - 1);
+        let (re, im) = (re.as_mut_ptr(), im.as_mut_ptr());
+        let (twr, twi) = (plan.twiddle_re.as_ptr(), plan.twiddle_im.as_ptr());
+        // SAFETY: with `m` a power of two of at least 16 and the lengths
+        // asserted above, every place below is within its array: `k + 4` ends
+        // at most at `m / 4`, the four quarters add up to `3 * m / 4`, and
+        // the points of a block are bit-reversed places, four from a multiple
+        // of four.
+        unsafe {
+            // Points `k..k + 4`, pre-rotated: the even inputs from the front, the odd ones from the back.
+            let point = |k: usize| {
+                let front = input.as_ptr().add(2 * k);
+                let back = input.as_ptr().add(2 * m - 8 - 2 * k);
+                let a = _mm_shuffle_ps::<0b10_00_10_00>(_mm_loadu_ps(front), _mm_loadu_ps(front.add(4)));
+                let b = _mm_shuffle_ps::<0b01_11_01_11>(_mm_loadu_ps(back.add(4)), _mm_loadu_ps(back));
+                turn(
+                    (_mm256_cvtps_pd(a), _mm256_cvtps_pd(b)),
+                    _mm256_loadu_pd(plan.pre_re.as_ptr().add(k)),
+                    _mm256_loadu_pd(plan.pre_im.as_ptr().add(k)),
+                )
+            };
+            // The four points of a block of the first two stages lie, before
+            // the bit reversal, half, a quarter and three quarters apart.
+            let (cr0, ci0) = (_mm256_set1_pd(*twr.add(1)), _mm256_set1_pd(*twi.add(1)));
+            let (cr1, ci1) = (_mm256_set1_pd(*twr.add(2)), _mm256_set1_pd(*twi.add(2)));
+            for k in (0..m / 4).step_by(4) {
+                let (a, b) = butterfly(point(k), point(k + m / 2));
+                let (c, d) = butterfly(point(k + m / 4), point(k + 3 * m / 4));
+                let (x0, x2) = butterfly(a, turn(c, cr0, ci0));
+                let (x1, x3) = butterfly(b, turn(d, cr1, ci1));
+                for (to, x) in [(re, [x0.0, x1.0, x2.0, x3.0]), (im, [x0.1, x1.1, x2.1, x3.1])] {
+                    let (lo01, hi01) = (_mm256_unpacklo_pd(x[0], x[1]), _mm256_unpackhi_pd(x[0], x[1]));
+                    let (lo23, hi23) = (_mm256_unpacklo_pd(x[2], x[3]), _mm256_unpackhi_pd(x[2], x[3]));
+                    let at = |j: usize| to.add(*plan.reversed.get_unchecked(k + j));
+                    _mm256_storeu_pd(at(0), _mm256_permute2f128_pd::<0x20>(lo01, lo23));
+                    _mm256_storeu_pd(at(1), _mm256_permute2f128_pd::<0x20>(hi01, hi23));
+                    _mm256_storeu_pd(at(2), _mm256_permute2f128_pd::<0x31>(lo01, lo23));
+                    _mm256_storeu_pd(at(3), _mm256_permute2f128_pd::<0x31>(hi01, hi23));
+                }
+            }
+
+            let load = |k: usize| (_mm256_loadu_pd(re.add(k)), _mm256_loadu_pd(im.add(k)));
+            let store = |k: usize, x: Point| {
+                _mm256_storeu_pd(re.add(k), x.0);
+                _mm256_storeu_pd(im.add(k), x.1);
+            };
+            let twiddle = |k: usize| (_mm256_loadu_pd(twr.add(k)), _mm256_loadu_pd(twi.add(k)));
+            let mut half = 4;
+            while 4 * half <= m {
+                // The stages of `2 * half` and `4 * half` points.
+                for start in (0..m).step_by(4 * half) {
+                    for k in (0..half).step_by(4) {
+                        let at = start + k;
+                        let (c, s) = twiddle(half - 1 + k);
+                        let (a0, a1) = butterfly(load(at), turn(load(at + half), c, s));
+                        let (a2, a3) = butterfly(load(at + 2 * half), turn(load(at + 3 * half), c, s));
+                        let (c, s) = twiddle(2 * half - 1 + k);
+                        let (b0, b2) = butterfly(a0, turn(a2, c, s));
+                        let (c, s) = twiddle(3 * half - 1 + k);
+                        let (b1, b3) = butterfly(a1, turn(a3, c, s));
+                        store(at, b0);
+                        store(at + half, b1);
+                        store(at + 2 * half, b2);
+                        store(at + 3 * half, b3);
+                    }
+                }
+                half *= 4;
+            }
+            if 2 * half <= m {
+                // A last stage without a partner.
+                for k in (0..half).step_by(4) {
+                    let (c, s) = twiddle(half - 1 + k);
+                    let (a, b) = butterfly(load(k), turn(load(k + half), c, s));
+                    store(k, a);
+                    store(k + half, b);
+                }
+            }
+        }
+    }
+
+    // Four points from the front and four from the back at a time: the real
+    // parts of the one side lie between the imaginary parts of the other.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn post_rotate_avx2(plan: &Rotations, re: &[f64], im: &[f64], out: &mut [f32], scale: f32) {
+        let m = re.len();
+        assert!(m.is_multiple_of(8));
+        let (im, out) = (&im[..m], &mut out[..2 * m]);
+        let (c, s) = (&plan.post_re[..m], &plan.post_im[..m]);
+        let (scale, sign) = (_mm_set1_ps(scale), _mm_set1_ps(-0.0));
+        let turned = |k: usize| {
+            // SAFETY: `k + 4 <= m`, the length of all four.
+            let (re, im, c, s) = unsafe {
+                (
+                    _mm256_loadu_pd(re.as_ptr().add(k)),
+                    _mm256_loadu_pd(im.as_ptr().add(k)),
+                    _mm256_loadu_pd(c.as_ptr().add(k)),
+                    _mm256_loadu_pd(s.as_ptr().add(k)),
+                )
+            };
+            // Preserve exact scalar f64 rounding across multiply and add/sub.
+            let wr = _mm256_sub_pd(_mm256_mul_pd(re, c), _mm256_mul_pd(im, s));
+            let wi = _mm256_add_pd(_mm256_mul_pd(re, s), _mm256_mul_pd(im, c));
+            (
+                _mm_mul_ps(_mm256_cvtpd_ps(wr), scale),
+                _mm_mul_ps(_mm_xor_ps(_mm256_cvtpd_ps(wi), sign), scale),
+            )
+        };
+        let out = out.as_mut_ptr();
+        for front in (0..m / 2).step_by(4) {
+            let back = m - 4 - front;
+            let ((fr, fi), (br, bi)) = (turned(front), turned(back));
+            let (fr, br) = (_mm_shuffle_ps::<0x1b>(fr, fr), _mm_shuffle_ps::<0x1b>(br, br));
+            // SAFETY: eight floats at twice each of the two places, both of
+            // which end at `m` or before; `out` has `2 * m`.
+            unsafe {
+                _mm_storeu_ps(out.add(2 * front), _mm_unpacklo_ps(fi, br));
+                _mm_storeu_ps(out.add(2 * front + 4), _mm_unpackhi_ps(fi, br));
+                _mm_storeu_ps(out.add(2 * back), _mm_unpacklo_ps(bi, fr));
+                _mm_storeu_ps(out.add(2 * back + 4), _mm_unpackhi_ps(bi, fr));
+            }
+        }
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -1504,18 +1695,23 @@ impl Decoder {
                     (idx & 0xf) as u32,
                 ];
             }
-            for v in vals {
-                if v != 0 {
-                    let negative = !b.bit();
-                    ch.coeffs[cur] = if negative { -(v as f32) } else { v as f32 };
-                    num_zeros = 0;
-                } else {
-                    ch.coeffs[cur] = 0.0;
-                    num_zeros += 1;
-                    rl_mode |= num_zeros > subframe_len >> 8;
-                }
-                cur += 1;
+            // Each value but zero has a sign bit, zero for a negative one.
+            // Take all of them from one look at the bits and without a
+            // branch: which values are zero is as good as random.
+            let mut signs = b.peek32();
+            let mut taken = 0;
+            let four: &mut [f32; 4] = (&mut ch.coeffs[cur..cur + 4]).try_into().unwrap();
+            for (to, v) in four.iter_mut().zip(vals) {
+                let some = u32::from(v != 0);
+                let negative = some & !(signs >> 31);
+                *to = f32::from_bits((v as f32).to_bits() | negative << 31);
+                signs <<= some;
+                taken += some;
+                num_zeros = if some == 0 { num_zeros + 1 } else { 0 };
+                rl_mode |= num_zeros > subframe_len >> 8;
             }
+            b.consume(taken);
+            cur += 4;
             if b.overread() {
                 return Err(Error("vector coefficients"));
             }
@@ -1740,7 +1936,6 @@ impl Decoder {
             let scale = 2.0 / subframe_len as f32 / 32768.0;
             let sfb = self.sfb_offsets[self.table_idx];
             let quants = quant_table();
-            let mut tmp = [0f32; FRAME_SAMPLES];
             for i in 0..self.channels_for_cur_subframe {
                 let ch = &mut self.ch[self.channel_indexes[i]];
                 let sf = ch.saved_scale_factors[ch.scale_factors];
@@ -1753,12 +1948,17 @@ impl Decoder {
                     } else {
                         10f32.powf(exp as f32 / 20.0)
                     };
-                    for (t, &c) in tmp[sfb[band]..end].iter_mut().zip(&ch.coeffs[sfb[band]..end]) {
-                        *t = c * quant;
+                    // In place: the next subframe writes all of its own. The bands are short and whole fours.
+                    let (fours, rest) = ch.coeffs[sfb[band]..end].as_chunks_mut::<4>();
+                    for four in fours {
+                        *four = four.map(|c| c * quant);
+                    }
+                    for c in rest {
+                        *c *= quant;
                     }
                 }
                 imdct_half(
-                    &tmp[..subframe_len],
+                    &ch.coeffs[..subframe_len],
                     &mut ch.out[at..at + subframe_len],
                     scale,
                     self.kernels,
@@ -1808,15 +2008,20 @@ impl Decoder {
         let [a, b] = &mut self.ch;
         for band in 0..self.num_bands {
             let range = sfb[band]..sfb[band + 1].min(self.subframe_len);
+            let (a, b) = (&mut a.coeffs[range.clone()], &mut b.coeffs[range]);
             if self.transform_band[band] {
-                for y in range {
-                    let (l, r) = (a.coeffs[y], b.coeffs[y]);
-                    (a.coeffs[y], b.coeffs[y]) = (l - r, l + r);
+                let ((a4, a), (b4, b)) = (a.as_chunks_mut::<4>(), b.as_chunks_mut::<4>());
+                for (a, b) in a4.iter_mut().zip(b4) {
+                    let (l, r) = (*a, *b);
+                    *a = std::array::from_fn(|i| l[i] - r[i]);
+                    *b = std::array::from_fn(|i| l[i] + r[i]);
+                }
+                for (a, b) in a.iter_mut().zip(b) {
+                    (*a, *b) = (*a - *b, *a + *b);
                 }
             } else {
-                for y in range {
-                    a.coeffs[y] *= 181.0 / 128.0;
-                    b.coeffs[y] *= 181.0 / 128.0;
+                for c in a.iter_mut().chain(b) {
+                    *c *= 181.0 / 128.0;
                 }
             }
         }
@@ -2072,6 +2277,64 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn post_rotation_matches_scalar_to_the_bit_for_every_size_and_special_values() {
+        let mut rng = Rng(0x71c3_09ef);
+        let edge = [
+            0.0, -0.0, f64::from_bits(1), -f64::MIN_POSITIVE, f64::from(f32::from_bits(1)) * 0.5, 1e-40, -1e-46,
+            f64::from(f32::MAX), -1e39, 1e300, f64::INFINITY, f64::NEG_INFINITY, f64::NAN,
+        ];
+        for n in [2, 4, 8, 16, 32, 48, 64, 128, 256, 512] {
+            let (plan, m) = (Rotations::new(n), n / 2);
+            for case in 0..200 {
+                let mut value = || match case % 4 {
+                    0 => edge[rng.below(edge.len() as u64)],
+                    1 => (rng.next() as i64) as f64 / 1e15,
+                    // Any bits at all.
+                    2 => f64::from_bits(rng.next()),
+                    // Around halves of a float's last bit, where rounding twice or once would differ.
+                    _ => f64::from((rng.next() as i32) as f32) * (1.0 + (rng.below(5) as f64 - 2.0) * f64::from(f32::EPSILON) / 4.0),
+                };
+                let re: Vec<f64> = (0..m).map(|_| value()).collect();
+                let im: Vec<f64> = (0..m).map(|_| value()).collect();
+                let scale = 2.0 / n as f32 / 32768.0;
+                // One more at the end, which stays as it is.
+                let (mut scalar, mut fast) = (vec![7.0f32; n + 1], vec![7.0f32; n + 1]);
+                post_rotate(&plan, &re, &im, &mut scalar[..n], scale);
+                Kernels::select(None).post_rotate(&plan, &re, &im, &mut fast[..n], scale);
+                assert_eq!(fast[n], 7.0);
+                for (i, (&x, &y)) in scalar.iter().zip(&fast).enumerate() {
+                    assert!(
+                        (x.is_nan() && y.is_nan()) || x.to_bits() == y.to_bits(),
+                        "n={n} case={case} sample={i}: {x} vs {y}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `cargo test --release -p larp-formats --lib post_rotation_time -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn post_rotation_time() {
+        use std::hint::black_box;
+        for n in [128, 256, 512] {
+            let (plan, m) = (Rotations::new(n), n / 2);
+            let v: Vec<f64> = (0..m).map(|i| (i as f64 * 0.37).sin() * 900.0).collect();
+            let mut out = vec![0f32; n];
+            let mut time = |f: &mut dyn FnMut(&mut [f32])| {
+                (0..60).map(|_| {
+                    let start = std::time::Instant::now();
+                    for _ in 0..2000 { f(black_box(&mut out)) }
+                    start.elapsed().as_nanos() as f64 / 2000.0
+                }).fold(f64::MAX, f64::min)
+            };
+            let scalar = time(&mut |out| post_rotate(&plan, black_box(&v), &v, out, 0.5));
+            let fast = time(&mut |out| Kernels::select(None).post_rotate(&plan, black_box(&v), &v, out, 0.5));
+            println!("post-rotation of {n}: {scalar:.0} ns before, {fast:.0} ns now");
         }
     }
 
@@ -2658,6 +2921,61 @@ mod tests {
             };
             assert_eq!(&actual[576 * channels..][..reference.len()], reference);
         }
+    }
+
+    /// Frames of random bits behind a sound header, in every tile size and both channel counts. The codes are
+    /// complete, so random bits are coefficients spread as the codes expect them; a frame may still end in an error.
+    fn random_frame(rng: &mut Rng, channels: usize, shift: u32) -> (Vec<u8>, usize) {
+        let len = FRAME_SAMPLES >> shift;
+        let mut fields = vec![(0x7ffe, LENGTH_BITS), (1, 1)];
+        for _ in 0..(FRAME_SAMPLES / len).min(3) {
+            fields.extend(if shift == 0 { [(0, 1), (0, 0)] } else { [(1, 1), (shift - 1, 1)] });
+        }
+        if channels == 2 {
+            fields.push((0, 1));
+        }
+        // No gain, no trim, no fill, the reserved bit.
+        fields.push((0, 11));
+        if channels == 2 {
+            // Mid and side, in all bands or in some.
+            fields.push((0, 2));
+            fields.push((rng.below(2) as u32, 1));
+        }
+        fields.push((0xf, channels as u32 + 1));
+        fields.extend((0..700).map(|_| (rng.next() as u32, 32)));
+        let (data, _) = pack_bits(&fields);
+        (data, 22_000)
+    }
+
+    #[test]
+    fn random_frames_decode_as_they_did() {
+        let mut rng = Rng(0x51f0_77aa);
+        let (mut digest, mut good) = (0xcbf2_9ce4_8422_2325u64, 0);
+        for channels in [1, 2] {
+            for shift in 0..3 {
+                let mut scalar = Decoder::new(channels, 48_000);
+                scalar.kernels = Kernels::select(Some("0"));
+                let mut fast = Decoder::new(channels, 48_000);
+                fast.kernels = Kernels::select(None);
+                for _ in 0..400 {
+                    let (data, bits) = random_frame(&mut rng, channels, shift);
+                    let (mut expected, mut actual) = (Vec::new(), Vec::new());
+                    let result = scalar.decode(&data, bits, &mut expected);
+                    assert_eq!(fast.decode(&data, bits, &mut actual).is_ok(), result.is_ok());
+                    assert_eq!(actual, expected);
+                    good += usize::from(result.is_ok());
+                    for (a, b) in scalar.ch.iter().zip(&fast.ch) {
+                        assert!(a.out.iter().zip(&b.out).all(|(x, y)| x.to_bits() == y.to_bits()));
+                    }
+                    for s in expected {
+                        digest = (digest ^ u64::from(s as u16)).wrapping_mul(0x100_0000_01b3);
+                    }
+                }
+            }
+        }
+        assert!(good > 400, "only {good} frames decoded");
+        // From the decoder that read one sign and ran one stage at a time.
+        assert_eq!((digest, good), (15_771_151_160_446_220_632, 524));
     }
 
     #[test]

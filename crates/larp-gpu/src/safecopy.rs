@@ -541,7 +541,7 @@ thread_local! {
     /// read-write ([`private_graphics_heap`]), the newest first.
     static PRIVATE_RUNS: std::cell::Cell<[(usize, usize); 4]> = const { std::cell::Cell::new([(0, 0); 4]) };
     #[cfg(test)]
-    static PRIVATE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static PRIVATE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether `[at, end)`, in the title's graphics heap, is private memory,
@@ -587,6 +587,80 @@ fn private_graphics_heap(mut at: usize, end: usize) -> bool {
         at = to;
     }
     true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This thread's stores in place: done, and ended by a fault.
+    pub(crate) static STORES: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+thread_local! {
+    /// This thread is inside [`Storing::store`], with the guards' lock held.
+    static STORING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread is storing into title memory in place. A fault there is the copy's own
+/// ([`install`]'s handler, then the kernel's write). The guards' handler and the one of a changing
+/// mapping leave it alone: they would wait for locks this thread holds.
+pub(crate) fn storing() -> bool {
+    STORING.get()
+}
+
+/// Whether title memory `[at, at + len)` is private memory of the graphics heap, for
+/// [`Storing::new`]. Asked before the guards' lock is taken: the answer can need other locks, and
+/// it stands for the run.
+pub(crate) fn private_heap(at: usize, len: usize) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        at.checked_add(len).is_some_and(|end| at < end && crate::regions::in_graphics_heap(at, end) && private_graphics_heap(at, end))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (at, len);
+        false
+    }
+}
+
+/// Stores into title memory `[at, at + len)` in place, without a call into the system for each.
+/// For use inside [`crate::watch::our_write`] over the same range: its blocks are open and stay so
+/// while the guards' lock is held. Until this is dropped the runtime changes no mapping there.
+pub(crate) struct Storing(#[allow(dead_code)] crate::watch::Reading);
+
+impl Storing {
+    /// None if the runtime is changing the mapping there (nothing is waited for), or if neither
+    /// its views show every byte nor the memory is `private` ([`private_heap`]).
+    pub(crate) fn new(at: usize, len: usize, private: bool) -> Option<Self> {
+        if !cfg!(target_arch = "x86_64") {
+            return None;
+        }
+        let held = crate::watch::title_memory_reading_now(at, len)?;
+        (private || crate::titleviews::shown(at, len)).then_some(Self(held))
+    }
+
+    /// Whether all `len` bytes were stored. If not, a page was not writable (part of them may be
+    /// in), and the caller asks the kernel, which leaves such a page alone.
+    ///
+    /// # Safety
+    /// `[dst, dst + len)` lies in the range this was made for, and `src` is `len` readable bytes
+    /// of ours that nothing writes meanwhile.
+    pub(crate) unsafe fn store(&self, dst: *mut u8, src: *const u8, len: usize) -> bool {
+        struct Ends;
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                STORING.set(false);
+            }
+        }
+        STORING.set(true);
+        let _ends = Ends;
+        let done = copy_known(src, dst, len);
+        #[cfg(test)]
+        STORES.set({
+            let [stored, faulted] = STORES.get();
+            [stored + usize::from(done), faulted + usize::from(!done)]
+        });
+        done
+    }
 }
 
 /// Copies `len` bytes of title memory at `src` to `dst` in place; false if

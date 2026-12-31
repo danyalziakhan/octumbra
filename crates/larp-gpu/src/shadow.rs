@@ -873,21 +873,35 @@ fn merge_piece(now: &[u8], was: &[u8], title: &mut [u8], at: usize, runs: &mut V
 /// between runs are not written, so the kernel's write watch marks only
 /// the pages of runs; a title write between them marks its own.
 ///
-/// What it costs: one kernel write (`crate::host::write_mapped`) per run,
-/// all of them inside the one hold of the guards' lock, which a title
+/// All runs are stored inside the one hold of the guards' lock, which a title
 /// write to a guarded block anywhere waits for. A stretch of values the
 /// card changed in some bytes and not others (floats whose high byte
-/// stays) is a run every few bytes ([`STORED`] counts them). The bytes
+/// stays) is a run every few bytes ([`STORED`] counts them), and one kernel
+/// write (`crate::host::write_mapped`) for each took most of the time. So
+/// they are stored in place where the memory is known to be there
+/// ([`crate::safecopy::Storing`]), and by the kernel elsewhere. The bytes
 /// stored; the runs not wholly stored (title memory not writable there,
 /// `crate::host::write_mapped`) are added to `failed`, in order.
-fn store_runs(start: usize, bytes: &[u8], runs: &[(usize, usize)], failed: &mut Vec<(usize, usize)>) -> usize {
+pub(crate) fn store_runs(start: usize, bytes: &[u8], runs: &[(usize, usize)], failed: &mut Vec<(usize, usize)>) -> usize {
     let (Some(&(first, _)), Some(&(last, n))) = (runs.first(), runs.last()) else {
         return 0;
     };
     let mut stored = 0;
-    crate::watch::our_write(start + first, last + n - first, || {
+    let (at, len) = (start + first, last + n - first);
+    // The system is asked only where no view shows the bytes: for a large view its answer takes
+    // longer than the runs do.
+    let private = !crate::titleviews::shown(at, len) && crate::safecopy::private_heap(at, len);
+    crate::watch::our_write(at, len, || {
+        let mut in_place = crate::safecopy::Storing::new(at, len, private);
         for &(a, n) in runs {
-            if crate::host::write_mapped((start + a) as *mut u8, bytes[a..a + n].as_ptr(), n) {
+            let (dst, src) = ((start + a) as *mut u8, bytes[a..a + n].as_ptr());
+            // SAFETY: the run lies in the runs' cover, which `in_place` was made for, and in `bytes`.
+            let done = in_place.as_ref().is_some_and(|i| unsafe { i.store(dst, src, n) });
+            if !done {
+                // One fault is enough: each costs more than the kernel's write.
+                in_place = None;
+            }
+            if done || crate::host::write_mapped(dst, src, n) {
                 stored += n;
             } else {
                 failed.push((a, n));

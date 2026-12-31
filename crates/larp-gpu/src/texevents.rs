@@ -1600,6 +1600,8 @@ enum ReadBy {
 
 enum ReadTurn<'a> {
     Drain,
+    /// The drain's, for an upload no other thread is reading. It does not wait.
+    TryDrain,
     Worker,
     Defer(&'a Arc<Shard>),
 }
@@ -1693,7 +1695,7 @@ impl Late {
     // this address to the drain. A blocking reader waits with only the
     // event mutex, never the shard, registry or upload queue.
     fn read_turn(&self, turn: ReadTurn<'_>, read: impl FnOnce(&mut Option<UploadCharge>) -> Bytes) -> bool {
-        let by_drain = matches!(turn, ReadTurn::Drain);
+        let by_drain = matches!(turn, ReadTurn::Drain | ReadTurn::TryDrain);
         {
             let mut state = self.state();
             // A drain-only event holds the worker's place even before its
@@ -1702,6 +1704,9 @@ impl Late {
             while matches!(*state, Bytes::Reading | Bytes::Cancelled)
                 || (wait_for_drain && matches!(*state, Bytes::Waiting))
             {
+                if matches!(turn, ReadTurn::TryDrain) {
+                    return false;
+                }
                 if let ReadTurn::Defer(shard) = turn {
                     self.defer(shard);
                     return false;
@@ -5406,6 +5411,23 @@ fn distinct_drain_requests(mirrors: &mut Vec<u64>, remakes: &mut Vec<u64>) {
     }
 }
 
+/// Reads `unread`, the uploads a drain found without their bytes. Those no worker is reading come
+/// first, so that a worker busy with one does not hold up the others. An address one was passed
+/// over at keeps its order: its later ones wait too.
+fn drain_unread(unread: Vec<Arc<Late>>, read: impl Fn(&Late, &mut Option<UploadCharge>) -> Bytes) {
+    let mut held = std::collections::BTreeSet::new();
+    let mut later = Vec::new();
+    for late in unread {
+        if held.contains(&late.address) || !late.read_turn(ReadTurn::TryDrain, |charge| read(&late, charge)) {
+            held.insert(late.address);
+            later.push(late);
+        }
+    }
+    for late in &later {
+        late.read_with(true, |charge| read(late, charge));
+    }
+}
+
 /// What waits for the submission about to start (`Host::texture_send`):
 /// the uploads in event order, those that waited without bytes read and
 /// detiled now. None if nothing waits.
@@ -5452,9 +5474,7 @@ pub(crate) fn take() -> Option<Drained> {
         match taken {
             Ok(taken) => break taken?,
             Err(unread) => {
-                for late in &unread {
-                    read_late(late, true);
-                }
+                drain_unread(unread, |late, charge| read_bytes(late, true, charge));
             }
         }
     };
@@ -7485,6 +7505,152 @@ mod registry_tests {
             late.settled.notify_all();
         });
         assert!(matches!(*state, Bytes::Read(..)));
+    }
+
+    /// Random workers, refusals, releases and new events against the drain: each address is read in
+    /// order and by one thread at a time, and nothing is left unread.
+    #[test]
+    fn drains_and_workers_at_once_read_each_address_in_order() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        for deferred in [true, false] {
+            for seed in 1..=20u64 {
+                let hosted = Hosted::for_compaction_test(0);
+                let shards: Vec<_> = (0..2).map(|_| Arc::new(Shard::default())).collect();
+                const ADDR: usize = 6;
+                let active: Arc<Vec<AtomicBool>> = Arc::new((0..ADDR).map(|_| AtomicBool::new(false)).collect());
+                let last: Arc<Vec<AtomicUsize>> = Arc::new((0..ADDR).map(|_| AtomicUsize::new(0)).collect());
+                let ids = Arc::new(Mutex::new(HashMap::<usize, usize>::new()));
+                let bad = Arc::new(AtomicUsize::new(0));
+                let rng = Arc::new(AtomicU64::new(seed * 0x9E37_79B9));
+                let next = move |rng: &AtomicU64| {
+                    let mut x = rng.fetch_add(0x9E37_79B9_7F4A_7C15, Relaxed);
+                    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    x ^ (x >> 31)
+                };
+                let reader = {
+                    let (active, last, ids, bad, rng) = (active.clone(), last.clone(), ids.clone(), bad.clone(), rng.clone());
+                    move |late: &Late, by_drain: bool| {
+                        let a = (late.address >> 16) as usize;
+                        let id = lock(&ids)[&(late as *const Late as usize)];
+                        if active[a].swap(true, Relaxed) { bad.fetch_add(1, Relaxed); }
+                        if last[a].swap(id, Relaxed) > id { bad.fetch_add(1000, Relaxed); }
+                        if !by_drain && matches!(late.read_by, ReadBy::DrainOnly) { bad.fetch_add(1_000_000, Relaxed); }
+                        for _ in 0..next(&rng) % 300 { std::hint::spin_loop(); }
+                        if next(&rng) % 8 == 0 { std::thread::yield_now(); }
+                        active[a].store(false, Relaxed);
+                        if !by_drain && next(&rng) % 5 == 0 { Bytes::Waiting } else { Bytes::Read(None, 0) }
+                    }
+                };
+                let workers: Vec<_> = shards.iter().map(|s| {
+                    let (s, r) = (s.clone(), reader.clone());
+                    std::thread::spawn(move || {
+                        if deferred { s.run_deferred(|late, _| r(late, false)); }
+                        else { loop { let ShardWork::Read((late, _)) = s.next() else { return }; late.read_with(false, |_| r(&late, false)); } }
+                    })
+                }).collect();
+                let all = Arc::new(Mutex::new(Vec::<Arc<Late>>::new()));
+                let made = Arc::new(AtomicBool::new(false));
+                let producer = {
+                    let (all, ids, rng, shards, hosted, made) = (all.clone(), ids.clone(), rng.clone(), shards.clone(), hosted.clone(), made.clone());
+                    std::thread::spawn(move || {
+                        for id in 1..=200 {
+                            let by = if next(&rng) % 6 == 0 { ReadBy::DrainOnly } else { ReadBy::Either };
+                            let late = queued_texture(&hosted, (next(&rng) % ADDR as u64) << 16, 0, by);
+                            lock(&ids).insert(Arc::as_ptr(&late) as usize, id);
+                            {
+                                let mut all = lock(&all);
+                                all.push(late.clone());
+                                shards[shard_index(late.address, 2)].push(late);
+                                if next(&rng) % 7 == 0 { let n = all.len() as u64; all[(next(&rng) % n) as usize].discard(); }
+                            }
+                            if id % 16 == 0 { std::thread::yield_now(); }
+                        }
+                        made.store(true, std::sync::atomic::Ordering::Release);
+                    })
+                };
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (dall, dread) = (all.clone(), reader.clone());
+                std::thread::spawn(move || {
+                    loop {
+                        let end = made.load(std::sync::atomic::Ordering::Acquire);
+                        let unread: Vec<_> = lock(&dall).iter().filter(|l| l.state().pending()).cloned().collect();
+                        if unread.is_empty() && end { break; }
+                        drain_unread(unread, |late, _| dread(late, true));
+                    }
+                    tx.send(()).unwrap();
+                });
+                rx.recv_timeout(std::time::Duration::from_secs(10)).expect("drain hung");
+                producer.join().unwrap();
+                for s in &shards { lock(&s.waiting).push_back(ShardWork::Stop); s.ready.notify_one(); }
+                for w in workers { w.join().expect("worker panicked"); }
+                assert_eq!(bad.load(Relaxed), 0, "seed {seed} deferred {deferred}");
+                assert!(lock(&all).iter().all(|l| !l.state().pending()));
+            }
+        }
+    }
+
+    /// A drain read that panics after one was passed over leaves nothing stuck.
+    #[test]
+    fn a_panic_in_the_drain_leaves_the_rest_readable() {
+        let hosted = Hosted::for_compaction_test(0);
+        let e: Vec<_> = [1, 2, 3, 1].into_iter().map(|a| queued_texture(&hosted, a, 0, ReadBy::Either)).collect();
+        *e[0].state() = Bytes::Reading;
+        let list = e.clone();
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drain_unread(list, |late, _| if late.address == 2 { panic!("x") } else { Bytes::Read(None, 0) })
+        })).is_err());
+        assert!(e[1..].iter().all(|l| matches!(*l.state(), Bytes::Waiting)));
+        *e[0].state() = Bytes::Waiting;
+        drain_unread(e.clone(), |_, _| Bytes::Read(None, 0));
+        assert!(e.iter().all(|l| matches!(*l.state(), Bytes::Read(..))));
+    }
+
+    /// A worker is in the first upload of address 1. The drain reads address 2 meanwhile, and
+    /// leaves the second upload of address 1 until the first is done.
+    #[test]
+    fn a_busy_worker_holds_up_only_its_own_address() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        const LIMIT: Duration = Duration::from_secs(5);
+        let hosted = Hosted::for_compaction_test(0);
+        let events: Vec<_> = [(1, 1, ReadBy::Either), (1, 0, ReadBy::Either), (2, 0, ReadBy::Either), (3, 0, ReadBy::DrainOnly)]
+            .into_iter()
+            .map(|(address, level, by)| queued_texture(&hosted, address, level, by))
+            .collect();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (inside, entered) = mpsc::channel();
+        let (go, resume) = mpsc::channel();
+        let (head, seen) = (events[0].clone(), order.clone());
+        let worker = std::thread::spawn(move || {
+            head.read_with(false, |_| {
+                inside.send(()).unwrap();
+                resume.recv_timeout(LIMIT).unwrap();
+                lock(&seen).push((1, 1));
+                Bytes::Read(None, 0)
+            });
+        });
+        entered.recv_timeout(LIMIT).unwrap();
+        let (read, reads) = mpsc::channel();
+        let (unread, seen) = (events.clone(), order.clone());
+        let drain = std::thread::spawn(move || {
+            drain_unread(unread, |late, _| {
+                lock(&seen).push((late.address, late.shape.base));
+                read.send(()).unwrap();
+                Bytes::Read(None, 0)
+            });
+        });
+        // Both free addresses, with the worker still in its read.
+        reads.recv_timeout(LIMIT).unwrap();
+        reads.recv_timeout(LIMIT).unwrap();
+        assert_eq!(*lock(&order), [(2, 0), (3, 0)]);
+        assert!(matches!(*events[1].state(), Bytes::Waiting));
+        go.send(()).unwrap();
+        worker.join().unwrap();
+        drain.join().unwrap();
+        assert_eq!(*lock(&order), [(2, 0), (3, 0), (1, 1), (1, 0)]);
+        assert!(events.iter().all(|event| matches!(*event.state(), Bytes::Read(None, 0))));
     }
 
     #[test]

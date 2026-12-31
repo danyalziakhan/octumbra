@@ -1470,7 +1470,21 @@ static GLOBAL_TABLE_BINDS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2]
 static GLOBAL_TABLE_WRITTEN: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 #[repr(align(64))]
-struct BlockGate(std::sync::RwLock<()>);
+struct BlockGate {
+    lock: std::sync::RwLock<()>,
+    /// Set while a setter of this stripe is in its function. It is up before the title can set a block's
+    /// byte, and down once the table is whole.
+    writing: AtomicBool,
+}
+
+/// Takes the flag down again, also when the setter panics.
+struct Writing<'a>(&'a AtomicBool);
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 pub(crate) struct GlobalTableGate {
     // A setter can bind other blocks and acquire several thin-list table
@@ -1491,7 +1505,7 @@ impl GlobalTableGate {
     pub(crate) const fn new() -> Self {
         Self {
             writer: std::sync::Mutex::new(()),
-            blocks: [const { BlockGate(std::sync::RwLock::new(())) }; 64],
+            blocks: [const { BlockGate { lock: std::sync::RwLock::new(()), writing: AtomicBool::new(false) } }; 64],
         }
     }
 
@@ -1504,10 +1518,16 @@ impl GlobalTableGate {
         bind: impl FnOnce() -> R,
     ) -> R {
         let stripe = index % self.blocks.len();
-        let gate = &self.blocks[stripe].0;
+        let BlockGate { lock: gate, writing } = &self.blocks[stripe];
         let bit = 1u64 << stripe;
         let inside = GLOBAL_TABLE_INSIDE.get();
         if inside & bit != 0 {
+            return bind();
+        }
+        // Nearly every bind finds its block written and no setter at work. The byte is read first and then the flag:
+        // whoever sees the byte also sees the flag that went up before it, or the flag down again after the whole
+        // table. Without the lock, the threads that record do not pass its cache line around for every bind.
+        if written() && !writing.load(Ordering::Acquire) {
             return bind();
         }
         // A setter can set the byte before returning. Its write unlock
@@ -1536,9 +1556,12 @@ impl GlobalTableGate {
         if watched == index {
             GLOBAL_TABLE_SETS.set((watched, sets + 1));
         }
+        writing.store(true, Ordering::SeqCst);
+        let whole = Writing(writing);
         GLOBAL_TABLE_INSIDE.set(inside | bit);
         let result = bind();
         GLOBAL_TABLE_INSIDE.set(inside);
+        drop(whole);
         drop(drained);
         drop(exclusive);
         drop(writer);
@@ -1571,7 +1594,8 @@ fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
                 // The title clears the byte between frames, so read it anew on each check.
                 && unsafe {
                     let address = GLOBAL_TABLE_WRITTEN[0].load(Ordering::Relaxed) + index;
-                    (address as *const u8).read_volatile()
+                    // Acquire: `bind` reads its flag after this byte.
+                    std::sync::atomic::AtomicU8::from_ptr(address as *mut u8).load(Ordering::Acquire)
                 } & 1 != 0
         },
         larp_hle::thin_drain,
@@ -1602,11 +1626,11 @@ mod global_table_tests {
                 barrier.wait();
                 let seen = gate.bind(
                     61,
-                    || written.load(Ordering::Relaxed),
+                    || written.load(Ordering::Acquire),
                     || drains.fetch_add(1, Ordering::Relaxed),
                     || {
                         if !written.load(Ordering::Relaxed) {
-                            written.store(true, Ordering::Relaxed);
+                            written.store(true, Ordering::Release);
                             std::thread::yield_now();
                             payload.store(frame, Ordering::Relaxed);
                         }
@@ -1633,13 +1657,13 @@ mod global_table_tests {
         let never_drain = || panic!("unexpected second drain");
         gate.bind(1, || false, || (), || {
             gate.bind(2, || false, never_drain, || {
-                assert!(gate.blocks[1].0.try_read().is_err());
-                assert!(gate.blocks[2].0.try_read().is_err());
+                assert!(gate.blocks[1].lock.try_read().is_err());
+                assert!(gate.blocks[2].lock.try_read().is_err());
                 gate.bind(1, || panic!("already held"), never_drain, || ());
                 std::thread::scope(|scope| {
                     scope.spawn(|| gate.bind(3, || true, never_drain, || {
                         assert!(gate.writer.try_lock().is_err());
-                        assert!(gate.blocks[3].0.try_write().is_ok());
+                        assert!(gate.blocks[3].lock.try_write().is_ok());
                     }));
                 });
             });
@@ -1654,11 +1678,67 @@ mod global_table_tests {
         let probes = AtomicUsize::new(0);
         gate.bind(
             5,
-            || probes.fetch_add(1, Ordering::Relaxed) != 0,
+            // Unwritten without the lock and under it, then written by the setter before it.
+            || probes.fetch_add(1, Ordering::Relaxed) > 1,
             || panic!("completed block drained twice"),
             || assert!(gate.writer.try_lock().is_ok()),
         );
-        assert_eq!(probes.load(Ordering::Relaxed), 2);
+        assert_eq!(probes.load(Ordering::Relaxed), 3);
+    }
+
+    /// The title sets a block's byte before it fills the table. A bind that sees the byte alone would record a table
+    /// that is half old. Blocks 1 and 65 share a stripe.
+    #[test]
+    fn a_bind_without_the_lock_never_meets_a_table_being_written() {
+        const FRAMES: usize = 1500;
+        let blocks = [1usize, 65, 2, 7];
+        let gate = GlobalTableGate::new();
+        let barrier = Barrier::new(4);
+        let written: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+        let tables: [[AtomicUsize; 32]; 4] = [const { [const { AtomicUsize::new(0) }; 32] }; 4];
+        let writes = AtomicUsize::new(0);
+        let torn = AtomicUsize::new(0);
+        let run = |worker: usize| {
+            for frame in 1..=FRAMES {
+                if barrier.wait().is_leader() {
+                    written.iter().for_each(|w| w.store(false, Ordering::Relaxed));
+                }
+                barrier.wait();
+                for i in 0..64 {
+                    let b = (i + worker) % blocks.len();
+                    gate.bind(blocks[b], || written[b].load(Ordering::Acquire), || (), || {
+                        if !written[b].load(Ordering::Acquire) {
+                            writes.fetch_add(1, Ordering::Relaxed);
+                            written[b].store(true, Ordering::Release);
+                            for entry in &tables[b] {
+                                entry.store(frame, Ordering::Relaxed);
+                                std::hint::spin_loop();
+                            }
+                        }
+                        if tables[b].iter().any(|entry| entry.load(Ordering::Relaxed) != frame) {
+                            torn.fetch_add(1, Ordering::Relaxed);
+                        }
+                    });
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            for worker in 0..4 {
+                let run = &run;
+                scope.spawn(move || run(worker));
+            }
+        });
+        assert_eq!(torn.load(Ordering::Relaxed), 0);
+        assert_eq!(writes.load(Ordering::Relaxed), FRAMES * blocks.len());
+    }
+
+    #[test]
+    fn a_setter_that_panics_takes_its_flag_down() {
+        let gate = GlobalTableGate::new();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gate.bind(9, || false, || (), || panic!("setter"))));
+        assert!(result.is_err());
+        assert!(!gate.blocks[9].writing.load(Ordering::Relaxed));
+        GLOBAL_TABLE_INSIDE.set(0);
     }
 }
 

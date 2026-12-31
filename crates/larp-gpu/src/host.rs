@@ -10497,7 +10497,7 @@ fn landable(line: &[Option<(usize, u64)>], completed: [u64; 2]) -> Option<usize>
 /// 64 KiB piece; the compare hashes the whole piece for each and stores
 /// the hash, so the second of them may find it stored already and not
 /// flag it.
-fn flagged_pieces(flags: &[(usize, u32, bool)]) -> std::collections::HashSet<(usize, u32)> {
+fn flagged_pieces(flags: &[(usize, u32, bool)]) -> FastSet<(usize, u32)> {
     flags.iter().filter(|f| f.2).map(|f| (f.0, f.1)).collect()
 }
 
@@ -12334,10 +12334,22 @@ fn touches_other(
             .any(|&(owner, a, b)| owner != copy && a < to && b > from)
 }
 
+/// Sorts `ranges`, whose first `sorted` are likely in order already, as what is in the air is when
+/// a submission adds its own. The stable sort merges such a stretch as it is. Equal entries are
+/// the same in every byte, so both sorts give the same list.
+fn sort_after<T: Ord>(ranges: &mut [T], sorted: usize) {
+    if sorted < ranges.len() && sorted > ranges.len() / 2 {
+        ranges.sort();
+    } else {
+        ranges.sort_unstable();
+    }
+}
+
 /// `ranges` with `more`, in order, joined where they overlap or touch.
 fn join_ranges(ranges: &mut Vec<(usize, usize)>, more: impl IntoIterator<Item = (usize, usize)>) {
+    let sorted = ranges.len();
     ranges.extend(more.into_iter().filter(|r| r.0 < r.1));
-    ranges.sort_unstable();
+    sort_after(ranges, sorted);
     ranges.dedup_by(|next, prev| {
         if next.0 > prev.1 {
             return false;
@@ -12352,8 +12364,9 @@ fn join_copy_ranges(
     ranges: &mut Vec<(usize, usize, usize)>,
     more: impl IntoIterator<Item = (usize, usize, usize)>,
 ) {
+    let sorted = ranges.len();
     ranges.extend(more.into_iter().filter(|r| r.1 < r.2));
-    ranges.sort_unstable();
+    sort_after(ranges, sorted);
     let mut kept = 0;
     for i in 0..ranges.len() {
         let (owner, from, to) = ranges[i];
@@ -16257,7 +16270,7 @@ impl Host {
             // plans have run, and their dwords are given to no other plan
             // before these are done with (`card_done`).
             let differs = unsafe { std::slice::from_raw_parts(differs as *const u32, dwords) };
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = FastSet::default();
             for plan in plans {
                 let flags: Vec<(usize, u32, bool)> = plan
                     .ranges
@@ -16476,7 +16489,7 @@ impl Host {
                     return false;
                 }
                 // Pieces (copy, number) the compare flagged, with their ticket.
-                let mut tickets: std::collections::HashMap<(usize, u32), u32> = std::collections::HashMap::new();
+                let mut tickets: FastMap<(usize, u32), u32> = FastMap::default();
                 let mut flags: Vec<(usize, u32, bool)> = Vec::new();
                 for r in &plan.ranges {
                     let copy = Arc::as_ptr(&r.shadow) as usize;
@@ -16499,7 +16512,7 @@ impl Host {
                     }
                 }
                 let fetched = flagged_pieces(&flags);
-                let mut seen = std::collections::HashSet::new();
+                let mut seen = FastSet::default();
                 for r in &plan.ranges {
                     let copy = Arc::as_ptr(&r.shadow) as usize;
                     for p in 0..r.span.pieces {
@@ -16598,13 +16611,8 @@ impl Host {
                 for flight in &flights {
                     for (shadow, ranges) in &flight.back {
                         match back.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
-                            Some((_, all)) => {
-                                for range in ranges {
-                                    if !all.contains(range) {
-                                        all.push(*range);
-                                    }
-                                }
-                            }
+                            // (One named twice is joined in `relay_hand_back`.)
+                            Some((_, all)) => all.extend_from_slice(ranges),
                             None => back.push((shadow.clone(), ranges.clone())),
                         }
                     }
@@ -16724,7 +16732,7 @@ impl Host {
         &self,
         plan: &CardPlan,
         submitted: &mut [u64; 2],
-        seen: &mut std::collections::HashSet<(usize, usize, usize)>,
+        seen: &mut FastSet<(usize, usize, usize)>,
     ) {
         let _zone = larp_tracy::zone!("card copies back");
         if plan.ranges.is_empty() {
@@ -18443,7 +18451,7 @@ impl Host {
         // For copies in the card's memory the compare has run there: the
         // pieces that differ are fetched and merged.
         if let Some(card) = &card {
-            self.card_back(card, &mut submitted, &mut std::collections::HashSet::new());
+            self.card_back(card, &mut submitted, &mut FastSet::default());
         }
         hand_back(&back);
         if let Some(card) = card {
@@ -26831,6 +26839,48 @@ mod target_views_and_card_before_tests {
 mod lazy_touch_and_submit_tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    /// Joined ranges do not depend on the sort, on what was in order before, or on repeats.
+    #[test]
+    fn joined_ranges_are_the_same_whatever_was_sorted_before() {
+        let mut state = 0x9E37_79B9u32;
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as usize % below
+        };
+        for (first, more) in [(0, 40), (3, 40), (40, 3), (300, 30), (30, 300), (200, 200)] {
+            for _ in 0..50 {
+                let mut some = |n: usize| -> Vec<(usize, usize, usize)> {
+                    (0..n).map(|_| { let at = next(6000); (next(3), at, at + next(12)) }).collect()
+                };
+                let (old, new) = (some(first), some(more));
+                let mut covered = [vec![false; 6100], vec![false; 6100], vec![false; 6100]];
+                for &(owner, from, to) in old.iter().chain(&new) {
+                    covered[owner][from..to].fill(true);
+                }
+                let mut by_copy = Vec::new();
+                join_copy_ranges(&mut by_copy, old.iter().copied());
+                join_copy_ranges(&mut by_copy, new.iter().chain(&new).copied());
+                let mut told = [vec![false; 6100], vec![false; 6100], vec![false; 6100]];
+                for &(owner, from, to) in &by_copy {
+                    told[owner][from..to].fill(true);
+                }
+                assert!(told == covered);
+                assert!(by_copy.windows(2).all(|w| (w[0].0, w[0].2) < (w[1].0, w[1].1)));
+                for owner in 0..3 {
+                    let of = |all: &[(usize, usize, usize)]| -> Vec<(usize, usize)> {
+                        all.iter().filter(|r| r.0 == owner).map(|r| (r.1, r.2)).collect()
+                    };
+                    let mut joined = Vec::new();
+                    join_ranges(&mut joined, of(&old));
+                    join_ranges(&mut joined, of(&new));
+                    assert_eq!(joined, of(&by_copy));
+                }
+            }
+        }
+    }
 
     #[test]
     fn completed_leases_detach_once_and_leave_in_flight_entries() {

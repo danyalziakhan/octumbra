@@ -281,6 +281,8 @@ mod tests {
     fn record_path_matches_the_lane_path() {
         let tables = [1, 2].map(encode::tables);
         let mut rng = encode::Rng(0x2ec0);
+        // What an earlier chunk left in the buffer must not show.
+        let mut left = vec![0xa5; 1 << 18];
         for (t, mode) in tables.iter().flat_map(|t| Mode::ALL.map(|mode| (t, mode))) {
             let mut taken = 0;
             for (seed, blocks) in [(1, 1), (2, 17), (3, 256), (4, 1000), (5, 4096)] {
@@ -299,7 +301,7 @@ mod tests {
                     let lanes = decode_chunk_lanes(mode, input, blocks, t);
                     let mut out = vec![0; blocks * mode.block_bytes()];
                     let Some((dictionary_refs, consumed, cycles)) =
-                        decode_records(mode, input, &mut out, t, &mut Vec::new())
+                        decode_records(mode, input, &mut out, t, &mut left)
                     else {
                         assert!(out.iter().all(|&b| b == 0), "{mode:?}: a refusal wrote");
                         continue;

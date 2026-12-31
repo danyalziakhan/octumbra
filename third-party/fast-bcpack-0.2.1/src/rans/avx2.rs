@@ -93,6 +93,14 @@ impl Segments {
         }
     }
 
+    /// Where symbol 0 would start if segment `b` went down to it with its own
+    /// frequency. No model's segment begins before that: its lower symbols are
+    /// at least as wide.
+    fn origin(&self, b: usize) -> u16 {
+        let origin = self.start[b].checked_sub((1 << b >> 1) * self.freq[b]);
+        origin.expect("frequencies fall from segment to segment") as u16
+    }
+
     /// Segment starts 1-9 for the vector search: `start - 1` with the top bit
     /// flipped for signed compares (0x7fff for a segment the model lacks).
     fn starts(&self) -> [u16; SEGMENTS - 1] {
@@ -110,22 +118,28 @@ fn segments(eab: u8, q: u8) -> &'static Segments {
 }
 
 #[repr(C, align(32))]
-#[derive(Clone, Copy, Default)]
-struct V32([u32; 16]);
-
-#[repr(C, align(32))]
 #[derive(Clone, Copy)]
 struct V16([u16; 16]);
 
-/// Per 8-bit mask, how many of its bits lie below each bit.
-const PREFIX: [[u8; 8]; 256] = {
-    let mut t = [[0u8; 8]; 256];
+const NONE: V16 = V16([0; 16]);
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+struct V8([u16; 8]);
+
+/// Per 8-bit mask, for each of its bits how many lie below it, as a shuffle
+/// index that gives a byte zero-extended (`0x8000 | rank`); 0xffff, which
+/// gives zero and is above every limit, for a bit it lacks.
+static RANKS: [V8; 256] = {
+    let mut t = [V8([0xffff; 8]); 256];
     let mut m = 0;
     while m < 256 {
         let (mut j, mut below) = (0, 0);
         while j < 8 {
-            t[m][j] = below;
-            below += (m >> j & 1) as u8;
+            if m >> j & 1 == 1 {
+                t[m].0[j] = 0x8000 | below;
+                below += 1;
+            }
             j += 1;
         }
         m += 1;
@@ -133,83 +147,71 @@ const PREFIX: [[u8; 8]; 256] = {
     t
 };
 
-/// A 16-bit mask as one all-ones or all-zero u16 a lane.
+/// What a rank of [`RANKS`] has to be below for `k` bytes to feed.
+static LIMITS: [V8; FEED_WINDOW + 1] = {
+    let mut t = [V8([0; 8]); FEED_WINDOW + 1];
+    let mut k = 0;
+    while k <= FEED_WINDOW {
+        t[k] = V8([0x8000 | k as u16; 8]);
+        k += 1;
+    }
+    t
+};
+
+/// The lanes of a vector of all-ones or all-zero u16: 0-7 in the low byte,
+/// 8-15 in the third.
 #[inline]
 #[target_feature(enable = "avx2")]
-fn expand16(m: u32) -> __m256i {
-    let bits = _mm256_setr_epi16(
-        1,
-        2,
-        4,
-        8,
-        16,
-        32,
-        64,
-        128,
-        256,
-        512,
-        1024,
-        2048,
-        4096,
-        8192,
-        16384,
-        i16::MIN,
-    );
-    _mm256_cmpeq_epi16(_mm256_and_si256(_mm256_set1_epi16(m as i16), bits), bits)
+fn mask8x2(v: __m256i) -> u32 {
+    _mm256_movemask_epi8(_mm256_packs_epi16(v, _mm256_setzero_si256())) as u32
 }
 
-/// The lanes of two vectors of all-ones or all-zero u16, as two 16-bit masks.
+/// The same lanes as a 16-bit mask.
 #[inline]
 #[target_feature(enable = "avx2")]
-fn movemask16(a: __m256i, b: __m256i) -> (u32, u32) {
-    let m = _mm256_movemask_epi8(_mm256_packs_epi16(a, b)) as u32;
-    (m & 0xff | m >> 8 & 0xff00, m >> 8 & 0xff | m >> 16 & 0xff00)
+fn mask16(v: __m256i) -> u32 {
+    let m = mask8x2(v);
+    m & 0xff | m >> 8
 }
 
-/// Lanes `8h..8h + 8` of a 16-bit mask as all-ones or all-zero u32.
-#[inline]
-#[target_feature(enable = "avx2")]
-fn expand(m: u32, h: usize) -> __m256i {
-    let bits = if h == 0 {
-        _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128)
-    } else {
-        _mm256_setr_epi32(256, 512, 1024, 2048, 4096, 8192, 16384, 32768)
-    };
-    _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_set1_epi32(m as i32), bits), bits)
-}
-
+/// The lanes' state in memory. The masks are all-ones or all-zero u16.
 struct Lanes {
-    x: V32,
-    ib: V32,
-    in_rem: V32,
-    out_rem: V32,
+    /// The rANS state in two halves.
+    xh: V16,
+    xl: V16,
+    /// The byte the feeder gave, for a lane in HDR* or PROC that does not need one.
+    ib: V16,
+    /// Bytes left in the fragment, unless `wide` holds more than a u16 can.
+    in_rem: V16,
+    wide: [u32; MAX_LANES],
     /// The symbol a full lane holds for its slot.
-    out: V32,
-    nbytes: V32,
+    out: V16,
+    needs: V16,
+    full: V16,
+    slots: V16,
+    pending: V16,
+    in_proc: V16,
+    /// The lanes in PROC (not `wide`) or DRAIN, which can step in a vector.
+    running: V16,
     /// Per segment 1-9, [`Segments::starts`] of each lane's model.
     starts: [V16; SEGMENTS - 1],
-    /// The same starts, negated, for the distance from them.
-    minus: [V16; SEGMENTS - 1],
-    /// Per segment, each lane's symbol frequency and [`Segments::magic`].
+    /// Per segment, each lane's symbol frequency, [`Segments::magic`] and
+    /// [`Segments::origin`]: segment 0's, then each one's XOR with the one below.
     freqs: [V16; SEGMENTS],
     magic: [V16; SEGMENTS],
+    origin: [V16; SEGMENTS],
     seg: [&'static Segments; MAX_LANES],
+    nbytes: [u32; MAX_LANES],
     state: [u8; MAX_LANES],
     ab: [u8; MAX_LANES],
     eab: [u8; MAX_LANES],
     q: [u8; MAX_LANES],
     nfrags: [u32; MAX_LANES],
     final_state: [u32; MAX_LANES],
-    hdr3: u32,
-    flush: u32,
-    go: u32,
-    done: u32,
-    ib_full: u32,
-    needs: u32,
-    full: u32,
-    in_proc: u32,
-    in_drain: u32,
-    pending: u32,
+    hdr3: [bool; MAX_LANES],
+    flush: [bool; MAX_LANES],
+    go: [bool; MAX_LANES],
+    done: [bool; MAX_LANES],
     state_sum: u32,
     target: u32,
     lanes: usize,
@@ -220,33 +222,34 @@ impl Lanes {
     fn new(alphabet_bits: &[u8], target: u32) -> Lanes {
         let n = alphabet_bits.len();
         let mut s = Lanes {
-            x: V32::default(),
-            ib: V32::default(),
-            in_rem: V32::default(),
-            out_rem: V32::default(),
-            out: V32::default(),
-            nbytes: V32::default(),
+            xh: NONE,
+            xl: NONE,
+            ib: NONE,
+            in_rem: NONE,
+            wide: [0; MAX_LANES],
+            out: NONE,
+            needs: NONE,
+            full: NONE,
+            slots: NONE,
+            pending: V16(std::array::from_fn(|j| if j < n { !0 } else { 0 })),
+            in_proc: NONE,
+            running: NONE,
             starts: [V16([0x7fff; 16]); SEGMENTS - 1],
-            minus: [V16([0; 16]); SEGMENTS - 1],
-            freqs: [V16([0; 16]); SEGMENTS],
-            magic: [V16([0; 16]); SEGMENTS],
+            freqs: [NONE; SEGMENTS],
+            magic: [NONE; SEGMENTS],
+            origin: [NONE; SEGMENTS],
             seg: [segments(0, 0); MAX_LANES],
+            nbytes: [0; MAX_LANES],
             state: [IDLE; MAX_LANES],
             ab: [0; MAX_LANES],
             eab: [0; MAX_LANES],
             q: [0; MAX_LANES],
             nfrags: [0; MAX_LANES],
             final_state: [0; MAX_LANES],
-            hdr3: 0,
-            flush: 0,
-            go: (1 << n) - 1,
-            done: 0,
-            ib_full: 0,
-            needs: 0,
-            full: 0,
-            in_proc: 0,
-            in_drain: 0,
-            pending: (1 << n) - 1,
+            hdr3: [false; MAX_LANES],
+            flush: [false; MAX_LANES],
+            go: [true; MAX_LANES],
+            done: [false; MAX_LANES],
             state_sum: 0,
             target,
             lanes: n,
@@ -261,174 +264,174 @@ impl Lanes {
         self.seg[j] = s;
         for (k, v) in s.starts().into_iter().enumerate() {
             self.starts[k].0[j] = v;
-            self.minus[k].0[j] = (s.start[k + 1] as u16).wrapping_neg();
         }
         for b in 0..SEGMENTS {
             let step = |v: u16, below: u16| if b == 0 { v } else { v ^ below };
             let k = b.saturating_sub(1);
             self.freqs[b].0[j] = step(s.freq[b] as u16, s.freq[k] as u16);
             self.magic[b].0[j] = step(s.magic(b), s.magic(k));
+            self.origin[b].0[j] = step(s.origin(b), s.origin(k));
         }
     }
 
-    fn need_byte(&self, j: usize) -> bool {
-        self.ib_full >> j & 1 == 0
-            && match self.state[j] {
-                HDR0 | HDR1 | HDR2 => true,
-                PROC => self.in_rem.0[j] > 0,
-                _ => false,
-            }
+    fn x(&self, j: usize) -> u32 {
+        u32::from(self.xh.0[j]) << 16 | u32::from(self.xl.0[j])
     }
 
-    /// Phase 1 of lane `j`, as the scalar decoder runs it; `None` on an error.
-    fn step_one(&mut self, j: usize) -> Option<()> {
-        let bit = 1u32 << j;
+    fn set_x(&mut self, j: usize, x: u32) {
+        self.xh.0[j] = (x >> 16) as u16;
+        self.xl.0[j] = x as u16;
+    }
+
+    fn left(&self, j: usize) -> u32 {
+        match self.wide[j] {
+            0 => self.in_rem.0[j].into(),
+            wide => wide,
+        }
+    }
+
+    fn set_left(&mut self, j: usize, left: u32) {
+        self.wide[j] = if left > 0xffff { left } else { 0 };
+        self.in_rem.0[j] = left as u16;
+    }
+
+    /// The masks that follow from lane `j`'s state.
+    fn set_running(&mut self, j: usize) {
+        let running = match self.state[j] {
+            PROC => self.wide[j] == 0,
+            state => state == DRAIN,
+        };
+        self.running.0[j] = 0u16.wrapping_sub(running.into());
+        self.in_proc.0[j] = 0u16.wrapping_sub((self.state[j] == PROC).into());
+    }
+
+    /// Phase 1 of lane `j`, with `out_rem` symbols left to decode, as the
+    /// scalar decoder runs it; `None` on an error.
+    fn step_one(&mut self, j: usize, mut out_rem: u32) -> Option<()> {
         let old = self.state[j];
         match old {
             PROC | DRAIN => {
-                let p1 = self.x.0[j];
+                let p1 = self.x(j);
                 // An unstalled PROCESSING lane always has a buffered byte.
                 let take = old == PROC && p1 < L;
-                let x = if take { p1 << 8 | self.ib.0[j] } else { p1 };
+                let x = if take { p1 << 8 | u32::from(self.ib.0[j]) } else { p1 };
                 if take {
-                    self.ib_full &= !bit;
-                    self.in_rem.0[j] -= 1;
+                    self.set_left(j, self.left(j) - 1);
                 }
-                self.x.0[j] = x;
-                if x > L && self.out_rem.0[j] != 0 {
+                self.set_x(j, x);
+                if x > L && out_rem != 0 {
                     if x as u16 == 0 && !self.allow_slot0 {
                         return None;
                     }
                     let (sym, f, cf) = self.seg[j].entry(x as u16);
-                    self.out.0[j] = sym;
-                    self.out_rem.0[j] -= 1;
-                    self.x.0[j] = f
-                        .wrapping_mul(x >> 16)
-                        .wrapping_add(x & 0xffff)
-                        .wrapping_sub(cf);
-                    self.full |= bit;
+                    self.out.0[j] = sym as u16;
+                    out_rem -= 1;
+                    let next = f.wrapping_mul(x >> 16).wrapping_add(x & 0xffff).wrapping_sub(cf);
+                    self.set_x(j, next);
+                    self.full.0[j] = !0;
                 }
-                if old == PROC && self.in_rem.0[j] != 0 {
-                    self.needs |= u32::from(take) << j;
+                if old == PROC && self.left(j) != 0 {
+                    if take {
+                        self.needs.0[j] = !0;
+                        self.set_running(j);
+                    }
                     return Some(());
                 }
                 if old == DRAIN && x > L {
                     return Some(());
                 }
-                if old == DRAIN && self.flush & bit != 0 && !is_legal_end_state(x) {
+                if old == DRAIN && self.flush[j] && !is_legal_end_state(x) {
                     return None;
                 }
-                self.in_proc &= !bit;
-                self.in_drain &= !bit;
-                if self.out_rem.0[j] == 0 {
-                    self.done |= bit;
+                if out_rem == 0 {
+                    self.done[j] = true;
                     self.state[j] = IDLE;
-                    self.final_state[j] = self.x.0[j];
+                    self.final_state[j] = self.x(j);
                 } else if old == PROC && x != L {
                     self.state[j] = DRAIN;
-                    self.in_drain |= bit;
                 } else {
                     self.state[j] = HDR0;
-                    if self.flush & bit != 0 {
-                        self.x.0[j] = 0;
+                    if self.flush[j] {
+                        self.set_x(j, 0);
                     }
                 }
             }
             IDLE => {
-                if self.go & bit != 0 {
-                    self.go &= !bit;
+                if self.go[j] {
+                    self.go[j] = false;
                     self.state[j] = HDR0;
-                    self.out_rem.0[j] = self.target;
-                    self.x.0[j] = 0;
+                    self.set_x(j, 0);
                 }
             }
+            _ if self.needs.0[j] != 0 => {}
             HDR0 => {
-                if self.ib_full & bit != 0 {
-                    let b = self.ib.0[j] as u8;
-                    self.ib_full &= !bit;
-                    self.in_rem.0[j] = 0;
-                    self.state[j] = HDR1;
-                    self.q[j] = b & 15;
-                    self.hdr3 = self.hdr3 & !bit | u32::from(b >> 5 & 1) << j;
-                    self.flush = self.flush & !bit | u32::from(b >> 4 & 1) << j;
-                    let e = (i32::from(self.ab[j]) - i32::from(b >> 6)) & 15;
-                    self.nfrags[j] += 1;
-                    if e > 8 {
-                        return None;
-                    }
-                    self.eab[j] = e as u8;
+                let b = self.ib.0[j] as u8;
+                self.set_left(j, 0);
+                self.state[j] = HDR1;
+                self.q[j] = b & 15;
+                self.hdr3[j] = b & 0x20 != 0;
+                self.flush[j] = b & 0x10 != 0;
+                let e = (i32::from(self.ab[j]) - i32::from(b >> 6)) & 15;
+                self.nfrags[j] += 1;
+                if e > 8 {
+                    return None;
                 }
+                self.eab[j] = e as u8;
             }
             HDR1 => {
-                if self.ib_full & bit != 0 {
-                    self.ib_full &= !bit;
-                    self.set_model(j, self.eab[j], self.q[j]);
-                    let b = self.ib.0[j];
-                    if self.hdr3 & bit != 0 {
-                        self.in_rem.0[j] = b;
-                        self.state[j] = HDR2;
-                    } else {
-                        self.in_rem.0[j] = b + 1;
-                        self.state[j] = PROC;
-                        self.in_proc |= bit;
-                    }
+                self.set_model(j, self.eab[j], self.q[j]);
+                let b = u32::from(self.ib.0[j]);
+                if self.hdr3[j] {
+                    self.set_left(j, b);
+                    self.state[j] = HDR2;
+                } else {
+                    self.set_left(j, b + 1);
+                    self.state[j] = PROC;
                 }
             }
             _ => {
-                if self.ib_full & bit != 0 {
-                    self.ib_full &= !bit;
-                    self.in_rem.0[j] = (self.ib.0[j] << 8 | self.in_rem.0[j] & 0xff) + 257;
-                    self.state[j] = PROC;
-                    self.in_proc |= bit;
-                }
+                self.set_left(j, (u32::from(self.ib.0[j]) << 8 | self.left(j) & 0xff) + 257);
+                self.state[j] = PROC;
             }
         }
+        self.set_running(j);
         self.state_sum = self.state_sum - u32::from(old) + u32::from(self.state[j]);
-        if self.done & bit != 0 && self.full & bit == 0 {
-            self.pending &= !bit;
+        if self.done[j] && self.full.0[j] == 0 {
+            self.pending.0[j] = 0;
         }
-        self.needs |= u32::from(self.need_byte(j)) << j;
+        // Every way here has used up the byte the lane held.
+        if matches!(self.state[j], HDR0 | HDR1 | HDR2 | PROC) {
+            self.needs.0[j] = !0;
+        }
         Some(())
     }
 
-    /// [`Lanes::step_one`] for each lane in `lanes`, with `out_rem` rebuilt
-    /// first: a running lane has decoded `row` symbols, one more if its slot
-    /// holds one, and one more if it is full.
+    /// [`Lanes::step_one`] for each lane in `lanes`: a lane has decoded `row`
+    /// symbols, one more if its slot holds one, and one more if it is full.
     #[cold]
     #[inline(never)]
-    fn step_lanes(&mut self, mut lanes: u32, row: u32, slots: u32) -> Option<()> {
-        for j in 0..self.lanes {
-            self.out_rem.0[j] = self
-                .target
-                .wrapping_sub(row + (slots >> j & 1) + (self.full >> j & 1));
-        }
+    fn step_lanes(&mut self, mut lanes: u32, row: u32) -> Option<()> {
         while lanes != 0 {
             let j = lanes.trailing_zeros() as usize;
             lanes &= lanes - 1;
-            self.step_one(j)?;
+            let ahead = u32::from(self.slots.0[j] & 1) + u32::from(self.full.0[j] & 1);
+            self.step_one(j, self.target.wrapping_sub(row + ahead))?;
         }
         Some(())
     }
 }
 
-/// What the feed and the vector step change every clock, in registers, a u16
-/// a lane (the state as two halves); lanes in `wide` have more bytes left in
-/// the fragment than a u16 holds, and step one at a time.
+/// What the feed and the vector step change every clock, in registers; the
+/// other masks change only in [`Lanes::step_lanes`].
 struct Hot {
     xh: __m256i,
     xl: __m256i,
     ib: __m256i,
     in_rem: __m256i,
     out: __m256i,
-    nbytes: [__m256i; 2],
-    wide: u32,
-    ib_full: u32,
-    needs: u32,
-    full: u32,
-    in_proc: u32,
-    in_drain: u32,
-    pending: u32,
-    state_sum: u32,
+    needs: __m256i,
+    full: __m256i,
+    slots: __m256i,
 }
 
 /// # Safety
@@ -436,107 +439,68 @@ struct Hot {
 /// The CPU must have AVX2, as for the other functions below with no
 /// `target_feature`: they are inlined into one that has it.
 #[inline(always)]
-unsafe fn load2(v: &V32) -> [__m256i; 2] {
-    // SAFETY: V32 is 16 aligned u32, two vectors.
-    unsafe {
-        [
-            _mm256_load_si256(v.0.as_ptr().cast()),
-            _mm256_load_si256(v.0.as_ptr().add(8).cast()),
-        ]
-    }
-}
-
-#[inline(always)]
-unsafe fn store2(v: &mut V32, a: [__m256i; 2]) {
-    // SAFETY: as for `load2`.
-    unsafe {
-        _mm256_store_si256(v.0.as_mut_ptr().cast(), a[0]);
-        _mm256_store_si256(v.0.as_mut_ptr().add(8).cast(), a[1]);
-    }
-}
-
-#[inline(always)]
 unsafe fn load16(v: &V16) -> __m256i {
     // SAFETY: V16 is 16 aligned u16, one vector.
     unsafe { _mm256_load_si256(v.0.as_ptr().cast()) }
 }
 
+#[inline(always)]
+unsafe fn load8x2(low: &V8, high: &V8) -> __m256i {
+    // SAFETY: V8 is 8 aligned u16, half a vector.
+    unsafe {
+        _mm256_inserti128_si256::<1>(
+            _mm256_castsi128_si256(_mm_load_si128(low.0.as_ptr().cast())),
+            _mm_load_si128(high.0.as_ptr().cast()),
+        )
+    }
+}
+
 impl Hot {
     #[inline(always)]
     unsafe fn load(s: &Lanes) -> Hot {
-        let mut v = [V16([0; 16]); 5];
-        let mut wide = 0;
-        for j in 0..MAX_LANES {
-            v[0].0[j] = (s.x.0[j] >> 16) as u16;
-            v[1].0[j] = s.x.0[j] as u16;
-            v[2].0[j] = s.ib.0[j] as u16;
-            v[3].0[j] = s.in_rem.0[j].min(0xffff) as u16;
-            v[4].0[j] = s.out.0[j] as u16;
-            wide |= u32::from(s.in_rem.0[j] > 0xffff) << j;
-        }
         // SAFETY: as for `load16`.
         unsafe {
             Hot {
-                xh: load16(&v[0]),
-                xl: load16(&v[1]),
-                ib: load16(&v[2]),
-                in_rem: load16(&v[3]),
-                out: load16(&v[4]),
-                nbytes: load2(&s.nbytes),
-                wide,
-                ib_full: s.ib_full,
-                needs: s.needs,
-                full: s.full,
-                in_proc: s.in_proc,
-                in_drain: s.in_drain,
-                pending: s.pending,
-                state_sum: s.state_sum,
+                xh: load16(&s.xh),
+                xl: load16(&s.xl),
+                ib: load16(&s.ib),
+                in_rem: load16(&s.in_rem),
+                out: load16(&s.out),
+                needs: load16(&s.needs),
+                full: load16(&s.full),
+                slots: load16(&s.slots),
             }
         }
     }
 
     #[inline(always)]
     unsafe fn store(&self, s: &mut Lanes) {
-        let mut v = [V16([0; 16]); 5];
-        // SAFETY: as for `load16`.
-        unsafe {
-            for (v, a) in v
-                .iter_mut()
-                .zip([self.xh, self.xl, self.ib, self.in_rem, self.out])
-            {
-                _mm256_store_si256(v.0.as_mut_ptr().cast(), a);
-            }
-            store2(&mut s.nbytes, self.nbytes);
+        for (to, v) in [
+            (&mut s.xh, self.xh),
+            (&mut s.xl, self.xl),
+            (&mut s.ib, self.ib),
+            (&mut s.in_rem, self.in_rem),
+            (&mut s.out, self.out),
+            (&mut s.needs, self.needs),
+            (&mut s.full, self.full),
+            (&mut s.slots, self.slots),
+        ] {
+            // SAFETY: as for `load16`.
+            unsafe { _mm256_store_si256(to.0.as_mut_ptr().cast(), v) };
         }
-        for j in 0..MAX_LANES {
-            s.x.0[j] = u32::from(v[0].0[j]) << 16 | u32::from(v[1].0[j]);
-            s.ib.0[j] = v[2].0[j].into();
-            if self.wide >> j & 1 == 0 {
-                s.in_rem.0[j] = v[3].0[j].into();
-            }
-            s.out.0[j] = v[4].0[j].into();
-        }
-        s.ib_full = self.ib_full;
-        s.needs = self.needs;
-        s.full = self.full;
-        s.in_proc = self.in_proc;
-        s.in_drain = self.in_drain;
-        s.pending = self.pending;
-        s.state_sum = self.state_sum;
     }
 
-    /// Phase 1 of every lane in `run` at once, all of them in PROC or DRAIN
+    /// Phase 1 of every lane in `act` at once, all of them in PROC or DRAIN
     /// with symbols left to decode, except the lanes that would end their
     /// fragment or decode slot 0: those are left as they were, and returned.
     /// `NINE` if a lane may have a ninth segment (an alphabet of 512).
     #[inline(always)]
-    unsafe fn step_vector<const NINE: bool>(&mut self, s: &Lanes, run: u32) -> u32 {
+    unsafe fn step_vector<const NINE: bool>(&mut self, s: &Lanes, act: __m256i) -> __m256i {
         // SAFETY: the caller has AVX2; the tables are V16.
         unsafe {
             let zero = _mm256_setzero_si256();
             let one = _mm256_set1_epi16(1);
-            let act = expand16(run);
-            let proc_ = expand16(self.in_proc);
+            let proc_ = load16(&s.in_proc);
             let (xh, xl) = (self.xh, self.xl);
             let low = _mm256_cmpeq_epi16(_mm256_srli_epi16::<8>(xh), zero);
             let mut take = _mm256_and_si256(_mm256_and_si256(act, proc_), low);
@@ -554,68 +518,63 @@ impl Hot {
                 zero,
             );
             let mut dec = _mm256_andnot_si256(le, act);
-            let proc_end = _mm256_and_si256(proc_, _mm256_cmpeq_epi16(in_rem, zero));
+            let proc_end = _mm256_and_si256(
+                _mm256_and_si256(act, proc_),
+                _mm256_cmpeq_epi16(in_rem, zero),
+            );
             let drain_end = _mm256_and_si256(_mm256_andnot_si256(proc_, act), le);
             let slot0 = _mm256_and_si256(dec, _mm256_cmpeq_epi16(xl1, zero));
             let bad = _mm256_or_si256(_mm256_or_si256(proc_end, drain_end), slot0);
-            let mut bad_lanes = 0;
             if _mm256_testz_si256(bad, bad) == 0 {
                 take = _mm256_andnot_si256(bad, take);
                 dec = _mm256_andnot_si256(bad, dec);
                 xh1 = _mm256_blendv_epi8(xh, rh, take);
                 xl1 = _mm256_blendv_epi8(xl, rl, take);
                 in_rem = _mm256_add_epi16(self.in_rem, take);
-                bad_lanes = movemask16(bad, bad).0;
             }
 
             // The segment starts ascend, so the masks of the starts at or below
             // the slot are a run from the first: each value is the XOR of its
-            // steps up to there, and the offset the least distance (the starts
-            // above the slot wrap round to a longer one). Balanced sums: a
-            // chain of blends would be the longest path of the clock.
+            // steps up to there. Balanced sums: a chain of blends would be the
+            // longest path of the clock.
             let slotx = _mm256_xor_si256(xl1, _mm256_set1_epi16(i16::MIN));
-            let mut d = [_mm256_sub_epi16(xl1, one); SEGMENTS];
-            let mut fs = [load16(&s.freqs[0]); SEGMENTS];
-            let mut ms = [load16(&s.magic[0]); SEGMENTS];
+            // (No closures: they lack this function's features, so without them
+            // set for the whole build each intrinsic would be a call.)
+            let used = if NINE { SEGMENTS } else { SEGMENTS - 1 };
             let mut below = [zero; SEGMENTS];
-            for k in 0..if NINE { SEGMENTS - 1 } else { SEGMENTS - 2 } {
-                let start = load16(&s.starts[k]);
-                let b = _mm256_cmpgt_epi16(slotx, start);
-                d[k + 1] = _mm256_add_epi16(xl1, load16(&s.minus[k]));
-                fs[k + 1] = _mm256_and_si256(b, load16(&s.freqs[k + 1]));
-                ms[k + 1] = _mm256_and_si256(b, load16(&s.magic[k + 1]));
-                below[k + 1] = b;
+            for k in 1..used {
+                below[k] = _mm256_cmpgt_epi16(slotx, load16(&s.starts[k - 1]));
             }
-            macro_rules! sum {
-                ($v:ident, $op:ident) => {{
-                    let a = $op($op($v[1], $v[2]), $op($v[3], $v[4]));
-                    let b = $op($op($v[5], $v[6]), $op($v[7], $v[8]));
-                    let a = $op($op(a, b), $v[0]);
+            macro_rules! xor {
+                ($a:expr, $b:expr) => {
+                    _mm256_xor_si256($a, $b)
+                };
+            }
+            macro_rules! of {
+                ($t:expr) => {{
+                    let mut v = [load16(&$t[0]); SEGMENTS];
+                    for k in 1..used {
+                        v[k] = _mm256_and_si256(below[k], load16(&$t[k]));
+                    }
+                    let low = xor!(xor!(v[1], v[2]), xor!(v[3], v[4]));
+                    let high = xor!(xor!(v[5], v[6]), xor!(v[7], v[8]));
+                    let all = xor!(xor!(low, high), v[0]);
                     if NINE {
-                        $op(a, $v[9])
+                        xor!(all, v[9])
                     } else {
-                        a
+                        all
                     }
                 }};
             }
-            let off = sum!(d, _mm256_min_epu16);
-            let f = sum!(fs, _mm256_xor_si256);
-            let m = sum!(ms, _mm256_xor_si256);
-            let seg = _mm256_sub_epi16(zero, sum!(below, _mm256_add_epi16));
+            let (f, m) = (of!(s.freqs), of!(s.magic));
+            // From its origin, where symbol 0 would start, a segment's
+            // distance over its frequency is the symbol.
+            let off = _mm256_sub_epi16(xl1, of!(s.origin));
             let q = _mm256_mulhi_epu16(off, m);
             let r = _mm256_sub_epi16(off, _mm256_mullo_epi16(q, f));
             let short = _mm256_cmpeq_epi16(_mm256_max_epu16(r, f), r);
-            let q = _mm256_sub_epi16(q, short);
+            let sym = _mm256_sub_epi16(q, short);
             let r = _mm256_sub_epi16(r, _mm256_and_si256(f, short));
-            let bases = _mm256_setr_epi8(
-                0, 1, 2, 4, 8, 16, 32, 64, -128, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 4, 8, 16, 32, 64,
-                -128, 0, 0, 0, 0, 0, 0, 0,
-            );
-            let mut sym = _mm256_add_epi16(_mm256_shuffle_epi8(bases, seg), q);
-            if NINE {
-                let nine = _mm256_cmpeq_epi16(seg, _mm256_set1_epi16(9));
-                sym = _mm256_add_epi16(sym, _mm256_and_si256(nine, _mm256_set1_epi16(256)));
-            }
             let nxl = _mm256_add_epi16(_mm256_mullo_epi16(xh1, f), r);
             let no_carry = _mm256_cmpeq_epi16(_mm256_max_epu16(nxl, r), nxl);
             let nxh = _mm256_add_epi16(_mm256_mulhi_epu16(xh1, f), _mm256_add_epi16(no_carry, one));
@@ -623,11 +582,9 @@ impl Hot {
             self.xh = _mm256_blendv_epi8(xh1, nxh, dec);
             self.xl = _mm256_blendv_epi8(xl1, nxl, dec);
             self.in_rem = in_rem;
-            let (took, decoded) = movemask16(take, dec);
-            self.ib_full &= !took;
-            self.needs |= took;
-            self.full |= decoded;
-            bad_lanes
+            self.needs = _mm256_or_si256(self.needs, take);
+            self.full = _mm256_or_si256(self.full, dec);
+            bad
         }
     }
 }
@@ -713,7 +670,7 @@ pub unsafe fn decode(data: &[u8], alphabet_bits: &[u8], target: usize) -> Option
     let (consumed, cycles) = run::<LANES>(&mut s, data, &mut symbols, &mut [])?;
     let stats = (0..n)
         .map(|j| LaneStats {
-            bytes: s.nbytes.0[j],
+            bytes: s.nbytes[j],
             fragments: s.nfrags[j],
             final_state: s.final_state[j],
         })
@@ -752,29 +709,6 @@ pub unsafe fn decode_records(
     }
 }
 
-/// Per 8-bit mask, its lowest `k` set bits, for each `k` up to 8.
-const KEEP: [[u8; 9]; 256] = {
-    let mut t = [[0u8; 9]; 256];
-    let mut m = 0;
-    while m < 256 {
-        let (mut j, mut k, mut kept) = (0, 1, 0u8);
-        while j < 8 {
-            if m >> j & 1 == 1 {
-                kept |= 1 << j;
-                t[m][k] = kept;
-                k += 1;
-            }
-            j += 1;
-        }
-        while k < 9 {
-            t[m][k] = kept;
-            k += 1;
-        }
-        m += 1;
-    }
-    t
-};
-
 /// The clocks of [`decode`], the released rows going to `symbols` (`LANES`)
 /// or to records of one or two symbols a lane.
 #[target_feature(enable = "avx2,bmi1,popcnt,lzcnt")]
@@ -802,94 +736,99 @@ fn run<const OUT: u8>(
                 .saturating_add(len as u64),
         )
         .saturating_add(1000);
-    let (mut pos, mut slots, mut cycle, mut last_change, mut row) =
-        (0usize, 0u32, 0u64, 0u64, 0usize);
-    let mut cur = _mm256_setzero_si256();
-    let mut rows = [_mm256_setzero_si256(); 8];
-    let mut first = _mm_setzero_si128();
-    // SAFETY: this function has the features `Hot` needs.
-    let mut h = unsafe { Hot::load(s) };
+    let (mut pos, mut cycle, mut last_change, mut row) = (0usize, 0u64, 0u64, 0usize);
+    let zero = _mm256_setzero_si256();
+    let mut cur = zero;
+    let mut rows = [zero; 8];
+    let mut pair = [_mm_setzero_si128(); 2];
+    let mut live = true;
+    // SAFETY: this function has the features `Hot` and `load16` need.
+    let (mut h, mut pending, mut running) =
+        unsafe { (Hot::load(s), load16(&s.pending), load16(&s.running)) };
     loop {
         if cycle >= max_cycles {
             return None;
         }
         // Phase 0: the low lanes win the feeder; unserved requests and
-        // occupied slots hold a lane for the clock.
-        let pos_before = pos;
-        let blocked = h.full & slots;
-        let requests = h.needs & !blocked;
-        let avail = (len - pos).min(FEED_WINDOW);
-        let (req_low, req_high) = ((requests & 0xff) as usize, (requests >> 8 & 0xff) as usize);
+        // occupied slots hold a lane for the clock. Only which lanes ask
+        // leaves the vectors, to look up each one's rank among them.
+        let blocked = _mm256_and_si256(h.full, h.slots);
+        let requests = _mm256_andnot_si256(blocked, h.needs);
+        let asked = mask8x2(requests);
+        let (req_low, req_high) = ((asked & 0xff) as usize, (asked >> 16 & 0xff) as usize);
         let below_high = req_low.count_ones() as usize;
-        let low = KEEP[req_low][avail];
-        let high = KEEP[req_high][avail.saturating_sub(below_high)];
-        let fed = u32::from(low) | u32::from(high) << 8;
-        if fed != 0 {
-            let bytes = match data.get(pos..pos + 8) {
-                Some(b) => u64::from_le_bytes(b.try_into().unwrap()),
-                None => {
-                    let mut tail = [0u8; 8];
-                    tail[..len - pos].copy_from_slice(&data[pos..]);
-                    u64::from_le_bytes(tail)
-                }
-            };
-            // A fed lane takes the byte at its rank among the requests, which
-            // `fed` keeps the lowest of; the high byte of each u16 index is
-            // 0x80, which reads zero.
-            let index = _mm256_or_si256(
-                _mm256_cvtepu8_epi16(_mm_set_epi64x(
-                    u64::from_le_bytes(PREFIX[req_high])
-                        .wrapping_add(0x0101_0101_0101_0101 * below_high as u64)
-                        as i64,
-                    u64::from_le_bytes(PREFIX[req_low]) as i64,
-                )),
-                _mm256_set1_epi16(i16::MIN),
-            );
-            let new = _mm256_shuffle_epi8(_mm256_set1_epi64x(bytes as i64), index);
-            h.ib = _mm256_blendv_epi8(h.ib, new, expand16(fed));
-            if OUT == LANES {
-                for (k, nbytes) in h.nbytes.iter_mut().enumerate() {
-                    *nbytes = _mm256_sub_epi32(*nbytes, expand(fed, k));
-                }
+        let avail = (len - pos).min(FEED_WINDOW);
+        let count = (below_high + req_high.count_ones() as usize).min(avail);
+        let mut tail = [0u8; 2 * FEED_WINDOW];
+        let from = if len - pos >= tail.len() {
+            &data[pos..]
+        } else {
+            tail[..len - pos].copy_from_slice(&data[pos..]);
+            &tail[..]
+        };
+        // SAFETY: `below_high` is at most 8, and `from` holds 16 bytes or more.
+        let (ranks, limits, bytes) = unsafe {
+            (
+                load8x2(&RANKS[req_low], &RANKS[req_high]),
+                load8x2(&LIMITS[avail], &LIMITS[avail.saturating_sub(below_high)]),
+                _mm256_inserti128_si256::<1>(
+                    _mm256_castsi128_si256(_mm_loadl_epi64(from.as_ptr().cast())),
+                    _mm_loadl_epi64(from.as_ptr().add(below_high).cast()),
+                ),
+            )
+        };
+        let fed = _mm256_cmpgt_epi16(limits, ranks);
+        // A lane that asks and is not fed gets a byte that nothing reads.
+        h.ib = _mm256_or_si256(
+            _mm256_andnot_si256(requests, h.ib),
+            _mm256_shuffle_epi8(bytes, ranks),
+        );
+        pos += count;
+        if OUT == LANES && count != 0 {
+            let mut lanes = mask16(fed);
+            while lanes != 0 {
+                s.nbytes[lanes.trailing_zeros() as usize] += 1;
+                lanes &= lanes - 1;
             }
-            h.ib_full |= fed;
-            pos += fed.count_ones() as usize;
         }
-        let stalled = blocked | (requests & !fed);
-        let pushes = h.full & !stalled;
-        if pushes != 0 {
-            slots |= pushes;
-            cur = _mm256_blendv_epi8(cur, h.out, expand16(pushes));
-        }
-        h.needs &= stalled;
-        h.full &= stalled;
+        let stalled = _mm256_or_si256(blocked, _mm256_andnot_si256(fed, requests));
+        let pushes = _mm256_andnot_si256(stalled, h.full);
+        h.slots = _mm256_or_si256(h.slots, pushes);
+        cur = _mm256_blendv_epi8(cur, h.out, pushes);
+        h.needs = _mm256_and_si256(h.needs, stalled);
+        h.full = _mm256_and_si256(h.full, stalled);
 
         // Phase 1. A lane whose slot holds its last symbol has none to decode.
-        let state_before = h.state_sum;
-        let run = h.pending & !stalled;
-        let exhausted = match target - row {
-            0 => !0,
-            1 => slots,
-            _ => 0,
+        let mut changed = false;
+        let mut act = _mm256_andnot_si256(stalled, running);
+        if target - row <= 1 {
+            act = if target == row { zero } else { _mm256_andnot_si256(h.slots, act) };
+        }
+        let others = _mm256_andnot_si256(act, _mm256_andnot_si256(stalled, pending));
+        // SAFETY: as above.
+        let bad = unsafe {
+            if OUT == LANES {
+                h.step_vector::<true>(s, act)
+            } else {
+                h.step_vector::<false>(s, act)
+            }
         };
-        let vector = run & (h.in_proc | h.in_drain) & !exhausted & !h.wide;
-        let mut scalar = run & !vector;
-        if vector != 0 {
-            scalar |= unsafe {
-                if OUT == LANES {
-                    h.step_vector::<true>(s, vector)
-                } else {
-                    h.step_vector::<false>(s, vector)
-                }
-            };
-        }
-        if scalar != 0 {
+        let scalar = _mm256_or_si256(others, bad);
+        if _mm256_testz_si256(scalar, scalar) == 0 {
+            let before = s.state_sum;
+            // SAFETY: as above.
             unsafe { h.store(s) };
-            s.step_lanes(scalar, row as u32, slots)?;
-            h = unsafe { Hot::load(s) };
+            s.step_lanes(mask16(scalar), row as u32)?;
+            // SAFETY: as above.
+            (h, pending, running) =
+                unsafe { (Hot::load(s), load16(&s.pending), load16(&s.running)) };
+            changed = s.state_sum != before;
+            if _mm256_testz_si256(pending, pending) != 0 {
+                live = false;
+            }
         }
-        if slots & h.pending == h.pending {
-            if slots != 0 {
+        if _mm256_testc_si256(h.slots, pending) != 0 {
+            if _mm256_testz_si256(h.slots, h.slots) == 0 {
                 if row == target {
                     return None;
                 }
@@ -906,30 +845,28 @@ fn run<const OUT: u8>(
                     unsafe {
                         if OUT == RECORDS1 {
                             _mm_storeu_si128(records.as_mut_ptr().add(row * stride).cast(), bytes);
-                        } else if row & 1 == 0 {
-                            first = bytes;
                         } else {
+                            pair[row & 1] = bytes;
                             let at = records.as_mut_ptr().add(row / 2 * stride);
-                            _mm_storeu_si128(at.cast(), _mm_unpacklo_epi8(first, bytes));
-                            _mm_storeu_si128(at.add(16).cast(), _mm_unpackhi_epi8(first, bytes));
+                            _mm_storeu_si128(at.cast(), _mm_unpacklo_epi8(pair[0], pair[1]));
+                            _mm_storeu_si128(at.add(16).cast(), _mm_unpackhi_epi8(pair[0], pair[1]));
                         }
                     }
                 }
                 row += 1;
             }
-            slots = 0;
+            h.slots = zero;
         }
         cycle += 1;
-        if h.pending == 0 {
+        if !live {
             break;
         }
-        if cycle == 1 || pos != pos_before || pushes != 0 || h.state_sum != state_before {
+        if count != 0 || cycle == 1 || changed || _mm256_testz_si256(pushes, pushes) == 0 {
             last_change = cycle;
         } else if cycle - last_change > 64 {
             return None;
         }
     }
-    unsafe { h.store(s) };
     if row != target || s.final_state[..n].iter().any(|&x| !is_legal_end_state(x)) {
         return None;
     }
@@ -982,21 +919,21 @@ mod tests {
                     let mut s = Lanes::new(&[8; 16], 2);
                     for j in 0..16 {
                         s.set_model(j, eab, q);
-                        s.x.0[j] = 0x0123_0000 | (first - 16 + j as u32);
+                        s.set_x(j, 0x0123_0000 | (first - 16 + j as u32));
                     }
-                    s.in_drain = 0xffff;
                     // SAFETY: `available` said yes.
                     unsafe {
                         let mut h = Hot::load(&s);
-                        assert_eq!(h.step_vector::<true>(&s, 0xffff), u32::from(first == 16));
+                        let bad = h.step_vector::<true>(&s, _mm256_set1_epi16(-1));
+                        assert_eq!(mask16(bad), u32::from(first == 16));
                         h.store(&mut s);
                     }
                     for j in usize::from(first == 16)..16 {
                         let slot = first - 16 + j as u32;
                         let (sym, f, cf) = table.entry(slot as u16);
-                        assert_eq!(s.out.0[j], u32::from(sym), "model {eab}/{q}, slot {slot}");
+                        assert_eq!(s.out.0[j], sym, "model {eab}/{q}, slot {slot}");
                         assert_eq!(
-                            s.x.0[j],
+                            s.x(j),
                             f * 0x0123 + slot - cf,
                             "model {eab}/{q}, slot {slot}"
                         );

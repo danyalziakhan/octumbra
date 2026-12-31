@@ -1271,9 +1271,14 @@ pub(crate) fn decode_records(
         return None;
     }
     let len = blocks.checked_mul(n * per)?.checked_add(RECORD_SLACK)?;
-    records.clear();
-    records.try_reserve_exact(len).ok()?;
-    records.resize(len, 0);
+    // What an earlier chunk left stays: a decode that succeeds writes every
+    // record, and one that fails is not read.
+    if records.len() < len {
+        records.clear();
+        records.try_reserve_exact(len).ok()?;
+        records.resize(len, 0);
+    }
+    let records = &mut records[..len];
     #[cfg(target_arch = "x86_64")]
     let decoded = if avx2::available() {
         // SAFETY: the CPU has the features `avx2::decode_records` is built for.

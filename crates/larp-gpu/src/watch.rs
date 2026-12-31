@@ -3112,7 +3112,8 @@ fn install_gap() {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         // (The thread that makes a change touches none of its bytes.)
-        if CHANGING.get() != 0 {
+        // (Nor does one that stores in place wait here: the change would wait for it.)
+        if CHANGING.get() != 0 || crate::safecopy::storing() {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         use std::sync::atomic::Ordering::Relaxed;
@@ -3480,6 +3481,10 @@ fn install() {
             || r.NumberParameters < 2
             || r.ExceptionInformation[0] != WRITE
         {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        // A store of the layer's own, under the guards' lock: this handler would wait for that lock.
+        if crate::safecopy::storing() {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         let at = r.ExceptionInformation[1];
@@ -3902,6 +3907,252 @@ mod watch_tests {
                 });
                 CloseHandle(self.mapping);
             }
+        }
+    }
+
+    /// What the card wrote goes into title memory in place. It must be what the kernel's write
+    /// gives, also beside a page that cannot be written, with the guards' handler first in line.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn runs_stored_in_place_match_the_kernels_and_a_fault_under_the_lock_ends() {
+        use crate::safecopy::STORES;
+        use windows_sys::Win32::System::Memory::{PAGE_NOACCESS, PAGE_READONLY, VirtualProtect};
+        if crate::descriptor::stage::run_isolated(
+            "watch::watch_tests::runs_stored_in_place_match_the_kernels_and_a_fault_under_the_lock_ends",
+        ) {
+            return;
+        }
+        const HOST_PAGE: usize = 4096;
+        let view = MappedView::new(4);
+        let bytes: Vec<u8> = (0..view.len).map(|i| (i * 37 ^ (i >> 9)) as u8 | 1).collect();
+        // SAFETY: the view's own bytes.
+        let shown = || unsafe { std::slice::from_raw_parts(view.base as *const u8, view.len) }.to_vec();
+        // Runs of every short length, whole pages, and one across blocks.
+        let mut runs = Vec::new();
+        let mut at = 5;
+        for n in (1..300).chain([4096, 9000, 70_000]) {
+            runs.push((at, n));
+            at += n + 1 + n % 7;
+        }
+        let mut expected = vec![0u8; view.len];
+        for &(a, n) in &runs {
+            expected[a..a + n].copy_from_slice(&bytes[a..a + n]);
+        }
+        let total: usize = runs.iter().map(|r| r.1).sum();
+        // SAFETY: the view's own bytes.
+        let clear = || unsafe { std::ptr::write_bytes(view.base as *mut u8, 0, view.len) };
+        let store = |failed: &mut Vec<(usize, usize)>| {
+            STORES.set([0; 2]);
+            crate::shadow::store_runs(view.base, &bytes, &runs, failed)
+        };
+
+        // The runtime told of no view: the kernel, as before.
+        let mut failed = Vec::new();
+        assert_eq!(store(&mut failed), total);
+        assert_eq!((STORES.get(), failed.len()), ([0, 0], 0));
+        assert!(shown() == expected);
+
+        crate::titleviews::title_memory_view(view.base, view.len, 1, 0);
+        clear();
+        assert_eq!(store(&mut failed), total);
+        assert_eq!((STORES.get(), failed.len()), ([runs.len(), 0], 0));
+        assert!(shown() == expected);
+
+        // While the mapping changes: the kernel again, and nothing is waited for.
+        clear();
+        let changing = title_memory_remapping(view.base, BLOCK);
+        assert_eq!(store(&mut failed), total);
+        assert_eq!((STORES.get(), failed.len()), ([0, 0], 0));
+        drop(changing);
+        assert!(shown() == expected);
+
+        // Pages the guards know nothing of, with their handler asked before the copy's own. It would
+        // wait for the lock this thread holds, so the store runs on a thread that may be given up on.
+        assert!(crate::safecopy::copy_known(bytes.as_ptr(), [0u8; 64].as_mut_ptr(), 64));
+        install();
+        install_gap();
+        let page = view.base + 20 * HOST_PAGE;
+        for protection in [PAGE_NOACCESS, PAGE_READONLY] {
+            clear();
+            let mut old = 0;
+            // SAFETY: a page of the view.
+            assert_ne!(unsafe { VirtualProtect(page as *const _, HOST_PAGE, protection, &mut old) }, 0);
+            let (done, ended) = std::sync::mpsc::channel();
+            let (base, given, from) = (view.base, runs.clone(), bytes.clone());
+            let thread = std::thread::spawn(move || {
+                let mut failed = Vec::new();
+                let stored = crate::shadow::store_runs(base, &from, &given, &mut failed);
+                done.send((stored, failed, STORES.get())).unwrap();
+            });
+            let (stored, failed, stores) = ended.recv_timeout(std::time::Duration::from_secs(10)).expect("the store waits for its own lock");
+            thread.join().unwrap();
+            assert!(stores[1] > 0, "no store met the page: {stores:?} {stored} of {total}, failed {failed:?}");
+            // SAFETY: as above.
+            assert_ne!(unsafe { VirtualProtect(page as *const _, HOST_PAGE, PAGE_READWRITE, &mut old) }, 0);
+            // What the kernel alone does with the same page.
+            let after = shown();
+            clear();
+            // SAFETY: as above.
+            assert_ne!(unsafe { VirtualProtect(page as *const _, HOST_PAGE, protection, &mut old) }, 0);
+            let mut left = Vec::new();
+            for &(a, n) in &runs {
+                if !crate::host::write_mapped((view.base + a) as *mut u8, bytes[a..a + n].as_ptr(), n) {
+                    left.push((a, n));
+                }
+            }
+            // SAFETY: as above.
+            assert_ne!(unsafe { VirtualProtect(page as *const _, HOST_PAGE, PAGE_READWRITE, &mut old) }, 0);
+            assert_eq!(failed, left);
+            assert_eq!(stored, total - left.iter().map(|r| r.1).sum::<usize>());
+            assert!(after == shown());
+        }
+    }
+
+    /// A view in the graphics heap is stored to without asking the system what it is, which takes
+    /// longer the larger the view; one page that cannot be written costs one fault, not one a run.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_shown_view_is_not_asked_about_and_a_bad_page_faults_once() {
+        use crate::safecopy::{PRIVATE_QUERIES, STORES};
+        use windows_sys::Win32::System::Memory::{PAGE_READONLY, VirtualProtect};
+        if crate::descriptor::stage::run_isolated(
+            "watch::watch_tests::a_shown_view_is_not_asked_about_and_a_bad_page_faults_once",
+        ) {
+            return;
+        }
+        let view = MappedView::new(2);
+        crate::regions::reserved(view.base, view.len, 0x2040_2000, 0x27, 4, false);
+        assert!(crate::regions::in_graphics_heap(view.base, view.base + view.len));
+        let bytes = vec![7u8; view.len];
+        let runs: Vec<_> = (0..100).map(|i| (i * 16, 5)).collect();
+        let store = |failed: &mut Vec<(usize, usize)>| {
+            STORES.set([0; 2]);
+            PRIVATE_QUERIES.set(0);
+            crate::shadow::store_runs(view.base, &bytes, &runs, failed)
+        };
+        let mut failed = Vec::new();
+        // Mapped, but the runtime told of no view: asked, and left to the kernel.
+        assert_eq!(store(&mut failed), 500);
+        assert_eq!((STORES.get(), PRIVATE_QUERIES.get()), ([0, 0], 1));
+        crate::titleviews::title_memory_view(view.base, view.len, 1, 0);
+        assert_eq!(store(&mut failed), 500);
+        assert_eq!((STORES.get(), PRIVATE_QUERIES.get(), failed.len()), ([100, 0], 0, 0));
+        let mut old = 0;
+        // SAFETY: a page of the view.
+        assert_ne!(unsafe { VirtualProtect(view.base as *const _, 4096, PAGE_READONLY, &mut old) }, 0);
+        store(&mut failed);
+        assert_eq!(STORES.get(), [0, 1]);
+        // SAFETY: as above.
+        assert_ne!(unsafe { VirtualProtect(view.base as *const _, 4096, PAGE_READWRITE, &mut old) }, 0);
+    }
+
+    /// Stores and the title's own writes with guards going up, then with changes of the mapping,
+    /// all over the same blocks: every thread goes on, and no byte is lost. (Not guards and changes
+    /// at once: a change is a page protection here, which a guard's own would undo.)
+    #[test]
+    fn stores_guards_title_writes_and_remaps_at_once_end_and_lose_nothing() {
+        if crate::descriptor::stage::run_isolated("watch::watch_tests::stores_guards_title_writes_and_remaps_at_once_end_and_lose_nothing") {
+            return;
+        }
+        use std::sync::atomic::AtomicUsize;
+        use windows_sys::Win32::System::Memory::{PAGE_NOACCESS, VirtualProtect};
+        let view = MappedView::new(4);
+        crate::titleviews::title_memory_view(view.base, view.len, 1, 0);
+        install();
+        install_gap();
+        let base = view.base;
+        for remapping in [false, true] {
+            let stop = AtomicBool::new(false);
+            let (lost, stores, faults, remaps, failures) =
+                (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+            std::thread::scope(|s| {
+                // Two of the layer's stores, each to bytes of its own, over all blocks.
+                for me in 0..2usize {
+                    let (stop, lost, stores, faults, failures) = (&stop, &lost, &stores, &faults, &failures);
+                    s.spawn(move || {
+                        let runs: Vec<_> = (0..4 * BLOCK / 64).map(|i| (i * 64 + me * 16, 13)).collect();
+                        let mut v = 0u8;
+                        while !stop.load(Ordering::Relaxed) {
+                            v = v.wrapping_add(1);
+                            let bytes = vec![v; 4 * BLOCK];
+                            let mut failed = Vec::new();
+                            crate::shadow::store_runs(base, &bytes, &runs, &mut failed);
+                            failures.fetch_add(failed.len(), Ordering::Relaxed);
+                            // The title's own reads wait out a change (on_gap).
+                            for &(a, n) in &runs {
+                                if failed.contains(&(a, n)) {
+                                    continue;
+                                }
+                                for k in 0..n {
+                                    // SAFETY: the view's own bytes; a change of the mapping is waited for.
+                                    if unsafe { ((base + a + k) as *const u8).read_volatile() } != v {
+                                        lost.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                        }
+                        let [a, b] = crate::safecopy::STORES.get();
+                        stores.fetch_add(a, Ordering::Relaxed);
+                        faults.fetch_add(b, Ordering::Relaxed);
+                    });
+                }
+                // The title writes its own bytes beside them, faulting on guards and gaps.
+                {
+                    let (stop, lost) = (&stop, &lost);
+                    s.spawn(move || {
+                        let mut v = 0u8;
+                        while !stop.load(Ordering::Relaxed) {
+                            v = v.wrapping_add(1);
+                            for i in (0..4 * BLOCK / 64).step_by(97) {
+                                let p = (base + i * 64 + 40) as *mut u8;
+                                // SAFETY: as above, and nobody else writes this byte.
+                                unsafe { p.write_volatile(v) };
+                                // SAFETY: as above.
+                                if unsafe { p.read_volatile() } != v {
+                                    lost.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    });
+                }
+                // A refresh makes the blocks read-only again and again.
+                if !remapping {
+                    let stop = &stop;
+                    s.spawn(move || {
+                        while !stop.load(Ordering::Relaxed) {
+                            let _ = writes_guarded_marked(base, base + 4 * BLOCK, None);
+                        }
+                    });
+                }
+                // The runtime's change of mapping: gone for a moment, told as the runtime tells it.
+                if remapping {
+                    let (stop, remaps) = (&stop, &remaps);
+                    s.spawn(move || {
+                        while !stop.load(Ordering::Relaxed) {
+                            let b = base + (remaps.fetch_add(1, Ordering::Relaxed) % 4) * BLOCK;
+                            let changing = title_memory_remapping(b, BLOCK);
+                            title_memory_view_again(b, BLOCK);
+                            let mut old = 0;
+                            // SAFETY: a block of the view, whose readers and stores the change waited for.
+                            unsafe { VirtualProtect(b as *const _, BLOCK, PAGE_NOACCESS, &mut old) };
+                            std::thread::yield_now();
+                            // SAFETY: as above.
+                            unsafe { VirtualProtect(b as *const _, BLOCK, PAGE_READWRITE, &mut old) };
+                            title_memory_remapped(b, BLOCK);
+                            crate::titleviews::title_memory_view(base, 4 * BLOCK, 1, 0);
+                            drop(changing);
+                            std::thread::sleep(std::time::Duration::from_micros(300));
+                        }
+                    });
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                stop.store(true, Ordering::Relaxed);
+            });
+            let n = |a: &AtomicUsize| a.load(Ordering::Relaxed);
+            // (A store may fail while its block is gone, and is told so in `failed`.)
+            let seen = (n(&lost), n(&stores), n(&faults), n(&remaps), n(&failures));
+            println!("lost, stores in place, faults, remaps, runs told as failed: {seen:?}");
+            assert!(seen.0 == 0 && seen.1 > 0 && (seen.3 > 0) == remapping, "{seen:?}");
         }
     }
 

@@ -1863,6 +1863,16 @@ impl<T> WorkQueue<T> {
         state.jobs.pop_front().map(|(job, _)| job)
     }
 
+    /// Moves the first queued job that `pick` takes to the front. None is added, so no worker need wake.
+    fn promote(&self, pick: impl Fn(&T) -> bool) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = state.jobs.iter().position(|(job, _)| pick(job))
+            && let Some(job) = state.jobs.remove(i)
+        {
+            state.jobs.push_front(job);
+        }
+    }
+
     fn close(&self) {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
         self.ready.notify_all();
@@ -1913,6 +1923,21 @@ mod work_queue_tests {
     use super::*;
     use std::sync::Barrier;
     use std::time::Duration;
+
+    #[test]
+    fn a_promoted_job_runs_next_and_only_once() {
+        let q = WorkQueue::new(8);
+        for job in 1..=5 {
+            assert!(q.try_push(job).is_ok());
+        }
+        q.promote(|&job| job == 4);
+        q.promote(|&job| job == 9);
+        q.promote(|&job| job == 4);
+        q.close();
+        assert_eq!(std::iter::from_fn(|| q.pop()).collect::<Vec<_>>(), [4, 1, 2, 3, 5]);
+        q.promote(|_| true);
+        assert!(q.pop().is_none());
+    }
 
     #[test]
     fn pool_sizing_caps_small_and_large_hosts() {
@@ -3739,8 +3764,18 @@ pub(crate) fn needed(hosted: &Arc<Hosted>) {
     let Some(job) = job else { return };
     let mut jobs = NEEDED.lock().unwrap_or_else(|e| e.into_inner());
     if !job.landing.needed.swap(true, Relaxed) {
-        jobs.push(job);
+        jobs.push(job.clone());
         NEEDED_ANY.store(true, Release);
+        drop(jobs);
+        // Ahead of the textures nobody shows yet, so that the submission finds it done.
+        hurry(&job.landing);
+    }
+}
+
+/// Has the workers take the queued job of `landing` next.
+fn hurry(landing: &Arc<Landing>) {
+    if let Some(Some(workers)) = DETILE_WORKERS.get() {
+        workers.queue.promote(|queued| Arc::ptr_eq(&queued.landing, landing));
     }
 }
 
@@ -3784,11 +3819,12 @@ fn land_jobs(mut jobs: Vec<Arc<LoadedJob>>, deadline: Instant) {
     }
 }
 
+static DETILE_WORKERS: OnceLock<Option<Workers<Arc<LoadedJob>>>> = OnceLock::new();
+
 fn send_loaded_detile(job: Arc<LoadedJob>) -> Result<(), Arc<LoadedJob>> {
     // Bound small jobs as well as snapshot bytes (STAGED). A full queue
     // returns the original snapshot and Landing for immediate inline work.
-    static WORKERS: OnceLock<Option<Workers<Arc<LoadedJob>>>> = OnceLock::new();
-    let workers = WORKERS.get_or_init(|| {
+    let workers = DETILE_WORKERS.get_or_init(|| {
         Workers::start("larp-detile", EARLY_MOST as usize, |job: Arc<LoadedJob>| job.run())
     });
     match workers {
@@ -4248,6 +4284,8 @@ fn read_level(handle: u64, level: u32, detail: bool) -> Result<CpuImage, String>
             Got::Card(hosted, plan) => break (hosted, plan),
             Got::Wait(landing) => {
                 let began = std::time::Instant::now();
+                // Its job may still be queued, and what others need goes ahead of it.
+                hurry(&landing);
                 landing.wait();
                 add(LANDING_US, began.elapsed().as_micros() as u64);
             }
@@ -5058,6 +5096,48 @@ mod loaded_tests {
         }
         assert!(inline_loaded_detile(Some("inline")));
         assert!(inline_loaded_detile(Some(" InLiNe ")));
+    }
+
+    /// What is needed, or waited for, goes ahead of what is only queued.
+    #[test]
+    fn needed_and_waited_for_jobs_go_first_in_the_workers_queue() {
+        if crate::descriptor::stage::run_isolated("mips::loaded_tests::needed_and_waited_for_jobs_go_first_in_the_workers_queue") {
+            return;
+        }
+        let _guard = SERIAL.lock().unwrap();
+        let queue = Arc::new(WorkQueue::new(8));
+        assert!(DETILE_WORKERS.set(Some(Workers { queue: queue.clone() })).is_ok());
+        let all: Vec<_> = (0..4).map(|_| pending(upload)).collect();
+        for (job, _) in &all {
+            assert!(send_loaded_detile(job.clone()).is_ok());
+        }
+        needed(&all[2].1);
+        needed(&all[3].1);
+        needed(&all[2].1);
+        hurry(&all[1].0.landing);
+        let order: Vec<_> = (0..4)
+            .map(|_| {
+                let job = queue.pop().unwrap();
+                all.iter().position(|a| Arc::ptr_eq(&a.0, &job)).unwrap()
+            })
+            .collect();
+        assert_eq!(order, [1, 3, 2, 0]);
+        land_needed();
+        for (job, _) in &all {
+            job.run();
+        }
+        // Needed before it is queued: not promoted.
+        let (a, _) = pending(upload);
+        let (b, hb) = pending(upload);
+        assert!(send_loaded_detile(a.clone()).is_ok());
+        needed(&hb);
+        assert!(send_loaded_detile(b.clone()).is_ok());
+        assert!(Arc::ptr_eq(&queue.pop().unwrap(), &a));
+        for job in [&a, &b] {
+            job.run();
+        }
+        land_needed();
+        take();
     }
 
     #[test]

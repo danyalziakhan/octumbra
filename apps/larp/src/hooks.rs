@@ -1472,8 +1472,8 @@ static GLOBAL_TABLE_WRITTEN: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 
 #[repr(align(64))]
 struct BlockGate {
     lock: std::sync::RwLock<()>,
-    /// Set while a setter of this stripe is in its function. It is up before the title can set a block's
-    /// byte, and down once the table is whole.
+    /// Set while a setter of this stripe is in its function. The title sets a block's byte last (0x4d5a79, 0x102a31),
+    /// but the table counts as whole only once this is down.
     writing: AtomicBool,
 }
 
@@ -1686,8 +1686,8 @@ mod global_table_tests {
         assert_eq!(probes.load(Ordering::Relaxed), 3);
     }
 
-    /// The title sets a block's byte before it fills the table. A bind that sees the byte alone would record a table
-    /// that is half old. Blocks 1 and 65 share a stripe.
+    /// The worst order: the byte is set before the table is filled. A bind that sees the byte alone would record a
+    /// table that is half old. Blocks 1 and 65 share a stripe.
     #[test]
     fn a_bind_without_the_lock_never_meets_a_table_being_written() {
         const FRAMES: usize = 1500;

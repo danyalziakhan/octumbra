@@ -540,6 +540,8 @@ thread_local! {
     /// Runs of the graphics heap this thread found private, committed and
     /// read-write ([`private_graphics_heap`]), the newest first.
     static PRIVATE_RUNS: std::cell::Cell<[(usize, usize); 4]> = const { std::cell::Cell::new([(0, 0); 4]) };
+    /// Questions left to this thread. One takes 8 us before 2 MB of written pages, 5 ms before 512 MB.
+    static PRIVATE_ASKS: std::cell::Cell<u32> = const { std::cell::Cell::new(64) };
     #[cfg(test)]
     pub(crate) static PRIVATE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -564,6 +566,10 @@ fn private_graphics_heap(mut at: usize, end: usize) -> bool {
             at = to;
             continue;
         }
+        let Some(left) = PRIVATE_ASKS.get().checked_sub(1) else {
+            return false;
+        };
+        PRIVATE_ASKS.set(left);
         let mut info = MEMORY_BASIC_INFORMATION::default();
         #[cfg(test)]
         PRIVATE_QUERIES.set(PRIVATE_QUERIES.get() + 1);

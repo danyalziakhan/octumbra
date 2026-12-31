@@ -100,7 +100,8 @@ pub fn start_at(
 }
 
 /// VODKA: writes the patches [`start_at`] asked for into the title mapped at
-/// `base`, all of them or none. Without any this does nothing.
+/// `base`. If a pattern of the main ones is missing, none is written. If only one of the interface is, the main
+/// ones still are. Without any this does nothing.
 ///
 /// Upstream's DLL has a thread that looks for the image and patches it when
 /// it appears. Here the host maps the image itself, and then rewrites places

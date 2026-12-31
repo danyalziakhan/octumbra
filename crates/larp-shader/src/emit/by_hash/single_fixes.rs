@@ -37,6 +37,14 @@ const ROAD_NORMALS: [u64; 41] = [
     0xf6f8_ce9d_dc56_4d30,
 ];
 
+/// The G-buffer programs that cut fur layers: on bodies and on the ground, each plain and with
+/// alpha clip, and the same four for mirrors. `Module::cheaper_fur` leaves out work whose result
+/// is not used. The output is the same.
+const LAYERED_FUR: [u64; 8] = [
+    0x7e29_8c40_5883_1916, 0xa565_0efa_ef27_41c6, 0x8606_d59b_97c4_bcde, 0x21f9_7483_e8f5_b579,
+    0xe7d7_6f8e_aa6a_0360, 0xa11a_c2e3_83d7_13c2, 0x9c70_7380_b6da_2a2b, 0xa780_9ab1_1aac_4484,
+];
+
 /// Products of 0 and infinity or NaN. The console's `v_mul_legacy_f32` gives 0, a plain multiply NaN.
 const EXACT_PRODUCTS: [(u64, &[usize]); 7] = [
     // Deferred lighting divides the diffuse color by 1 - reflectance and multiplies it back.
@@ -60,11 +68,12 @@ const NUMBER_TAG: u64 = 0x4f43_4649_5800_0001;
 const LIT_TAG: u64 = 0x4f43_4649_5800_0002;
 #[cfg(test)]
 thread_local! {
-    /// Leaves the road rewrite out, for a test that compares both translations.
-    pub(crate) static PLAIN_ROADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Leaves the road and fur rewrites out, for a test that compares both translations.
+    pub(crate) static PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 const ROAD_TAG: u64 = 0x4f43_4649_5800_0003;
 const EXACT_TAG: u64 = 0x4f43_4649_5800_0004;
+const FUR_TAG: u64 = 0x4f43_4649_5800_0005;
 
 thread_local! {
     static NUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -97,10 +106,18 @@ pub(in crate::emit) fn exact_product(hash: u64, offset: usize) -> bool {
 
 pub(crate) fn road_normals(hash: u64) -> bool {
     #[cfg(test)]
-    if PLAIN_ROADS.get() {
+    if PLAIN.get() {
         return false;
     }
     ROAD_NORMALS.contains(&hash)
+}
+
+pub(crate) fn layered_fur(hash: u64) -> bool {
+    #[cfg(test)]
+    if PLAIN.get() {
+        return false;
+    }
+    LAYERED_FUR.contains(&hash)
 }
 
 pub(super) fn feed(hash: u64, f: &mut Feed) -> bool {
@@ -122,7 +139,11 @@ pub(super) fn feed(hash: u64, f: &mut Feed) -> bool {
         f.u64(EXACT_TAG);
         f.list(at, |f, &at| f.usize(at));
     }
-    number || lit.is_some() || road || exact.is_some()
+    let fur = layered_fur(hash) && !crate::emit::host_is_amd();
+    if fur {
+        f.u64(FUR_TAG);
+    }
+    number || lit.is_some() || road || exact.is_some() || fur
 }
 
 #[cfg(test)]

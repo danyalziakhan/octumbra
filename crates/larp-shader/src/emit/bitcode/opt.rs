@@ -65,6 +65,9 @@ use crate::emit::shader::{
 mod amd_branches;
 mod guarded;
 mod values;
+// rr-raw:begin
+mod single_fixes;
+// rr-raw:end
 use amd_branches::AmdBranches;
 
 /// Dead-code elimination.
@@ -2368,6 +2371,12 @@ impl Module {
         // rr-raw:begin
         if crate::emit::by_hash::single_fixes::road_normals(crate::emit::by_hash::current_hash()) {
             self.road_normal_gradients();
+        }
+        // Measured on NVIDIA only. AMD keeps its own form.
+        if crate::emit::by_hash::single_fixes::layered_fur(crate::emit::by_hash::current_hash())
+            && !crate::emit::host_is_amd()
+        {
+            self.cheaper_fur();
         }
         // rr-raw:end
         placed
@@ -20165,13 +20174,24 @@ mod road_tests {
 mod road_list_tests {
     use crate::emit::{self, by_hash, validator::Validator};
 
-    /// Every named road material in every profile and form, with and without the rewrite. Set
-    /// `LARP_ROAD_CONTAINERS` to a folder of their containers. `LARP_AUDIT_OUT` keeps the translations.
+    /// Every named road material. Set `LARP_ROAD_CONTAINERS` to a folder of their containers.
     #[test]
     #[ignore = "requires the title's road material containers and the DXIL validator"]
     fn every_listed_road_is_rewritten_and_validates() {
-        const PROFILE: &str = "TEST_ROAD_PROFILE";
-        let dir = std::env::var_os("LARP_ROAD_CONTAINERS").expect("LARP_ROAD_CONTAINERS");
+        rewritten("LARP_ROAD_CONTAINERS", by_hash::single_fixes::road_normals, 41, true);
+    }
+
+    /// The programs that cut fur layers. Set `LARP_FUR_CONTAINERS` to a folder of their containers.
+    #[test]
+    #[ignore = "requires the title's fur containers and the DXIL validator"]
+    fn every_listed_fur_is_rewritten_and_validates() {
+        rewritten("LARP_FUR_CONTAINERS", by_hash::single_fixes::layered_fur, 8, false);
+    }
+
+    /// Every profile and form, with and without the rewrite. `LARP_AUDIT_OUT` keeps the translations.
+    fn rewritten(folder: &str, listed: fn(u64) -> bool, count: usize, on_amd: bool) {
+        const PROFILE: &str = "TEST_LIST_PROFILE";
+        let dir = std::env::var_os(folder).expect(folder);
         let Ok(profile) = std::env::var(PROFILE) else {
             // The host selectors are process-wide.
             let children = emit::key::PROFILES.map(|profile| {
@@ -20205,21 +20225,21 @@ mod road_list_tests {
         for file in std::fs::read_dir(dir).unwrap() {
             let bytes = std::fs::read(file.unwrap().path()).unwrap();
             let hash = emit::key::program_id(&bytes);
-            assert!(by_hash::single_fixes::road_normals(hash), "{hash:016x}");
+            assert!(listed(hash), "{hash:016x}");
             for (form, translate) in [
                 ("base", emit::translate as fn(&[u8]) -> Result<emit::HostShader, crate::ShaderError>),
                 ("quad", emit::translate_quad_masked),
             ] {
                 let mut dxil = [false, true].map(|plain| {
-                    by_hash::single_fixes::PLAIN_ROADS.set(plain);
+                    by_hash::single_fixes::PLAIN.set(plain);
                     let made = translate(&bytes);
-                    by_hash::single_fixes::PLAIN_ROADS.set(false);
+                    by_hash::single_fixes::PLAIN.set(false);
                     made.unwrap().dxil
                 });
                 for d in &mut dxil {
                     validator.validate(d).unwrap_or_else(|e| panic!("{profile} {form} {hash:016x}: {e}"));
                 }
-                assert!(dxil[0] != dxil[1], "{profile} {form} {hash:016x}: not rewritten");
+                assert_eq!(dxil[0] != dxil[1], on_amd || !amd, "{profile} {form} {hash:016x}");
                 if let Ok(out) = std::env::var("LARP_AUDIT_OUT") {
                     for (d, kind) in dxil.iter().zip(["new", "old"]) {
                         std::fs::write(format!("{out}/{profile}-{form}-{hash:016x}-{kind}.dxil"), d).unwrap();
@@ -20228,8 +20248,8 @@ mod road_list_tests {
             }
             seen += 1;
         }
-        assert_eq!(seen, 41);
-        println!("{profile}: {seen} programs, 2 forms, rewritten and valid");
+        assert_eq!(seen, count);
+        println!("{profile}: {seen} programs, 2 forms, valid");
     }
 }
 // rr-raw:end

@@ -45,7 +45,7 @@ function fixture(arch = 'ampere') {
 }
 
 test('each console sets every engine tweak to its own level and nothing else, on both vendors', () => {
-  assert.equal(advanced.length, 63)
+  assert.equal(advanced.length, 62)
   for (const arch of ['blackwell', 'rdna3']) {
     const app = fixture(arch)
     app.packages = [{ id: 'streamline', status: 'Verified' }]

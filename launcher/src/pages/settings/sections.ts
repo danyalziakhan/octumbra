@@ -62,7 +62,7 @@ export const engineGroups: Group[] = [
   ['Volumetrics and particles', ['volumetrics_lighting_quality', 'volumetrics_raymarch_resolution_unclamped', 'particle_quality']],
   ['Textures', ['texture_streaming_quality', 'max_tex_upgrades_per_frame', 'manual_mip_bias', 'decal_quality', 'decoration_resolution_shift', 'ped_prop_max_texture_quality', 'tex_lod_scale_global', 'tex_lod_scale_mat_high', 'tex_lod_scale_mat_med', 'tex_lod_scale_mat_low', 'tex_lod_scale_buildings', 'tex_lod_scale_objects', 'tex_lod_scale_hd', 'tex_lod_scale_orphan_hd', 'tex_lod_scale_lod', 'tex_lod_scale_slod1', 'tex_lod_scale_slod2', 'tex_lod_scale_slod3', 'tex_lod_scale_slod4']],
   ['Geometry and distance', ['tessellation', 'deepsurface_quality', 'tree_quality', 'tree_tessellation_enabled', 'imposter_quality', 'lod_scale', 'small_cull_threshold', 'vrs_enabled']],
-  ['Characters and vehicles', ['hair_simulation_quality', 'hair_gpu_memory_budget', 'fur_display_quality', 'vehicle_hd_count', 'vehicle_lod_bias', 'damage_models_enabled']],
+  ['Characters and vehicles', ['hair_simulation_quality', 'hair_gpu_memory_budget', 'vehicle_hd_count', 'vehicle_lod_bias', 'damage_models_enabled']],
 ]
 
 export function settingsSections(): Section[] {

@@ -1,6 +1,6 @@
 //! Shows what engine tweaks change. With `LARP_TWEAK_CHECK=<folder>`, the End key switches each
 //! tweak that differs from the PS5 Pro level to that level and back, one at a time. The levels are
-//! the player's, or those in `LARP_TWEAK_LEVELS`, such as `lighting_quality=high,fur_display_quality=high`.
+//! the player's, or those in `LARP_TWEAK_LEVELS`, such as `lighting_quality=high,decal_quality=low`.
 //! It saves pictures and the frame rate and card memory of each step. Nothing is written to
 //! `settings.ini`. Two pictures at the same level show how much the scene changes by itself.
 
@@ -139,12 +139,12 @@ mod tests {
     #[test]
     fn asked_levels_are_tried_and_the_running_ones_given_back() {
         let mut opts = crate::settings::options(Path::new(""), &super::super::file::File::parse(
-            "lighting_quality = medium\nparticle_quality = medium\nfur_display_quality = low\n",
+            "lighting_quality = medium\nparticle_quality = medium\ndecal_quality = high\n",
         ));
         for o in &mut opts {
             o.env = None;
         }
-        let (steps, _) = steps(&opts, true, "lighting_quality=high, particle_quality=nonsense,fur_display_quality=low");
+        let (steps, _) = steps(&opts, true, "lighting_quality=high, particle_quality=nonsense,decal_quality=high");
         assert_eq!(steps.iter().map(|s| (s.key, s.names)).collect::<Vec<_>>(), [("lighting_quality", ["high", "medium"])]);
         assert_eq!(steps[0].running, steps[0].console);
     }

@@ -699,7 +699,6 @@ options! {
     CHARACTERS("Characters and vehicles") {
         "hair_simulation_quality" => row("Hair movement", "Quality of the hair simulation."),
         "hair_gpu_memory_budget" => row("Hair memory budget", "How much GPU memory the game sets aside for hair."),
-        "fur_display_quality" => row("Fur", "Quality of the fur the game draws."),
         "vehicle_hd_count" => row("High-detail vehicles",
             "How many vehicles can appear in high detail at once.").slider(),
         "vehicle_lod_bias" => row("Vehicle detail bias", "Adjusts the level of detail the game chooses for vehicles."),

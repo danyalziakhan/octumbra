@@ -429,7 +429,6 @@ export const settingCopy: Record<string, SettingCopy> = {
   imposter_quality: { label: 'Distant stand-ins' },
   small_cull_threshold: { label: 'Small object cutoff' },
   hair_simulation_quality: { label: 'Hair movement' },
-  fur_display_quality: { label: 'Fur' },
   global_illumination_quality: { label: 'Global illumination' },
   reflection_quality: { label: 'Reflections' },
   mirror_quality: { label: 'Mirrors' },

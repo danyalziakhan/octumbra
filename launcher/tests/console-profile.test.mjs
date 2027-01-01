@@ -45,7 +45,7 @@ function fixture(arch = 'ampere') {
 }
 
 test('each console sets every engine tweak to its own level and nothing else, on both vendors', () => {
-  assert.equal(advanced.length, 62)
+  assert.equal(advanced.length, 61)
   for (const arch of ['blackwell', 'rdna3']) {
     const app = fixture(arch)
     app.packages = [{ id: 'streamline', status: 'Verified' }]
@@ -134,7 +134,7 @@ test('a changed PS5 Pro is called Custom, resets to PS5 Pro and Undo brings the 
   const app = fixture()
   app.applyConsoleProfile('ps5-pro')
   assert.match(app.graphicsSummary(), /^PS5 Pro, /)
-  const custom = { directional_shadow_quality: 'high', local_shadow_quality: 'high', lighting_quality: 'high', bvh_quality: 'high' }
+  const custom = { directional_shadow_quality: 'high', local_shadow_quality: 'high', lighting_quality: 'low', bvh_quality: 'high' }
   Object.assign(app.values, custom)
   assert.match(app.graphicsSummary(), /^Custom, /)
   assert.equal(app.activeConsoleProfile(), 'ps5-pro')

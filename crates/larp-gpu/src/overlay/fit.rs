@@ -5,9 +5,11 @@ use super::PanelPosition;
 use larp_overlay::{Notice, Point, Size, settings::SIZE};
 
 // F9 and notices share a type scale. Keep the smallest HUD body text
-// at 11 pixels when possible, including at reduced user zoom.
+// at 11 pixels when possible, unless the player asks for a smaller panel.
 const HUD_SCALE: f32 = 0.64;
 const MIN_TEXT_SCALE: f32 = 11.0 / 13.5;
+/// What 100% of the two size settings means.
+const DEFAULT_SIZE: f32 = 0.75;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Fit {
@@ -34,7 +36,7 @@ pub(super) fn settings((width, height): (u32, u32), percent: u32) -> Option<Fit>
     // transform drives glyph rasterization and inverse pointer mapping.
     let base = (width as f32 / 1600.0).min(height as f32 / 900.0);
     let margin = (12.0 * base).round() as u32;
-    let scale = (base * (percent.clamp(75, 115) as f32 / 100.0))
+    let scale = (base * DEFAULT_SIZE * percent.clamp(75, 125) as f32 / 100.0)
         .min((width - 2 * margin) as f32 / SIZE.width)
         .min((height - 2 * margin) as f32 / SIZE.height);
     let x = (width - (SIZE.width * scale).round().max(1.0) as u32) / 2;
@@ -48,7 +50,8 @@ pub(super) fn corner((width, height): (u32, u32), size: Size, percent: u32, posi
     }
     let unit = height as f32 / 720.0;
     let inset = (11.0 * unit).round() as u32;
-    let requested = (HUD_SCALE * unit * percent as f32 / 100.0).max(MIN_TEXT_SCALE);
+    // The floor holds for 100%. A smaller choice goes below it.
+    let requested = (HUD_SCALE * unit * DEFAULT_SIZE).max(MIN_TEXT_SCALE) * percent as f32 / 100.0;
     let scale = requested
         .min(width.checked_sub(2 * inset)? as f32 / size.width)
         .min(height.checked_sub(2 * inset)? as f32 / size.height);
@@ -145,9 +148,9 @@ mod tests {
         });
         let graph = view.size();
         for (output, menu, hud, with_graph, banner) in [
-            ((1920, 1080), (1272, 756), (269, 88), (269, 147), (384, 86)),
-            ((2560, 1440), (1696, 1008), (358, 118), (358, 196), (512, 115)),
-            ((3840, 2160), (2544, 1512), (538, 177), (538, 294), (768, 173)),
+            ((1920, 1080), (954, 567), (228, 75), (228, 125), (384, 86)),
+            ((2560, 1440), (1272, 756), (269, 88), (269, 147), (512, 115)),
+            ((3840, 2160), (1908, 1134), (403, 132), (403, 220), (768, 173)),
         ] {
             let pixels = |size: Size, fit: Fit| {
                 ((size.width * fit.scale).round() as u32, (size.height * fit.scale).round() as u32)
@@ -169,7 +172,7 @@ mod tests {
         for output in [(0, 0), (0, 720), (1280, 0), (1, 16384), (16384, 1)] {
             assert!(corner(output, size, 100, PanelPosition::TopLeft).is_none());
             assert!(notice(output, Room::default(), &view).is_none());
-            for percent in [0, 75, 100, 115, u32::MAX] {
+            for percent in [0, 75, 100, 125, u32::MAX] {
                 if let Some(fit) = settings(output, percent) {
                     assert!(fit.scale.is_finite() && fit.scale > 0.0);
                     assert!(fit.x + (SIZE.width * fit.scale).round().max(1.0) as u32 <= output.0);
@@ -190,10 +193,10 @@ mod tests {
             ((1280, 720), (853, 480)), ((1901, 1067), (1920, 1200)),
             ((3440, 1440), (1700, 700)), ((900, 1500), (900, 1500)),
         ] {
-            for percent in [75, 100, 115] {
+            for percent in [75, 100, 125] {
                 let panel = settings(output, percent).unwrap();
                 let base = (output.0 as f32 / 1600.0).min(output.1 as f32 / 900.0);
-                assert_eq!(panel.scale, base * (percent as f32 / 100.0));
+                assert!((panel.scale - base * 0.75 * percent as f32 / 100.0).abs() < 1e-5);
                 let w = (SIZE.width * panel.scale).round() as u32;
                 let h = (SIZE.height * panel.scale).round() as u32;
                 assert!(w + 2 * panel.x <= output.0 && w + 2 * panel.x + 1 >= output.0);
@@ -206,23 +209,23 @@ mod tests {
                 }
             }
         }
-        assert_eq!(settings((3440, 1440), 100).unwrap().scale, 1.6);
+        assert!((settings((3440, 1440), 100).unwrap().scale - 1.2).abs() < 1e-5);
     }
 
     #[test]
     fn f9_respects_fractional_scale_and_shrinks_on_both_axes() {
         let compact = Size::new(280.0, 119.0);
         let output = (1920, 1080);
-        for percent in [75, 100, 125, 150, 200] {
+        for percent in [75, 100, 125] {
             let fit = corner(output, compact, percent, PanelPosition::TopLeft).unwrap();
             assert_eq!((fit.x, fit.y), (17, 17));
-            let expected = (0.96 * percent as f32 / 100.0).max(11.0 / 13.5);
+            let expected = 11.0 / 13.5 * percent as f32 / 100.0;
             assert!((fit.scale - expected).abs() < 0.001);
         }
-        assert!(corner((1280, 720), compact, 75, PanelPosition::TopLeft).unwrap().scale * 13.5 >= 11.0);
+        assert!(corner((1280, 720), compact, 100, PanelPosition::TopLeft).unwrap().scale * 13.5 >= 10.999);
         let full = Size::new(316.0, 660.0);
         for output in [(1280, 720), (320, 720), (1920, 1080), (3840, 2160)] {
-            let fit = corner(output, full, 200, PanelPosition::TopLeft).unwrap();
+            let fit = corner(output, full, 125, PanelPosition::TopLeft).unwrap();
             assert!((full.width * fit.scale).round() as u32 + 2 * fit.x <= output.0);
             assert!((full.height * fit.scale).round() as u32 + 2 * fit.y <= output.1);
         }
@@ -240,7 +243,7 @@ mod tests {
             headline: "Preparing shaders".into(), detail: None, done: Some((1, 2)), warning: None,
         };
         for output in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
-            for percent in [75, 100, 125, 150, 200] {
+            for percent in [75, 100, 125] {
                 let size = Size::new(316.0, 630.0);
                 let f9 = corner(output, size, percent, PanelPosition::TopLeft).unwrap();
                 let mut room = Room {
@@ -275,7 +278,7 @@ mod tests {
             let (width, height) = output;
             let inset = (11.0 * (height as f32 / 720.0)).round() as u32;
             for position in [TopLeft, TopRight, BottomLeft, BottomRight] {
-                for percent in [75, 100, 200] {
+                for percent in [75, 100, 125] {
                     let size = Size::new(316.0, 300.0);
                     let f = corner(output, size, percent, position).unwrap();
                     let w = (size.width * f.scale).round() as u32;

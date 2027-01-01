@@ -638,7 +638,7 @@ mod tests {
         for (key, value) in [
             ("reflection_quality", "medium"),
             ("shadow_grass_shadows", "medium"),
-            ("shadow_alpha_shadow_quality", "ultra"),
+            ("shadow_alpha_shadow_quality", "medium"),
             ("directional_screen_space_shadow_quality", "1"),
             ("decal_quality", "low"),
             ("shadow_soft_shadows", "high"),

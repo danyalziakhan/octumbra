@@ -503,9 +503,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         }
         Target::PanelScale => match s.key {
             "panel_position" => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
-            "menu_scale" => parse_panel_scale_env(&text, 75, 115),
+            "menu_scale" => parse_panel_scale_env(&text, 75, 125),
             "overlay_opacity" => parse_panel_scale_env(&text, 40, 100),
-            _ => parse_panel_scale_env(&text, 75, 200),
+            _ => parse_panel_scale_env(&text, 75, 125),
         },
         Target::HdrPaperWhite => larp_gpu::hdr::parse_paper_white(&text).map(f64::from),
         Target::YellowTint => parse_percent_env(&text),
@@ -554,7 +554,7 @@ fn ours(def: &Setting, value: Option<f64>) {
         }
         Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
         Target::UpscalerScale => larp_gpu::dlss::ask_scale(value),
-        Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.2)),
+        Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Sharpener => larp_gpu::sharpen::ask_mode(value.unwrap_or(0.0) as u32),
         Target::RayReconstruction => larp_gpu::rr::ask(value.map(|v| v != 0.0)),
         Target::NeuralRendering => larp_gpu::dlss::nr::ask(value.map(|v| v != 0.0)),
@@ -2771,12 +2771,12 @@ mod tests {
         assert!(file::default_text(first_level).contains("panel_scale = 100%\n"));
         for (text, factor) in [
             ("120", 1.2), ("120%", 1.2), ("1.2", 1.2), (" 75 % ", 0.75),
-            ("0.75", 0.75), ("200", 2.0), ("2", 2.0), ("200%", 2.0),
+            ("0.75", 0.75), ("125", 1.25), ("1.25", 1.25), ("125%", 1.25),
         ] {
-            assert_eq!(parse_panel_scale_env(text, 75, 200), Some(factor), "{text}");
+            assert_eq!(parse_panel_scale_env(text, 75, 125), Some(factor), "{text}");
         }
-        for text in ["50", "74.99%", "200.01", "0.5", "3", "1.2%", "big", "", "NaN", "inf"] {
-            assert_eq!(parse_panel_scale_env(text, 75, 200), None, "{text}");
+        for text in ["50", "74.99%", "125.01", "0.5", "2", "1.2%", "big", "", "NaN", "inf"] {
+            assert_eq!(parse_panel_scale_env(text, 75, 125), None, "{text}");
         }
     }
 
@@ -2902,8 +2902,8 @@ mod tests {
             // An invalid override leaves the saved choice editable.
             assert_eq!(panel_scale(), 75);
             for (action, label, percent) in [
-                (RIGHT, "100%", 100), (RIGHT, "125%", 125), (RIGHT, "150%", 150),
-                (RIGHT, "200%", 200), (RESET, "100%", 100), (LEFT, "75%", 75),
+                (RIGHT, "80%", 80), (RIGHT, "85%", 85), (RESET, "100%", 100),
+                (RIGHT, "105%", 105), (LEFT, "100%", 100), (LEFT, "95%", 95),
             ] {
                 press(action);
                 press(DOWN);

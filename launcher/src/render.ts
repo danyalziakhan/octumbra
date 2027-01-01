@@ -363,6 +363,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key.startsWith('texture_cut_') && settingValue('texture_cut') !== 'custom') {
     return { disabled: true, offHint: `Set When VRAM runs short to Custom first.` }
   }
+  if (key === 'rt_local_shadows_smoothing' && settingValue('rt_local_shadows') === 'low') {
+    return { disabled: true, offHint: 'Set Ray-traced local shadows to Medium first.' }
+  }
   if (['motion_blur_scale', 'motion_blur_limit'].includes(key) && settingValue('motion_blur_strength') === '0') {
     return { disabled: true, offHint: `Set Motion blur strength above 0 first.` }
   }
@@ -547,13 +550,12 @@ function formatSliderReadout(
   }
   if (key === 'upscaler_sharpening') {
     const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
-    if (val === 'default') val = '0.2'
-    if (val === 'off') return { text: 'Off', isDefault: false, index: 0, min: 0, max: 10, pct: 0 }
+    if (val === 'default' || val === 'off') return { text: 'Off', isDefault: true, index: 0, min: 0, max: 10, pct: 0 }
     const idx = Math.max(0, steps.indexOf(val))
     const numeric = Number.parseFloat(val)
     return {
       text: Number.isFinite(numeric) ? numeric.toFixed(1) : val,
-      isDefault: val === '0.2',
+      isDefault: false,
       index: idx,
       min: 0,
       max: 10,
@@ -691,7 +693,6 @@ function renderTitleSettingRow(def: Definition): string {
   const decoration = def.key === 'decoration_resolution_shift' ? decorationResolution
     // As F10 has them.
     : def.key === 'directional_shadow_quality' ? { label: def.label, choices: { medium: 'Medium (lower than Low)' } as Values }
-    : def.key === 'shadow_alpha_shadow_quality' ? { label: def.label, choices: { ultra: 'Ultra (lower than High)' } as Values }
     : def.key === 'controller_speaker' ? { label: def.label, choices: { on: 'Controller only', both: 'Controller and main output' } as Values }
     : undefined
   const label = decoration?.label ?? def.label

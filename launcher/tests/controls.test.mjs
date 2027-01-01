@@ -9,7 +9,7 @@ import {
   upscalingTabFields, titleSwitchOff, decorationResolution,
   launchFields, pathFields, dualsenseFields, advancedEngineFields, friendlyDescriptions, allowsNative, defaultUpscalerMode, renderDimensions, segmentedTitleControls,
   autoStreamBudget, memorySlider, memorySliders, memorySteps,
-  runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, hdrSliderFields, autoPadLayoutControl, pathsReady,
+  runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, hdrSliderFields, percentageKeys, autoPadLayoutControl, pathsReady,
   gasRampChoices, nearestGasRamp, parentOf,
 } from '../src/controls.ts'
 import { bindingConflicts } from '../src/pages/settings/bindings.ts'
@@ -92,6 +92,26 @@ test('FSR offers NIS on Radeon and RTX without changing the saved DLSS filter', 
   assert.match(context.renderSegmentedHtml('setting', key, 'cas', segmentedTitleControls[key]), /data-seg-value="cas"\s+aria-checked="true"/)
   values.upscaler_sharpening = 'off'
   assert.ok(context.getFieldDimState(key).disabled)
+})
+
+test('smoother local shadows are dimmed while the ray-traced ones are on Low, and sharpness starts at Off', () => {
+  const names = ['getFieldDimState', 'formatSliderReadout']
+  const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+  const values = {}
+  const context = {
+    config: { launch: {} }, definitions: new Map(), settingValue: key => values[key], hdrSliderFields, percentageKeys, isNvidiaGpu: () => true,
+  }
+  runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), context)
+  for (const [level, disabled] of [['low', true], ['medium', false]]) {
+    values.rt_local_shadows = level
+    const state = context.getFieldDimState('rt_local_shadows_smoothing')
+    assert.equal(state.disabled, disabled)
+    assert.equal(Boolean(state.offHint), disabled)
+  }
+  for (const [value, text, isDefault] of [['off', 'Off', true], ['default', 'Off', true], ['0.2', '0.2', false]]) {
+    const readout = context.formatSliderReadout('upscaler_sharpening', value)
+    assert.deepEqual([readout.text, readout.isDefault], [text, isDefault])
+  }
 })
 
 test('Series S native mode matches supported DLSS output sizes', () => {

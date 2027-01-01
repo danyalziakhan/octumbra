@@ -1228,6 +1228,27 @@ fn yellow_tint_changes_live_and_saves_percent_choices() {
 }
 
 #[test]
+fn smoother_local_shadows_cannot_be_switched_while_the_ray_traced_ones_are_on_low() {
+    if !isolated(&[]) { return }
+    let key = "rt_local_shadows_smoothing";
+    let mut s = menu_with_options();
+    s.path = std::env::temp_dir().join(format!("larp-{key}-{}.ini", std::process::id()));
+    for (level, open) in [("low", false), ("medium", true)] {
+        let text = format!("[picture]\n{key} = on\n[engine]\nrt_local_shadows = {level}\n");
+        std::fs::write(&s.path, &text).unwrap();
+        s.file = file::File::parse(&text);
+        s.opts = crate::settings::options(&s.path, &s.file);
+        select(&mut s, Tab::Graphics, Item::Option(key));
+        let row = view::setting(&s, Item::Option(key));
+        assert_eq!(matches!(row.control, Control::Fixed(_)), !open);
+        assert_eq!(row.tag.is_some(), !open);
+        assert!(view::info(&s, Item::Option(key)).about.contains("set to Low"));
+        assert_eq!(act(&mut s, Action::Press, Instant::now()), open);
+    }
+    std::fs::remove_file(&s.path).unwrap();
+}
+
+#[test]
 fn texture_cut_changes_live_and_keeps_the_custom_values() {
     if !isolated(&[]) { return }
     let mut s = open_menu();
@@ -1647,8 +1668,8 @@ fn panel_edits_preview_before_save_round_trip_and_reset() {
     for (key, action, saved, expected) in [
         ("panel_position", Action::Step(1), "top-right", (TopRight, 100, 80)),
         ("panel_position", Action::Fraction(1.0), "bottom-right", (BottomRight, 100, 80)),
-        ("menu_scale", Action::Fraction(0.125), "80%", (TopLeft, 80, 80)),
-        ("menu_scale", Action::Fraction(1.0), "115%", (TopLeft, 115, 80)),
+        ("menu_scale", Action::Fraction(0.1), "80%", (TopLeft, 80, 80)),
+        ("menu_scale", Action::Fraction(1.0), "125%", (TopLeft, 125, 80)),
         ("overlay_opacity", Action::Fraction(0.0), "40%", (TopLeft, 100, 40)),
         ("overlay_opacity", Action::Step(1), "85%", (TopLeft, 100, 85)),
     ] {
@@ -1795,7 +1816,7 @@ fn dragging_menu_size_keeps_the_row_captured_through_redraw_and_release() {
     let now = Instant::now();
     let down = Pointer { down: true, moved: true, ..Pointer::default() };
     assert!(mouse::handle(&mut s, Pointer { pressed: true, ..down }, at, now));
-    for (x, size) in [(0.0, 75), (2000.0, 115), (0.0, 75)] {
+    for (x, size) in [(0.0, 75), (2000.0, 125), (0.0, 75)] {
         s.menu.shown = Some(view::build(&mut s));
         mouse::handle(&mut s, down, Point::new(x, -20.0), now);
         assert_eq!(s.menu.selected(), Some(item));

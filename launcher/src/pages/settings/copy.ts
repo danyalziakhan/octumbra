@@ -152,7 +152,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   },
   heat_haze: { label: 'Heat haze', description: 'Shimmer above hot roads and engines.' },
   film_grain: { label: 'Film grain', description: 'Fine noise over the picture, like on film. Only some scenes and effects use it. Usually off in normal play.' },
-  lamp_shadow_smoothing: { label: 'Smoother lamp shadows', description: 'Reduces the grain of ray-traced local shadows. Does nothing when those are on Low.' },
+  rt_local_shadows_smoothing: { label: 'Smoother ray-traced local shadows', description: 'Reduces the grain in ray-traced local shadows. Has no effect while Ray-traced local shadows is set to Low.' },
   fog_smoothing: { label: 'Smoother fog and clouds', description: 'Removes the grain from fog, clouds and light shafts.' },
   lens_distortion: { label: 'Lens distortion', description: 'Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.' },
   neural_rendering: {
@@ -429,7 +429,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   deepsurface_quality: { label: 'Snow, mud and sand' },
   tree_tessellation_enabled: { label: 'Extra tree geometry' },
   imposter_quality: { label: 'Distant stand-ins' },
-  small_cull_threshold: { label: 'Small object cutoff' },
+  small_cull_threshold: { label: 'Small cull threshold' },
   hair_simulation_quality: { label: 'Hair movement' },
   global_illumination_quality: { label: 'Global illumination' },
   reflection_quality: { label: 'Reflections' },

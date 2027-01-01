@@ -294,12 +294,12 @@ mod tests {
     fn only_overlapping_huds_hide_behind_settings() {
         use crate::overlay::fit;
         use larp_overlay::{PerfView, Size, settings::SIZE};
-        let screen = (2560, 1440);
+        let screen = (1366, 768);
         let raster = |size: Size, fit: Fit| {
             prepared(fit, (size.width * fit.scale).round() as u32, (size.height * fit.scale).round() as u32)
         };
         let settings = |percent| raster(SIZE, fit::settings(screen, percent).unwrap());
-        let large = settings(115);
+        let large = settings(125);
         let small = settings(75);
         let mut view = PerfView { fps: Some(40.0), ..Default::default() };
         let compact = view.size();
@@ -372,16 +372,16 @@ mod tests {
         assert_eq!(initial[3].percent, 100);
         assert_eq!(initial[0].opacity, 80);
         ask_panel_scale(500);
-        assert_eq!(snapshot()[0].percent, 200);
+        assert_eq!(snapshot()[0].percent, 125);
         assert_eq!(&snapshot()[1..], &initial[1..]);
         ask_panel_scale(100);
         ask_panel_position(PanelPosition::BottomRight);
         assert_ne!(snapshot()[0], initial[0]);
         assert_eq!(&snapshot()[1..], &initial[1..]);
         ask_panel_position(PanelPosition::TopLeft);
-        for percent in [0, 75, 115, 500, 100] {
+        for percent in [0, 75, 125, 500, 100] {
             ask_menu_scale(percent);
-            assert_eq!(snapshot()[3].percent, percent.clamp(75, 115));
+            assert_eq!(snapshot()[3].percent, percent.clamp(75, 125));
             assert_eq!(&snapshot()[..3], &initial[..3]);
         }
         for percent in [0, 40, 100, 500, 80] {

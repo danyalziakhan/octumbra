@@ -914,6 +914,11 @@ pub(crate) fn prepare_dlss_target(output: *mut c_void, hdr: bool) -> Option<(ID3
     prepare_target(output, hdr, strength(), mode())
 }
 
+/// At 0 the upscaler writes to its usual output, and no pass, texture or barrier of ours is recorded.
+fn wanted(strength: f32, mode: Mode) -> bool {
+    strength > 0.0 && GIVEN_UP[mode as usize].get().is_none()
+}
+
 /// Validate the pass before redirecting an upscaler away from its real output.
 /// Keep the captured settings paired with the texture through dispatch.
 pub(crate) fn prepare_target(
@@ -924,7 +929,7 @@ pub(crate) fn prepare_target(
 ) -> Option<(ID3D12Resource, f32, Mode)> {
     LAST_REQUEST.store(crate::frame::current().max(1), Relaxed);
     HDR.store(hdr, Relaxed);
-    if strength <= 0.0 || GIVEN_UP[mode as usize].get().is_some() {
+    if !wanted(strength, mode) {
         return None;
     }
     // SAFETY: the host texture of the title's output, alive through this call.
@@ -1240,6 +1245,7 @@ mod tests {
             assert!(!unused(0.2, mode, DLSS));
             assert_eq!(unused(0.2, mode, FSR), mode != Mode::Nis);
             assert!(unused(0.0, mode, DLSS) && unused(0.0, mode, FSR));
+            assert!(!wanted(0.0, mode) && !wanted(-0.0, mode));
         }
     }
 

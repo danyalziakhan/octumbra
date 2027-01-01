@@ -376,7 +376,7 @@ mod tests {
             let mut guard = Place::Middle.slot();
             let slot = guard.as_mut().unwrap();
             slot.pending = None;
-            slot.request(Output { percent: 115, ..output }, Room::default()).unwrap()
+            slot.request(Output { percent: 125, ..output }, Room::default()).unwrap()
         };
         assert_eq!(settings_point(cursor(at)), Some(p));
         resized.presented();
@@ -427,7 +427,7 @@ mod tests {
             Output { position: PanelPosition::TopRight, ..base }]
         {
             let job = slot.request(output, room).unwrap();
-            assert!(slot.request(Output { percent: 115, ..output }, room).is_none());
+            assert!(slot.request(Output { percent: 125, ..output }, room).is_none());
             assert!(slot.finish(job, Ok(None)));
             assert!(slot.request(output, room).is_none());
         }

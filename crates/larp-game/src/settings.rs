@@ -183,7 +183,7 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => None,
-            Target::Sharpening => Some("0.2"),
+            Target::Sharpening => Some("off"),
             Target::RayReconstruction => Some("on"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
@@ -871,6 +871,7 @@ const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c(
 // The title (1.0.2.1) draws some levels exactly alike. They are offered once, under the lowest name.
 // [`SAME_LEVEL`] keeps the other names working in files and profiles.
 const UP_TO_MEDIUM: &[Choice] = &[c("low", 0.0), c("medium", 1.0)];
+const WITHOUT_ULTRA: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0)];
 const LOW_OR_HIGH: &[Choice] = &[c("low", 0.0), c("high", 2.0)];
 const WITHOUT_MEDIUM: &[Choice] = &[c("low", 0.0), c("high", 2.0), c("ultra", 3.0)];
 
@@ -878,6 +879,8 @@ const WITHOUT_MEDIUM: &[Choice] = &[c("low", 0.0), c("high", 2.0), c("ultra", 3.
 const SAME_LEVEL: &[(&str, f64, f64)] = &[
     ("reflection_quality", 2.0, 1.0),
     ("reflection_quality", 3.0, 1.0),
+    ("lighting_quality", 2.0, 1.0),
+    ("lighting_quality", 3.0, 1.0),
     ("alpha_transmission", 2.0, 1.0),
     ("alpha_transmission", 3.0, 1.0),
     ("rt_directional_shadows", 2.0, 1.0),
@@ -891,6 +894,8 @@ const SAME_LEVEL: &[(&str, f64, f64)] = &[
     ("decal_quality", 1.0, 0.0),
     ("decal_quality", 3.0, 2.0),
     ("imposter_quality", 1.0, 0.0),
+    // Both are half the size of the sun's map, and only High is full size (0x328F660).
+    ("shadow_alpha_shadow_quality", 3.0, 1.0),
     // The title clamps both to the range 0 to 1.
     ("directional_screen_space_shadow_quality", 2.0, 1.0),
     ("directional_screen_space_shadow_quality", 3.0, 1.0),
@@ -963,7 +968,6 @@ pub const CONSOLE_LEVELS: &[(&str, [&str; 3])] = &[
     ("water_surface_wave_sim_quality", ["medium", "high", "high"]),
     ("water_tessellation_quality", ["low", "low", "low"]),
     ("world_height_shadow_quality", ["0", "0", "0"]),
-    ("vrs_enabled", ["off", "off", "off"]),
     ("timecycle_quality", ["low", "medium", "medium"]),
     ("manual_mip_bias", ["-1.5", "0", "0"]),
 ];
@@ -1003,11 +1007,8 @@ const PANEL_KEYS: &[Choice] = &[
     c("off", 0x00 as f64),
 ];
 const PANEL_SCALES: &[Choice] = &[
-    c("75%", 0.75),
-    c("100%", 1.0),
-    c("125%", 1.25),
-    c("150%", 1.50),
-    c("200%", 2.0),
+    c("75%", 0.75), c("80%", 0.80), c("85%", 0.85), c("90%", 0.90), c("95%", 0.95), c("100%", 1.0),
+    c("105%", 1.05), c("110%", 1.10), c("115%", 1.15), c("120%", 1.20), c("125%", 1.25),
 ];
 
 /// `perf_alerts`, in the order the launcher and F10 offer them.
@@ -1623,10 +1624,10 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
-        key: "lamp_shadow_smoothing",
+        key: "rt_local_shadows_smoothing",
         page: Page::Picture,
-        label: "Smoother lamp shadows",
-        about: "Reduces the grain of ray-traced local shadows. Does nothing when those are on Low.",
+        label: "Smoother ray-traced local shadows",
+        about: "Reduces the grain in ray-traced local shadows. Has no effect while Ray-traced local shadows is set to Low.",
         target: Target::LampShadowSmoothing,
         choices: SWITCH,
         when: When::Now,
@@ -1976,7 +1977,7 @@ pub const SETTINGS: &[Setting] = &[
     engine_field("motion_blur_limit", "Motion blur limit", "The longest streak the motion blur can make.", 0x570, Kind::F32, BLUR_LIMIT, When::Now),
     engine_field("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     engine_field("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
-    engine_field("lighting_quality", "Lighting quality", "Quality of the lighting.", 0x4b4, Kind::I32, QUALITY, When::Now),
+    engine_field("lighting_quality", "Lighting quality", "Quality of the lighting.", 0x4b4, Kind::I32, UP_TO_MEDIUM, When::Now),
     engine_field("local_shadow_quality", "Local shadow quality", "Quality of the shadows of local lights.", 0x4b8, Kind::I32, QUALITY, When::Reset),
     engine_field("mirror_quality", "Mirror quality", "Quality of mirror reflections.", 0x4bc, Kind::I32, QUALITY, When::Reset),
     engine_field("particle_quality", "Particle quality", "Quality of particles.", 0x4c0, Kind::I32, QUALITY, When::Now),
@@ -1990,7 +1991,7 @@ pub const SETTINGS: &[Setting] = &[
     engine_field("decoration_resolution_shift", "Decoration texture shift", "Resolution of decoration textures, as a power-of-two shift down.", 0x504, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Reset),
     engine_field("deepsurface_quality", "Deep surface quality", "Quality of deep surfaces (snow, mud, sand that deforms).", 0x508, Kind::I32, QUALITY, When::Reset),
     engine_field("directional_screen_space_shadow_quality", "Sun screen-space shadows", "Quality of the sun's screen-space shadows.", 0x50c, Kind::F32, &[c("0", 0.0), c("1", 1.0)], When::Now),
-    engine_field("hair_gpu_memory_budget", "Hair memory budget", "Memory budget of hair on the card.", 0x51c, Kind::I32, QUALITY, When::Now),
+    engine_field("hair_gpu_memory_budget", "Hair memory budget", "Memory budget of hair on the card.", 0x51c, Kind::I32, QUALITY, When::Start("the title sizes its hair buffers with it when it makes its renderer")),
     engine_field("hair_simulation_quality", "Hair simulation quality", "Quality of the hair simulation.", 0x520, Kind::I32, QUALITY, When::Now),
     engine_field("lod_scale", "Object detail distance", "Distance scale of object detail.", 0x524, Kind::F32, &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.5", 1.5), c("2", 2.0), c("4", 4.0)], When::Now),
     engine_field("tex_lod_scale_global", "Texture distance", "How far away textures keep their detail. Also scales all rows below.", 0x528, Kind::F32, &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.5", 1.5), c("2", 2.0), c("4", 4.0)], When::Now),
@@ -2006,7 +2007,7 @@ pub const SETTINGS: &[Setting] = &[
     engine_field("tex_lod_scale_slod2", "Texture distance, far models 2", "For the second version of far models.", 0x550, Kind::F32, &[c("2", 2.0), c("4", 4.0), c("6", 6.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("32", 32.0)], When::Now),
     engine_field("tex_lod_scale_slod3", "Texture distance, far models 3", "For the third version of far models.", 0x554, Kind::F32, &[c("4", 4.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("24", 24.0), c("32", 32.0), c("64", 64.0)], When::Now),
     engine_field("tex_lod_scale_slod4", "Texture distance, far models 4", "For the simplest version, seen from the farthest away.", 0x558, Kind::F32, &[c("8", 8.0), c("16", 16.0), c("24", 24.0), c("32", 32.0), c("48", 48.0), c("64", 64.0), c("128", 128.0)], When::Now),
-    engine_field("small_cull_threshold", "Small object cull size", "Size under which small objects are not drawn.", 0x55c, Kind::F32, &[c("0", 0.0), c("0.5", 0.5), c("1", 1.0), c("2", 2.0), c("4", 4.0)], When::Now),
+    engine_field("small_cull_threshold", "Small cull threshold", "How small an object may look, in degrees, before the title no longer loads it.", 0x55c, Kind::F32, &[c("0", 0.0), c("0.5", 0.5), c("1", 1.0), c("2", 2.0), c("4", 4.0)], When::Now),
     engine_field("max_tex_upgrades_per_frame", "Texture upgrades a frame", "Texture detail upgrades the streamer makes a frame at most.", 0x560, Kind::I32, &[c("1", 1.0), c("2", 2.0), c("5", 5.0), c("10", 10.0), c("20", 20.0), c("40", 40.0)], When::Now),
     engine_field("texture_streaming_quality", "Texture streaming quality", "Quality of texture streaming.", 0x564, Kind::I32, QUALITY, When::Now),
     engine_field("lens_flares_screen_res_div_exponent", "Lens flare resolution shift", "Resolution of lens flares, as a power-of-two division of the screen.", 0x568, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)], When::Now),
@@ -2021,7 +2022,7 @@ pub const SETTINGS: &[Setting] = &[
     engine_field("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights.", 0x58c, Kind::I32, UP_TO_MEDIUM, When::Start("the title makes the scene they are traced in once, at start")),
     engine_field("rt_lod_light_shadows", "Ray-traced distant lights", "Ray-traced shadows of distant lights.", 0x590, Kind::Bool, SWITCH, When::Now),
     engine_field("rt_dynamic_shadows", "Ray-traced moving shadows", "Ray-traced shadows of moving objects.", 0x591, Kind::Bool, SWITCH, When::Now),
-    engine_field("shadow_alpha_shadow_quality", "See-through shadow quality", "Quality of shadows of see-through surfaces.", 0x59c, Kind::I32, QUALITY, When::Now),
+    engine_field("shadow_alpha_shadow_quality", "See-through shadow quality", "Quality of shadows of see-through surfaces.", 0x59c, Kind::I32, WITHOUT_ULTRA, When::Start("The title reads it only while it sets up its renderer.")),
     engine_field("shadow_alpha_tinted_shadows", "Tinted see-through shadows", "Tinted shadows of see-through surfaces.", 0x5a0, Kind::Bool, SWITCH, When::Now),
     engine_field("shadow_grass_shadows", "Grass shadows", "Quality of grass shadows.", 0x5a4, Kind::I32, UP_TO_MEDIUM, When::Now),
     engine_field("shadow_particle_shadows", "Particle shadows", "Shadows of particles.", 0x5a9, Kind::Bool, SWITCH, When::Now),
@@ -2037,7 +2038,6 @@ pub const SETTINGS: &[Setting] = &[
     engine_field("water_surface_wave_sim_quality", "Water wave simulation", "Quality of the water surface wave simulation.", 0x608, Kind::I32, QUALITY, When::Now),
     engine_field("water_tessellation_quality", "Water tessellation", "Tessellation of water.", 0x60c, Kind::I32, QUALITY, When::Now),
     engine_field("world_height_shadow_quality", "Height-map shadow quality", "Quality of the world height-map shadows.", 0x614, Kind::F32, &[c("0", 0.0), c("1", 1.0)], When::Now),
-    engine_field("vrs_enabled", "Variable-rate shading", "Variable-rate shading.", 0x619, Kind::Bool, SWITCH, When::Now),
     engine_field("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     engine_field("manual_mip_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1.5", -1.5), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Start("the title reads it once, with its render targets")),
     Setting {
@@ -3425,10 +3425,10 @@ mod tests {
         assert_eq!(def.when, When::Now);
         assert_eq!(def.env, Some("LARP_PANEL_SCALE"));
         assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
-        assert_eq!(def.choices.len(), 5);
-        for (choice, percent) in def.choices.iter().zip([75, 100, 125, 150, 200]) {
+        assert_eq!(def.choices.len(), 11);
+        for (choice, percent) in def.choices.iter().zip((75..=125).step_by(5)) {
             assert_eq!(choice.text, format!("{percent}%"));
-            assert_eq!(choice.value, f64::from(percent) / 100.0);
+            assert!((choice.value - f64::from(percent) / 100.0).abs() < 1e-9);
         }
     }
 
@@ -3675,12 +3675,12 @@ mod tests {
         for (key, texts) in [
             ("reflection_quality", [("low", 0.0), ("medium", 1.0), ("high", 1.0), ("ultra", 1.0)]),
             ("rt_directional_shadows", [("low", 0.0), ("medium", 1.0), ("high", 1.0), ("Ultra", 1.0)]),
-            ("shadow_alpha_shadow_quality", [("low", 0.0), ("medium", 1.0), ("high", 2.0), ("ultra", 3.0)]),
+            ("shadow_alpha_shadow_quality", [("low", 0.0), ("medium", 1.0), ("high", 2.0), ("ultra", 1.0)]),
             ("decal_quality", [("low", 0.0), ("medium", 0.0), ("high", 2.0), ("ultra", 2.0)]),
             ("imposter_quality", [("low", 0.0), ("medium", 0.0), ("high", 2.0), ("ultra", 3.0)]),
             // Not confirmed as alike, so all four stay.
             ("shadow_soft_shadows", [("low", 0.0), ("medium", 1.0), ("high", 2.0), ("ultra", 3.0)]),
-            ("lighting_quality", [("low", 0.0), ("medium", 1.0), ("high", 2.0), ("ultra", 3.0)]),
+            ("lighting_quality", [("low", 0.0), ("medium", 1.0), ("high", 1.0), ("ultra", 1.0)]),
             ("directional_shadow_quality", [("low", 0.0), ("medium", 1.0), ("high", 2.0), ("ultra", 3.0)]),
         ] {
             for (text, level) in texts {

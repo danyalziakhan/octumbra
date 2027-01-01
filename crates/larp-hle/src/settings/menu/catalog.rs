@@ -456,8 +456,8 @@ options! {
             "Fewer moving and parked vehicles take load off the CPU in busy areas.").slider(),
     }
     ENHANCEMENTS("Enhancements") {
-        "lamp_shadow_smoothing" => row("Smoother lamp shadows",
-            "Reduces the grain of ray-traced local shadows. Does nothing when those are on Low."),
+        "rt_local_shadows_smoothing" => row("Smoother ray-traced local shadows",
+            "Reduces the grain in ray-traced local shadows. Has no effect while Ray-traced local shadows is set to Low."),
         "fog_smoothing" => row("Smoother fog and clouds", "Removes the grain from fog, clouds and light shafts."),
     }
     EFFECTS("Effects") {
@@ -696,10 +696,8 @@ options! {
             "Divides tree surfaces into smaller shapes for finer detail."),
         "imposter_quality" => row("Distant stand-ins", "Sharpness of the flat images that stand in for far trees and objects."),
         "lod_scale" => row("Object distance", "How far away objects keep their detail.").slider(),
-        "small_cull_threshold" => row("Small object cutoff",
-            "Objects smaller than this are hidden, so lower values keep more objects visible.").reverse(),
-        "vrs_enabled" => row("Variable-rate shading",
-            "Lets the GPU shade different parts of the picture at different levels of detail."),
+        "small_cull_threshold" => row("Small cull threshold",
+            "How small an object can look, in degrees, before the game stops loading it. Lower values keep more small objects in the distance.").reverse(),
     }
     CHARACTERS("Characters and vehicles") {
         "hair_simulation_quality" => row("Hair movement", "Quality of the hair simulation."),
@@ -751,7 +749,6 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         (key, "standard") if key.starts_with("texture_cut_") => "Cut",
         (key, _) if key.starts_with("texture_cut_") => return capital(text).into(),
         ("directional_shadow_quality", "medium") => "Medium (lower than Low)",
-        ("shadow_alpha_shadow_quality", "ultra") => "Ultra (lower than High)",
         ("texture_detail", "1 level down") => "Half",
         ("texture_detail", "2 levels down") => "Quarter",
         ("decoration_resolution_shift" | "lens_flares_screen_res_div_exponent", shift) => match shift {
@@ -870,8 +867,13 @@ pub(super) fn sub(key: &str) -> bool {
 }
 
 /// Why a shown setting cannot be changed now, as its tag. The distances only count with Custom.
+/// The title makes no ray-traced local shadows on Low.
 pub(super) fn locked(key: &str, value: &dyn Fn(&str) -> f64) -> Option<&'static str> {
-    (key.starts_with("texture_cut_") && value("texture_cut") != 2.0).then_some("Custom only")
+    match key {
+        "rt_local_shadows_smoothing" if value("rt_local_shadows") == 0.0 => Some("Off on Low"),
+        _ if key.starts_with("texture_cut_") && value("texture_cut") != 2.0 => Some("Custom only"),
+        _ => None,
+    }
 }
 
 pub(super) fn relevant(key: &str, value: &dyn Fn(&str) -> f64) -> bool {
@@ -1070,7 +1072,7 @@ mod tests {
         };
         assert_eq!(steps("directional_shadow_quality"), ["Low", "Medium (lower than Low)", "High", "Ultra"]);
         assert_eq!(steps("rt_directional_shadows"), ["Low", "Medium"]);
-        assert_eq!(steps("shadow_alpha_shadow_quality"), ["Low", "Medium", "High", "Ultra (lower than High)"]);
+        assert_eq!(steps("shadow_alpha_shadow_quality"), ["Low", "Medium", "High"]);
         assert_eq!(steps("texture_detail"), ["Quarter", "Half", "Full"]);
         assert_eq!(steps("texture_cut"), ["Protect near", "Cut all", "Custom"]);
         assert_eq!(steps("texture_sharpness"), ["Off", "Soft", "Sharp"]);
@@ -1129,6 +1131,11 @@ mod tests {
             for (mode, open) in [(0.0, false), (1.0, false), (2.0, true)] {
                 assert_eq!(locked(def.key, &|_| mode).is_none(), open, "{}", def.key);
             }
+        }
+        for (level, open) in [(0.0, false), (1.0, true)] {
+            let value = |key: &str| if key == "rt_local_shadows" { level } else { panic!("unexpected dependency {key}") };
+            assert_eq!(locked("rt_local_shadows_smoothing", &value).is_none(), open);
+            assert!(relevant("rt_local_shadows_smoothing", &value));
         }
         // Only DLSS has Ray Reconstruction, so other cards never see it.
         for upscaler in [0.0, 1.0, 2.0, 3.0] {

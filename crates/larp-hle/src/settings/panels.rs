@@ -32,7 +32,7 @@ pub(super) const EXTRA: &[Setting] = &[
         label: "Settings menu size",
         about: "Resize the F10 menu and its text. The menu stays centered.",
         target: Target::PanelScale,
-        choices: percentages!(75, 80, 85, 90, 95, 100, 105, 110, 115),
+        choices: percentages!(75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 125),
         when: When::Now,
         env: Some("LARP_MENU_SCALE"),
     },
@@ -100,7 +100,7 @@ mod tests {
                 assert_eq!(parse(def, "middle"), None);
                 continue;
             }
-            let (lo, hi) = if def.key == "menu_scale" { (75, 115) } else { (40, 100) };
+            let (lo, hi) = if def.key == "menu_scale" { (75, 125) } else { (40, 100) };
             for n in lo..=hi {
                 let factor = f64::from(n) / 100.0;
                 for text in [format!("{n}"), format!("{n}%"), factor.to_string()] {

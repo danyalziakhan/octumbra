@@ -14,7 +14,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
     ['Frame generation', ['frame_generation', 'frame_generator', 'useMfgUnlocker']],
     ['Input delay', ['reflex', 'frame_warp']],
     ['Detail', ['texture_detail', 'texture_cut', 'texture_cut_nearest', 'texture_cut_near', 'texture_cut_middle', 'texture_cut_farther', 'texture_cut_far', 'texture_sharpness', 'anisotropic_filtering', 'draw_scale', 'crowd_density', 'traffic_density']],
-    ['Enhancements', ['lamp_shadow_smoothing', 'fog_smoothing']],
+    ['Enhancements', ['rt_local_shadows_smoothing', 'fog_smoothing']],
     ['Effects', ['motion_blur_strength', 'depth_of_field', 'dark_edges', 'vignette', 'aim_vignette', 'yellow_tint', 'bloom', 'lens_flares', 'heat_haze', 'lens_distortion', 'film_grain']],
     ['Experimental', ['small_geometry_blocks', ...neuralRenderingFields]],
   ],
@@ -62,7 +62,7 @@ export const engineGroups: Group[] = [
   ['Reflections and water', ['reflection_quality', 'mirror_quality', 'water_simulation_quality', 'water_surface_wave_sim_quality', 'water_tessellation_quality']],
   ['Volumetrics and particles', ['volumetrics_lighting_quality', 'volumetrics_raymarch_resolution_unclamped', 'particle_quality']],
   ['Textures', ['texture_streaming_quality', 'max_tex_upgrades_per_frame', 'manual_mip_bias', 'decal_quality', 'decoration_resolution_shift', 'ped_prop_max_texture_quality', 'tex_lod_scale_global', 'tex_lod_scale_mat_high', 'tex_lod_scale_mat_med', 'tex_lod_scale_mat_low', 'tex_lod_scale_buildings', 'tex_lod_scale_objects', 'tex_lod_scale_hd', 'tex_lod_scale_orphan_hd', 'tex_lod_scale_lod', 'tex_lod_scale_slod1', 'tex_lod_scale_slod2', 'tex_lod_scale_slod3', 'tex_lod_scale_slod4']],
-  ['Geometry and distance', ['tessellation', 'deepsurface_quality', 'tree_quality', 'tree_tessellation_enabled', 'imposter_quality', 'lod_scale', 'small_cull_threshold', 'vrs_enabled']],
+  ['Geometry and distance', ['tessellation', 'deepsurface_quality', 'tree_quality', 'tree_tessellation_enabled', 'imposter_quality', 'lod_scale', 'small_cull_threshold']],
   ['Characters and vehicles', ['hair_simulation_quality', 'hair_gpu_memory_budget', 'vehicle_hd_count', 'vehicle_lod_bias', 'damage_models_enabled']],
 ]
 
@@ -81,7 +81,7 @@ export function settingsSections(): Section[] {
 // Only When::Start settings must wait for another launch. When::Reset
 // settings can also take effect when the game recreates its renderer.
 export const startOnly = new Set([
-  'resolution', 'hdr', 'depth_of_field', 'reflection_quality', 'rt_local_shadows', 'rt_directional_shadows', 'manual_mip_bias', 'volumetrics_raymarch_resolution_unclamped', 'enabled', 'prompts', 'texture_sharpness',
+  'resolution', 'hdr', 'depth_of_field', 'reflection_quality', 'rt_local_shadows', 'rt_directional_shadows', 'manual_mip_bias', 'hair_gpu_memory_budget', 'shadow_alpha_shadow_quality', 'volumetrics_raymarch_resolution_unclamped', 'enabled', 'prompts', 'texture_sharpness',
   'anisotropic_filtering', 'raw_reflections', 'small_geometry_blocks',
   'faster_startup', 'map_zoom_out', 'map_zoom_in',
 ])

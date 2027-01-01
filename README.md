@@ -13,8 +13,9 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 - **Calm bounced light indoors.** Patches of light on chairs, shoes and bottles no longer slowly get brighter and darker. Octumbra measures this light from two sets of points in place of one and keeps no older light, so nothing leaves a trail.
 - **Cleaner reflections with Ray Reconstruction.** Reflections could be built from the ray data of an older frame. Each view now keeps its own. Bright lamps keep their light in water and glass.
 - **Fewer white specks on worn floors and seats.** A bright ray could stay in the reflections as a speck for several frames. It is now averaged with the same surface around it. Faint specks can remain.
-- **Smoother ray-traced lamp shadows.** The filter never blurs wider than the game does, so there is less grain and contact shadows stay sharp.
-- **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list. Settings and levels that change nothing are gone from the menus.
+- **Smoother ray-traced local shadows.** The filter never blurs wider than the game does, so there is less grain and contact shadows stay sharp.
+- **Engine settings that are checked and do not mislead.** It is a priority of Octumbra to offer only settings that have an effect. Each one was traced through the game's code. The 22 that do nothing are gone, and so are the levels proven to equal another one. Names and descriptions say what a setting changes, and the menus tell you when it needs a restart. The findings and the reasons are in [ENGINE-SETTINGS.md](ENGINE-SETTINGS.md).
+- **Console presets with the real console levels** for Series S, PS5 / Series X and PS5 Pro, read from the game's own list.
 - **Faster startup and more map zoom.** A loaded save can start without the camera flight, and the pause menu map can zoom farther out and closer in.
 - **Keys you expect on a PC.** Nitro, horn, radio stations and melee have keys of their own, 1 to 6 choose weapons on foot, and hints show the key you set.
 - Less work for the graphics card and the processor with the same output.
@@ -24,6 +25,8 @@ It is based on VODKA 0.9.2 and tuned for NVIDIA cards with 8 GB, such as the RTX
 - Fixes for controllers, keyboard and mouse, such as short presses that were lost.
 
 [CHANGELOG.md](CHANGELOG.md) lists all changes from VODKA 0.9.2 and where they came from.
+
+[ENGINE-SETTINGS.md](ENGINE-SETTINGS.md) is a reference for developers. It lists the game's engine settings with the evidence: what reads them, which ones do nothing, which levels are equal and what the consoles use. What is not proven is marked.
 
 > [!IMPORTANT]
 > **No game content is included.** This repository contains no original game files, assets, saves, caches or proprietary SDK binaries. You need your own copy of the Xbox Series title. The project is independent of the game's developer and publisher and is not endorsed by them. The replacement shaders are written by hand or adapted from the translator's own output.

@@ -1,6 +1,6 @@
 //! Shows what engine tweaks change. With `LARP_TWEAK_CHECK=<folder>`, the End key switches each
 //! tweak that differs from the PS5 Pro level to that level and back, one at a time. The levels are
-//! the player's, or those in `LARP_TWEAK_LEVELS`, such as `lighting_quality=high,decal_quality=low`.
+//! the player's, or those in `LARP_TWEAK_LEVELS`, such as `particle_quality=high,decal_quality=low`.
 //! It saves pictures and the frame rate and card memory of each step. Nothing is written to
 //! `settings.ini`. Two pictures at the same level show how much the scene changes by itself.
 
@@ -126,13 +126,13 @@ mod tests {
     #[test]
     fn only_tweaks_away_from_the_ps5_pro_level_are_compared() {
         let mut opts = crate::settings::options(Path::new(""), &super::super::file::File::parse(
-            "lighting_quality = high\nparticle_quality = medium\nreflection_quality = medium\nframe_rate = 60\n",
+            "lighting_quality = medium\nparticle_quality = high\nreflection_quality = medium\nframe_rate = 60\n",
         ));
         for o in &mut opts {
             o.env = None;
         }
         let (steps, later) = steps(&opts, true, "");
-        assert_eq!(steps.iter().map(|s| (s.key, s.names)).collect::<Vec<_>>(), [("lighting_quality", ["high", "medium"])]);
+        assert_eq!(steps.iter().map(|s| (s.key, s.names)).collect::<Vec<_>>(), [("particle_quality", ["high", "medium"])]);
         assert_eq!(later, ["reflection_quality"]);
     }
 
@@ -144,8 +144,8 @@ mod tests {
         for o in &mut opts {
             o.env = None;
         }
-        let (steps, _) = steps(&opts, true, "lighting_quality=high, particle_quality=nonsense,decal_quality=high");
-        assert_eq!(steps.iter().map(|s| (s.key, s.names)).collect::<Vec<_>>(), [("lighting_quality", ["high", "medium"])]);
+        let (steps, _) = steps(&opts, true, "particle_quality=high, lighting_quality=nonsense,decal_quality=high");
+        assert_eq!(steps.iter().map(|s| (s.key, s.names)).collect::<Vec<_>>(), [("particle_quality", ["high", "medium"])]);
         assert_eq!(steps[0].running, steps[0].console);
     }
 }

@@ -31,9 +31,9 @@ pub fn version() -> &'static str {
 
 static PANEL_PERCENT: AtomicU32 = AtomicU32::new(100);
 
-/// Resize the F9 panel on its next drawing, within 75% to 200%.
+/// Resize the F9 panel on its next drawing, within 75% to 125%.
 pub fn ask_panel_scale(percent: u32) {
-    PANEL_PERCENT.store(percent.clamp(75, 200), Ordering::Relaxed);
+    PANEL_PERCENT.store(percent.clamp(75, 125), Ordering::Relaxed);
 }
 
 /// The requested F9 size before fitting the panel to the output.
@@ -75,7 +75,7 @@ pub fn panel_position() -> PanelPosition {
 }
 
 pub fn ask_menu_scale(percent: u32) {
-    MENU_PERCENT.store(percent.clamp(75, 115), Ordering::Relaxed);
+    MENU_PERCENT.store(percent.clamp(75, 125), Ordering::Relaxed);
 }
 
 pub fn menu_scale() -> u32 {

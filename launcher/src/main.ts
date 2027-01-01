@@ -242,7 +242,7 @@ function wireEvents(): void {
       if (memorySliders.has(key)) moveMemorySlider(key, idx)
       if (key === 'upscaler_sharpening') {
         const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
-        saveTitleSetting(key, steps[idx] ?? '0.2', undefined, 180)
+        saveTitleSetting(key, steps[idx] ?? 'off', undefined, 180)
         syncSliderInPlace(key)
       } else if (key === 'first_person_fov') {
         saveTitleSetting(key, fovSetting(state.definitions.get(key)?.choices ?? [], idx), undefined, 180)

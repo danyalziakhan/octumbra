@@ -8865,7 +8865,8 @@ impl State {
         let token = if compute && crate::rrraw::armed() { self.raw_bind_token(p) } else { crate::rrraw::state::Token::STOCK };
         // Its form gives the title's picture until a second set is found below.
         let look = p.look.as_deref().filter(|_| compute && crate::second_look::ready());
-        let pso = look.map_or_else(|| p.bound_pso(token), |look| &look.pso);
+        let smooth = p.smooth.as_ref().filter(|smooth| compute && smooth.on());
+        let pso = look.map(|look| &look.pso).or(smooth.map(|smooth| &smooth.pso)).unwrap_or_else(|| p.bound_pso(token));
         if self.host_pipeline != pso.as_raw() as usize {
             let list_id = list.id();
             if self.kept_list != list_id {

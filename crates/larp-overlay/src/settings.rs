@@ -49,7 +49,7 @@ pub struct Setting {
     pub control: Control,
     /// Differs from its default.
     pub changed: bool,
-    /// "Next start", "Environment".
+    /// "Restart required", "Environment".
     pub tag: Option<Tag>,
     /// Belongs to the setting above it, so its label is indented.
     pub sub: bool,

@@ -114,7 +114,7 @@ pub(super) fn capital(text: &str) -> String {
 
 pub(super) fn groups(tab: Tab) -> &'static [Group] {
     match tab {
-        Tab::Graphics => &[IMAGE, FRAME_GENERATION, INPUT_DELAY, DETAIL, EFFECTS, EXPERIMENTAL],
+        Tab::Graphics => &[IMAGE, FRAME_GENERATION, INPUT_DELAY, DETAIL, ENHANCEMENTS, EFFECTS, EXPERIMENTAL],
         Tab::Display => &[SCREEN, BRIGHTNESS, OVERLAYS],
         Tab::Controls => CONTROLS,
         Tab::KeyBindings => BINDINGS,
@@ -455,6 +455,11 @@ options! {
         "traffic_density" => row("Traffic density",
             "Fewer moving and parked vehicles take load off the CPU in busy areas.").slider(),
     }
+    ENHANCEMENTS("Enhancements") {
+        "lamp_shadow_smoothing" => row("Smoother lamp shadows",
+            "Reduces the grain of ray-traced local shadows. Does nothing when those are on Low."),
+        "fog_smoothing" => row("Smoother fog and clouds", "Removes the grain from fog, clouds and light shafts."),
+    }
     EFFECTS("Effects") {
         "motion_blur_strength" => row("Motion blur strength",
             "Blurs fast movement. 0 turns it off. The same slider as in the game's own settings: a change on either side shows on the other.")
@@ -466,7 +471,7 @@ options! {
         "aim_vignette" => row("Aim and speed vignette", "Darkens the corners while you aim or drive fast.").slider(),
         "yellow_tint" => row("Yellow tint", "Yellow cast of the picture. 100% is the original look, 0% removes the most.").slider(),
         "bloom" => row("Bloom", "Glow around bright lights and surfaces.").slider(),
-        "lens_flares" => row("Lens flares", "Flares and streaks that bright light, such as the sun, draws across the lens.").slider(),
+        "lens_flares" => row("Lens flares", "Flares, stars and streaks around bright lights, such as lamps and the sun.").slider(),
         "heat_haze" => row("Heat haze", "Shimmer above hot roads and engines.").slider(),
         "lens_distortion" => row("Lens distortion",
             "Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.").slider(),
@@ -639,8 +644,8 @@ options! {
     VOLUMETRICS("Volumetrics and particles") {
         "volumetrics_lighting_quality" => row("Fog lighting",
             "Quality of the lighting in fog and other effects in the air."),
-        "volumetrics_raymarch_resolution_unclamped" => row("Uncapped fog resolution",
-            "Removes the resolution limit when tracing light through fog and similar effects."),
+        "volumetrics_raymarch_resolution_unclamped" => row("Volumetrics raymarch resolution unclamped",
+            "Draws fog, clouds and light shafts in more detail."),
         "particle_quality" => row("Particles", "Quality of particles such as smoke, sparks and dust."),
     }
     TEXTURES("Textures") {
@@ -929,7 +934,7 @@ mod tests {
                             (w.label, w.about)
                         }
                     };
-                    assert!((1..=34).contains(&label.chars().count()), "{tab:?}: {label}");
+                    assert!((1..=41).contains(&label.chars().count()), "{tab:?}: {label}");
                     assert!((1..=200).contains(&about.chars().count()), "{label}: {about}");
                     let first = if matches!(item, Item::Pad(_)) { in_group.insert(label) } else { in_tab.insert(label) };
                     assert!(first, "duplicate {label} in {tab:?}: {}", group.title);

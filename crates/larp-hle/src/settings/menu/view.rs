@@ -2,7 +2,7 @@
 
 use super::*;
 use catalog::Kind;
-use change::{Steps, default_value, effective, waits_for_start};
+use change::{Steps, default_value, effective, shipped_value, waits_for_start};
 use larp_game::settings::{Target as OptionTarget, When};
 use larp_overlay::{KeyHint, settings::{Control, Info, PadLook, Row, Setting, Tag}};
 
@@ -145,7 +145,7 @@ fn shown_value(s: &State, opt: &Opt, number: Option<f64>) -> String {
     if framegen::is_auto(s, opt) { framegen::auto_label(&s.menu.frame_gen) } else { value(opt, number) }
 }
 
-fn setting(s: &State, item: Item) -> Setting {
+pub(super) fn setting(s: &State, item: Item) -> Setting {
     let pending = s.menu.shown_index(item);
     match item {
         Item::Option(key) => {
@@ -181,7 +181,7 @@ fn setting(s: &State, item: Item) -> Setting {
             } else if let Some(why) = locked(s, key) {
                 Some(why.into())
             } else if waits_for_start(s, opt, saved) {
-                Some("Next start".into())
+                Some("Restart required".into())
             } else if follows(s, opt) {
                 // Its slider has only room for a number.
                 Some(FOLLOWS.into())
@@ -189,7 +189,7 @@ fn setting(s: &State, item: Item) -> Setting {
                 None
             };
             let changed = opt.env.is_none() && saved.is_some_and(|i| {
-                !change::follows_draw_distance(opt, i) && default_value(s, opt).is_none_or(|v| (def.choices[i].value - v).abs() >= 1e-4)
+                !change::follows_draw_distance(opt, i) && shipped_value(s, opt).is_none_or(|v| (def.choices[i].value - v).abs() >= 1e-4)
             });
             Setting { label: catalog::words(key).label.into(), control, tag, changed, sub: catalog::sub(key) }
         }
@@ -210,7 +210,7 @@ fn setting(s: &State, item: Item) -> Setting {
                 controls::control(id, pending, listening)
             };
             let changed = !controls::is_default(id);
-            let tag = controls::waits_for_start(id, pending).then(|| "Next start".into());
+            let tag = controls::waits_for_start(id, pending).then(|| "Restart required".into());
             Setting { label: controls::words(id).0.into(), control, tag, changed, sub: false }
         }
         Item::Pad(at) => {
@@ -237,7 +237,7 @@ fn fixed_info(title: &str, about: &str, var: &str) -> Info {
     }
 }
 
-fn info(s: &State, item: Item) -> Info {
+pub(super) fn info(s: &State, item: Item) -> Info {
     let report = match item {
         Item::Option(key) => framegen::report(s, key),
         Item::Control(_) | Item::Pad(_) => Default::default(),
@@ -262,21 +262,17 @@ fn info(s: &State, item: Item) -> Info {
             let applies = match opt.when(s.live) {
                 When::Now => "Now",
                 When::Reset => "Now, the picture resets once",
-                When::Start(_) => "Next start",
+                When::Start(_) => "After a restart",
             };
             facts = framegen::facts(s, key);
             let default = if key == framegen::GENERATOR {
                 framegen::auto_label(&s.menu.frame_gen)
             } else {
-                value(opt, default_value(s, opt))
+                value(opt, shipped_value(s, opt))
             };
             let reset = locked(s, key).is_none() && change::chosen(s, opt).is_some_and(|i| {
-                let start = if opt.def.page == larp_game::settings::Page::Engine {
-                    opt.title.map(|v| opt.def.offered(v))
-                } else {
-                    default_value(s, opt)
-                };
-                start.map_or(opt.def.page != larp_game::settings::Page::Engine, |v| (opt.def.choices[i].value - v).abs() >= 1e-4)
+                !change::follows_draw_distance(opt, i)
+                    && shipped_value(s, opt).is_none_or(|v| (opt.def.choices[i].value - v).abs() >= 1e-4)
             });
             (words.label, words.about.to_owned(), report.applies.unwrap_or(applies), default, reset)
         }
@@ -288,7 +284,7 @@ fn info(s: &State, item: Item) -> Info {
             if id == Id::ResetDefaults {
                 return Info { title: label.into(), about: about.into(), ..Info::default() };
             }
-            let applies = if controls::next_start(id) { "Next start" } else { "Now" };
+            let applies = if controls::next_start(id) { "After a restart" } else { "Now" };
             let reset = s.menu.shown_index(item).is_some() || !controls::is_default(id);
             (label, about.into(), applies, controls::default_text(id), reset)
         }
@@ -301,9 +297,15 @@ fn info(s: &State, item: Item) -> Info {
             (words.label, words.about.to_owned(), "Now", default, change::Layout::read(s).moved(&a))
         }
     };
+    let waits = match item {
+        Item::Option(key) => option(s, key).is_some_and(|opt| waits_for_start(s, opt, change::chosen(s, opt))),
+        Item::Control(id) => controls::waits_for_start(id, s.menu.shown_index(item)),
+        Item::Pad(_) => false,
+    };
+    let notice = report.notice.or_else(|| waits.then(|| "Restart the game to apply this change.".into()));
     facts.insert(0, ("Applies".into(), applies.into()));
     facts.push(("Default".into(), default));
-    Info { title: title.into(), notice: report.notice, about, facts, reset }
+    Info { title: title.into(), notice, about, facts, reset }
 }
 
 pub(super) fn status(s: &State, item: Item) -> Option<Status> {

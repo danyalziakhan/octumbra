@@ -5222,6 +5222,9 @@ fn resolved_build_flags(
     if top && policy.full_tlas_builds {
         return flags & !PERFORM_UPDATE;
     }
+    if !top && crate::corners::refused(geom_sig) {
+        return flags & !PERFORM_UPDATE;
+    }
     let keep_compaction = policy.keep_blas_compaction;
     if !existing.is_some_and(|s| {
         update_compatible(s, top, flags, geom_sig) && (!keep_compaction || (s.2 ^ flags) & ALLOW_COMPACTION == 0)
@@ -5440,6 +5443,18 @@ mod compaction_tests {
             assert_eq!(compaction_buffer(&post, resolve(true), || Some(42)), Some(&42));
             assert_eq!(compaction_buffer(&post, source.2, || panic!()), Some(&42));
         }
+    }
+
+    #[test]
+    fn only_the_geometry_of_a_refused_build_is_built_in_full_again() {
+        let policy = rt_policy(false, true);
+        let flags = |top, signature| {
+            resolved_build_flags(0x05 | PERFORM_UPDATE, Some((top, true, 0x05, signature)), top, signature, &policy)
+        };
+        crate::corners::note_refused(0x7e5f_0001);
+        assert_eq!(flags(false, 0x7e5f_0001), 0x05);
+        assert_eq!(flags(false, 0x7e5f_0002), 0x05 | PERFORM_UPDATE);
+        assert_eq!(flags(true, 0x7e5f_0001), 0x05 | PERFORM_UPDATE);
     }
 
     #[test]
@@ -6794,7 +6809,7 @@ fn record_jobs(
                 #[cfg(feature = "diagnostics")]
                 l.note_op(|| build_marker(n));
             }
-            if jobs[*k].top || !crate::corners::build(&l4, desc, &jobs[*k].geometries, info.as_ref()) {
+            if jobs[*k].top || !crate::corners::build(&l4, desc, &jobs[*k].geometries, jobs[*k].geom_sig, info.as_ref()) {
                 l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
             }
         }

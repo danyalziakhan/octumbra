@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::settings::{Pick, QUEUED, draw_scale_value, ours, save_choice, save_choices, scaled_default, is_draw_scale_controlled};
-use larp_game::settings::{Page, Setting, Target, When};
+use larp_game::settings::{Setting, Target, When};
 use larp_overlay::settings::Control;
 use crate::modules::gameinput::remap::{self, Set};
 
@@ -49,6 +49,16 @@ pub(super) fn default_value(s: &State, opt: &Opt) -> Option<f64> {
             // Not the title's cap, which is 0 for none.
             .filter(|_| !def.target.in_block() || def.key == "frame_rate" || opt.title.is_none())
             .or_else(|| Some(def.offered(scaled_default(def.key, opt.title?, draw_scale_value(&s.opts))))),
+    }
+}
+
+/// What Octumbra comes with. The title's own value can be another one, as it runs with the levels of Series X.
+pub(super) fn shipped_value(s: &State, opt: &Opt) -> Option<f64> {
+    let def = opt.def;
+    let start = crate::settings::start_choice(def).filter(|_| def.target.in_block());
+    match start.and_then(|text| def.choices.iter().find(|c| c.text == text)) {
+        Some(c) => Some(def.offered(scaled_default(def.key, c.value, draw_scale_value(&s.opts)))),
+        None => default_value(s, opt),
     }
 }
 
@@ -495,13 +505,8 @@ pub(super) fn first_person(s: &mut State) {
 pub(super) fn change(s: &mut State, o: usize, mut to: Pick) {
     let reset = to.is_none();
     // A reset writes the choice by name, unless it follows another setting.
-    if to.is_none() && s.opts[o].def.page != Page::Engine {
+    if to.is_none() {
         to = reset_choice(s, &s.opts[o]);
-    }
-    // A reset engine tweak gets the console's level by name.
-    if to.is_none() && s.opts[o].def.page == Page::Engine {
-        let Some(level) = s.opts[o].title.map(|v| s.opts[o].number(v)) else { return };
-        to = s.opts[o].def.choice_index(&level);
     }
     let opt = &mut s.opts[o];
     if opt.env.is_some() || opt.held().is_some() || to.is_some_and(|i| hidden(opt.def, i)) {
@@ -550,7 +555,7 @@ pub(super) fn change(s: &mut State, o: usize, mut to: Pick) {
     let value = to.map_or_else(|| "Default".into(), |i| catalog::choice(def.key, def.choices[i].text));
     let suffix = match &report.tag {
         Some(tag) => format!(" ({tag})"),
-        None if later => ", from the next start".into(),
+        None if later => ". Restart the game to apply it.".into(),
         None => String::new(),
     };
     s.menu.report(Ok(()), &format!("{label}: {value}{suffix}"));

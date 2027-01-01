@@ -27,7 +27,7 @@ const definitions = [
   { key: 'controller_trigger_strength', label: 'Trigger strength', defaultDetail: '10', choices: strengths },
   { key: 'controller_trigger_aim', label: 'Aim trigger', defaultDetail: 'match trigger strength', choices: ['off', ...strengths] },
   { key: 'shadow_resolution', label: 'Shadow resolution', defaultDetail: '2048', choices: ['1024'] },
-  { key: 'bvh_quality', label: 'Ray tracing structure', advanced: true, consoleLevels: ['low', 'high', 'ultra'], choices: ['low', 'medium', 'high', 'ultra'] },
+  { key: 'bvh_quality', label: 'Ray tracing structure', advanced: true, consoleLevels: ['low', 'high', 'ultra'], startChoice: 'ultra', choices: ['low', 'medium', 'high', 'ultra'] },
 ]
 
 function fixture(values = {}, console = 'series-x') {
@@ -65,8 +65,11 @@ test('an engine tweak offers its levels only and shows the one of the console', 
   assert.deepEqual(row({}).options.map(o => o.value), ['low', 'medium', 'high', 'ultra'])
   assert.equal(row({}).options.find(o => o.selected).value, 'high')
   assert.equal(row({}, 'series-s').options.find(o => o.selected).value, 'low')
-  assert.equal(row({}).modified, false)
-  assert.equal(row({ bvh_quality: 'medium' }).modified, true)
+  // Octumbra comes with the levels of PS5 Pro, whichever console is chosen.
+  for (const console of ['series-s', 'series-x']) {
+    assert.equal(row({ bvh_quality: 'ultra' }, console).modified, false)
+    assert.equal(row({ bvh_quality: 'high' }, console).modified, true)
+  }
 })
 
 test('where Auto is a real choice it says Auto and is in the list once', async () => {

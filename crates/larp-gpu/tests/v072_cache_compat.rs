@@ -163,7 +163,7 @@ fn pipeline_keys() {
     // names of the pipelines without one stay (`places_lookup_encodes_title_and_unlisted_with_generation`),
     // and so do all of them with the option off: measured, 6857 of 6857 were
     // read from an earlier build's cache, and 45 of 6859 made again with it on.
-    // The forms of `shaders/forms` moved the identity, because `active` may return one.
+    // The forms for raw reflections and hit corners moved the identity, because `active` may return one.
     pin(
         "warm identity",
         [
@@ -176,7 +176,7 @@ fn pipeline_keys() {
                 "fn folder()",
             )),
         ],
-        "12d8162da7d64bee8bdc221879addc2c8217b04acdbd0584873e2ed06f07b43c",
+        "bd369e06272d5ddb38311afb8e706dd66278caacf781d1f3cfb54540cb32bd91",
     );
     pin(
         "pipeline keys",

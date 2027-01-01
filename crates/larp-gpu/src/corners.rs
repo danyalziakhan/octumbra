@@ -10,7 +10,7 @@
 //! Function numbers and layouts are those of NVIDIA's `nvapi.h` (MIT).
 
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use smallvec::SmallVec;
@@ -243,6 +243,23 @@ pub(crate) fn sizes(device: &ID3D12Device, inputs: &Inputs, geometries: &[D3D12_
     }))
 }
 
+static ANY_REFUSED: AtomicBool = AtomicBool::new(false);
+/// The geometry signatures of the builds NVAPI refused.
+static REFUSED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+pub(crate) fn note_refused(signature: u64) {
+    let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    if !refused.contains(&signature) {
+        refused.push(signature);
+    }
+    ANY_REFUSED.store(true, Ordering::Release);
+}
+
+/// Whether a structure of this geometry may have been recorded empty. An update of an empty one is not valid.
+pub(crate) fn refused(signature: u64) -> bool {
+    ANY_REFUSED.load(Ordering::Acquire) && REFUSED.lock().unwrap_or_else(|e| e.into_inner()).contains(&signature)
+}
+
 /// Records the build of a readable bottom level. False where the plain call records it.
 /// A build NVAPI refuses is recorded empty: no ray hits it, so no program reads what is not there.
 ///
@@ -252,6 +269,7 @@ pub(crate) unsafe fn build(
     list: &ID3D12GraphicsCommandList4,
     desc: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
     geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC],
+    signature: u64,
     post: Option<&PostBuild>,
 ) -> bool {
     let Some(api) = api().filter(|_| !geometries.is_empty()) else { return false };
@@ -273,6 +291,7 @@ pub(crate) unsafe fn build(
     if status != 0 {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| tracing::warn!(status, "host ray tracing: a structure could not be built and stays empty"));
+        note_refused(signature);
         let empty = emptied(desc);
         // SAFETY: as the caller's. No geometry is read, and the result is smaller than the one sized.
         unsafe { list.BuildRaytracingAccelerationStructure(&empty, post.map(std::slice::from_ref)) };

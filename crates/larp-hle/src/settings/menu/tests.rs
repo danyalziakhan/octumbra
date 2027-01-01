@@ -403,6 +403,48 @@ fn ray_traced_sun_shadows_wait_for_restart_in_both_directions() {
     waits_for_restart("rt_directional_shadows", 0x588);
 }
 
+/// A frame reset for another setting must not bring the new size in either.
+#[test]
+fn the_raymarch_resolution_waits_for_a_restart_and_says_so() {
+    use crate::settings::{BLOCK_SIZE, applying, load};
+    use std::sync::atomic::Ordering;
+    const KEY: &str = "volumetrics_raymarch_resolution_unclamped";
+
+    if !isolated(&[]) { return }
+    let path = std::env::temp_dir().join(format!("larp-{KEY}-{}.ini", std::process::id()));
+    let apply = || {
+        let mut block = [0u8; BLOCK_SIZE];
+        // SAFETY: this test owns a complete, writable settings block.
+        unsafe { applying(block.as_mut_ptr()) };
+        block[0x5e8]
+    };
+    for (was, to) in [("off", 1), ("on", 0)] {
+        std::fs::write(&path, format!("[engine]\n{KEY} = {was}\n")).unwrap();
+        load(path.clone());
+        assert_eq!(apply(), 1 - to);
+        {
+            let mut guard = state();
+            let s = guard.as_mut().unwrap();
+            s.live = true;
+            let i = s.opts.iter().position(|o| o.def.key == KEY).unwrap();
+            let pick = s.opts[i].def.choices.iter().position(|c| c.value == f64::from(to));
+            change(s, i, pick);
+            assert_eq!(s.opts[i].queued, None);
+            assert!(!QUEUED.load(Ordering::Acquire));
+            assert!(s.menu.status.as_ref().unwrap().text.ends_with("Restart the game to apply it."));
+            let view = view::setting(s, Item::Option(KEY));
+            assert_eq!(view.tag.unwrap().text, "Restart required");
+            let info = view::info(s, Item::Option(KEY));
+            assert_eq!(info.notice.as_deref(), Some("Restart the game to apply this change."));
+        }
+        assert_eq!(apply(), 1 - to);
+        load(path.clone());
+        assert_eq!(apply(), to);
+    }
+    drop(state().take());
+    std::fs::remove_file(path).unwrap();
+}
+
 fn waits_for_restart(key: &str, at: usize) {
     use crate::settings::{BLOCK_SIZE, applying, load};
     use std::sync::atomic::Ordering;
@@ -421,11 +463,14 @@ fn waits_for_restart(key: &str, at: usize) {
     };
     load(path.clone());
     assert_eq!(apply(0), 0);
-    for (choice, saved, title, current, next) in [
-        (Some(1), "medium", 0, 0, 1),
-        (Some(0), "low", 1, 1, 0),
-        (None, "medium", 1, 0, 1),
-    ] {
+    let start = crate::settings::start_choice(larp_game::settings::SETTINGS.iter().find(|s| s.key == key).unwrap());
+    let down = (Some(0), "low", 1, 1, 0);
+    // A reset gives the level Octumbra comes with, so it has to start from another one.
+    let steps = match start {
+        Some("low") => vec![(Some(1), "medium", 0, 0, 1), down, (Some(1), "medium", 0, 0, 1), (None, "low", 1, 1, 0)],
+        _ => vec![(Some(1), "medium", 0, 0, 1), down, (None, "medium", 1, 0, 1)],
+    };
+    for (choice, saved, title, current, next) in steps {
         {
             let mut guard = state();
             let s = guard.as_mut().unwrap();
@@ -1241,9 +1286,10 @@ fn repeat_pause_selection_tab_close_and_reset_commit_the_last_step() {
     assert_eq!(option(&s, key).unwrap().wanted, Some(1));
     press(&mut s, UP);
     press(&mut s, RESET);
-    assert_eq!(option(&s, key).unwrap().wanted, Some(0));
-    assert!(std::fs::read_to_string(&s.path).unwrap().contains("mirror_quality = low"));
-    press(&mut s, RIGHT);
+    // Not the level the title had.
+    assert_eq!(option(&s, key).unwrap().wanted, Some(2));
+    assert!(std::fs::read_to_string(&s.path).unwrap().contains("mirror_quality = high"));
+    press(&mut s, LEFT);
     press(&mut s, NEXT_PAGE);
     assert_eq!(option(&s, key).unwrap().wanted, Some(1));
     press(&mut s, PREV_PAGE);
@@ -1426,6 +1472,34 @@ fn advanced_defaults_include_the_draw_distance() {
     let lod = s.opts.iter_mut().find(|o| o.def.key == "lod_scale").unwrap();
     lod.wanted = lod.def.choice_index("1");
     assert_eq!(shown(&s, "lod_scale"), 0.5);
+}
+
+#[test]
+fn nothing_is_marked_as_changed_with_a_new_settings_file() {
+    use crate::console::{self, Console};
+    let mut s = open_menu();
+    console::set(Console::SeriesX);
+    s.file = file::File::parse(&file::default_text(crate::settings::first_level));
+    s.opts = crate::settings::options(&s.path, &s.file);
+    for opt in &mut s.opts {
+        opt.env = None;
+        // The title runs as Series X. What it saved itself does not count either.
+        opt.title = match larp_game::settings::console_levels(opt.def.key) {
+            Some(levels) => opt.def.choice_index(levels[1]).map(|i| opt.def.choices[i].value),
+            None if opt.def.target.in_block() => opt.def.choices.last().map(|c| c.value),
+            None => None,
+        };
+    }
+    let rows = Tab::ALL.iter().flat_map(|&tab| catalog::groups(tab)).flat_map(|group| group.items);
+    let keys: Vec<_> = rows.filter_map(|item| if let Item::Option(key) = item { Some(*key) } else { None }).collect();
+    assert!(keys.contains(&"rt_local_shadows") && keys.contains(&"motion_blur_strength"));
+    for key in keys {
+        assert!(!view::setting(&s, Item::Option(key)).changed, "{key}");
+    }
+    let marked = |s: &State, key| view::setting(s, Item::Option(key)).changed;
+    let traced = s.opts.iter().position(|o| o.def.key == "rt_local_shadows").unwrap();
+    s.opts[traced].wanted = s.opts[traced].def.choice_index("low");
+    assert!(marked(&s, "rt_local_shadows"), "the level of Series X is not what Octumbra comes with");
 }
 
 #[test]

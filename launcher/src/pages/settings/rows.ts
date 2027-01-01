@@ -1,4 +1,4 @@
-import { engineOverrides } from '../../console-profile'
+import { changedTweaks } from '../../console-profile'
 import { controllerGroups, gameTabPathKeys, hdrSliderFields, icons, padActionOf, remapFieldsOf } from '../../controls'
 import { renderSubviewLink } from './links'
 import { engineGroups, groups } from './sections'
@@ -69,7 +69,7 @@ function group(label: string, contents: string): string {
 }
 
 function renderEngineOverrides(): string {
-  const count = engineOverrides().length
+  const count = changedTweaks().length
   return `<div class="engine-tweaks">
     <h2 class="engine-title">Engine tweaks</h2>
     ${count ? `<div class="engine-changes"><span>${esc(count)} changed</span>

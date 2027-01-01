@@ -140,7 +140,7 @@ export const settingCopy: Record<string, SettingCopy> = {
     impact: { GPU: 1 },
   },
   bloom: { label: 'Bloom', description: 'Glow around bright lights and surfaces.' },
-  lens_flares: { label: 'Lens flares', description: 'Flares and streaks that bright light, such as the sun, draws across the lens.' },
+  lens_flares: { label: 'Lens flares', description: 'Flares, stars and streaks around bright lights, such as lamps and the sun.' },
   vignette: { label: 'Vignette', description: 'Darkens the corners in some scenes. Usually off in normal play.' },
   aim_vignette: {
     label: 'Aim and speed vignette',
@@ -152,6 +152,8 @@ export const settingCopy: Record<string, SettingCopy> = {
   },
   heat_haze: { label: 'Heat haze', description: 'Shimmer above hot roads and engines.' },
   film_grain: { label: 'Film grain', description: 'Fine noise over the picture, like on film. Only some scenes and effects use it. Usually off in normal play.' },
+  lamp_shadow_smoothing: { label: 'Smoother lamp shadows', description: 'Reduces the grain of ray-traced local shadows. Does nothing when those are on Low.' },
+  fog_smoothing: { label: 'Smoother fog and clouds', description: 'Removes the grain from fog, clouds and light shafts.' },
   lens_distortion: { label: 'Lens distortion', description: 'Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.' },
   neural_rendering: {
     label: 'Neural Rendering',
@@ -416,7 +418,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   water_surface_wave_sim_quality: { label: 'Surface waves' },
   water_tessellation_quality: { label: 'Water surface detail' },
   volumetrics_lighting_quality: { label: 'Fog lighting' },
-  volumetrics_raymarch_resolution_unclamped: { label: 'Uncapped fog resolution' },
+  volumetrics_raymarch_resolution_unclamped: { label: 'Volumetrics raymarch resolution unclamped' },
   texture_streaming_quality: { label: 'Texture streaming' },
   max_tex_upgrades_per_frame: { label: 'Texture upgrades per frame' },
   manual_mip_bias: { label: 'Texture detail bias' },

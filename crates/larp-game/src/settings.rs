@@ -105,6 +105,9 @@ pub enum Target {
     /// The block size of large 3D model buffers (`larp_gpu::pieces`
     /// `ask_small_geometry_blocks`): 0 chosen for the card (default), 1 always 1 MB.
     SmallGeometryBlocks,
+    /// Less grain in fog and in ray-traced lamp shadows (`larp_gpu::smoothing`): 0 as the title, 1 on (default).
+    FogSmoothing,
+    LampShadowSmoothing,
     /// Whether the camera flight after loading a save is left out (`apps/larp` `startup`):
     /// 0 as the title (default), 1 left out.
     FasterStartup,
@@ -209,6 +212,7 @@ impl Target {
             Target::TextureSharpness => Some("sharp"),
             Target::AnisotropicFiltering => Some("on"),
             Target::SmallGeometryBlocks => Some("off"),
+            Target::FogSmoothing | Target::LampShadowSmoothing => Some("on"),
             Target::FasterStartup => Some("off"),
             Target::MapZoomOut | Target::MapZoomIn => Some("1x"),
             Target::RawReflections => Some("on"),
@@ -296,6 +300,8 @@ impl Target {
             | Target::TextureSharpness
             | Target::AnisotropicFiltering
             | Target::SmallGeometryBlocks
+            | Target::FogSmoothing
+            | Target::LampShadowSmoothing
             | Target::FasterStartup
             | Target::MapZoomOut
             | Target::MapZoomIn
@@ -744,7 +750,7 @@ impl Setting {
     }
 
     /// The choice a player has who never chose one, by name. None where it depends on the card, the display
-    /// or another setting, and for engine tweaks, which have [`CONSOLE_LEVELS`].
+    /// or another setting. An engine tweak starts with its PS5 Pro level.
     pub fn start_choice(&self) -> Option<&'static str> {
         use ControllerOption as C;
         let text = match (self.key, self.target) {
@@ -761,7 +767,7 @@ impl Setting {
             (_, Target::Controller(C::Connection | C::VibrationStrength | C::TriggerStrength)) => return None,
             // In a vehicle a button follows the one on foot.
             (key, _) if key.starts_with("controller_remap_") => return None,
-            _ if self.page == Page::Engine => return None,
+            _ if self.page == Page::Engine => console_levels(self.key)?[2],
             _ => self.target.layer_default()?,
         };
         self.choices.iter().find(|c| c.text == text).map(|c| c.text)
@@ -1607,6 +1613,26 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_DEPTH_OF_FIELD"),
     },
     Setting {
+        key: "fog_smoothing",
+        page: Page::Picture,
+        label: "Smoother fog and clouds",
+        about: "Removes the grain from fog, clouds and light shafts.",
+        target: Target::FogSmoothing,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "lamp_shadow_smoothing",
+        page: Page::Picture,
+        label: "Smoother lamp shadows",
+        about: "Reduces the grain of ray-traced local shadows. Does nothing when those are on Low.",
+        target: Target::LampShadowSmoothing,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
@@ -1656,7 +1682,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "lens_flares",
         page: Page::Picture,
         label: "Lens flares",
-        about: "Flares and streaks that bright light, such as the sun, draws across the lens.",
+        about: "Flares, stars and streaks around bright lights, such as lamps and the sun.",
         target: Target::EffectStrength(EffectStrength::LensFlares),
         choices: PERCENT,
         when: When::Now,
@@ -2006,7 +2032,7 @@ pub const SETTINGS: &[Setting] = &[
     engine_field("vehicle_lod_bias", "Vehicle detail bias", "Detail bias of vehicles.", 0x5d4, Kind::F32, &[c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
     engine_field("vehicle_hd_count", "High-detail vehicles", "Vehicles in high detail at once.", 0x5dc, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0), c("6", 6.0), c("8", 8.0)], When::Now),
     engine_field("volumetrics_lighting_quality", "Volumetric lighting quality", "Quality of the lighting of volumetric effects.", 0x5e0, Kind::I32, QUALITY, When::Reset),
-    engine_field("volumetrics_raymarch_resolution_unclamped", "Volumetric full resolution", "Ray marching of volumetric effects at an unclamped resolution.", 0x5e8, Kind::Bool, SWITCH, When::Reset),
+    engine_field("volumetrics_raymarch_resolution_unclamped", "Volumetrics raymarch resolution unclamped", "Draws fog, clouds and light shafts at half the render size in place of three eighths.", 0x5e8, Kind::Bool, SWITCH, When::Start("it sizes about 75 textures and buffers, made with the renderer")),
     engine_field("water_simulation_quality", "Water simulation quality", "Quality of the water simulation.", 0x604, Kind::I32, QUALITY, When::Reset),
     engine_field("water_surface_wave_sim_quality", "Water wave simulation", "Quality of the water surface wave simulation.", 0x608, Kind::I32, QUALITY, When::Now),
     engine_field("water_tessellation_quality", "Water tessellation", "Tessellation of water.", 0x60c, Kind::I32, QUALITY, When::Now),

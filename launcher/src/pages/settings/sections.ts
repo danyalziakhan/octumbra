@@ -14,6 +14,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
     ['Frame generation', ['frame_generation', 'frame_generator', 'useMfgUnlocker']],
     ['Input delay', ['reflex', 'frame_warp']],
     ['Detail', ['texture_detail', 'texture_cut', 'texture_cut_nearest', 'texture_cut_near', 'texture_cut_middle', 'texture_cut_farther', 'texture_cut_far', 'texture_sharpness', 'anisotropic_filtering', 'draw_scale', 'crowd_density', 'traffic_density']],
+    ['Enhancements', ['lamp_shadow_smoothing', 'fog_smoothing']],
     ['Effects', ['motion_blur_strength', 'depth_of_field', 'dark_edges', 'vignette', 'aim_vignette', 'yellow_tint', 'bloom', 'lens_flares', 'heat_haze', 'lens_distortion', 'film_grain']],
     ['Experimental', ['small_geometry_blocks', ...neuralRenderingFields]],
   ],
@@ -80,7 +81,7 @@ export function settingsSections(): Section[] {
 // Only When::Start settings must wait for another launch. When::Reset
 // settings can also take effect when the game recreates its renderer.
 export const startOnly = new Set([
-  'resolution', 'hdr', 'depth_of_field', 'reflection_quality', 'rt_local_shadows', 'rt_directional_shadows', 'manual_mip_bias', 'enabled', 'prompts', 'texture_sharpness',
+  'resolution', 'hdr', 'depth_of_field', 'reflection_quality', 'rt_local_shadows', 'rt_directional_shadows', 'manual_mip_bias', 'volumetrics_raymarch_resolution_unclamped', 'enabled', 'prompts', 'texture_sharpness',
   'anisotropic_filtering', 'raw_reflections', 'small_geometry_blocks',
   'faster_startup', 'map_zoom_out', 'map_zoom_in',
 ])

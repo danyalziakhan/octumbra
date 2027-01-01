@@ -87,12 +87,20 @@ export function undoConsole(): void {
   views.refreshSettingsViewPreservingFocus()
 }
 
+/** Tweaks that differ from the chosen console. */
 export function engineOverrides(): string[] {
+  const column = consoleColumn()
+  return [...state.definitions.values()]
+    .filter(def => def.consoleLevels && settingValue(def.key, 'saved') !== def.consoleLevels[column]).map(def => def.key)
+}
+
+/** Tweaks that differ from what Octumbra comes with. */
+export function changedTweaks(): string[] {
   return [...state.definitions.values()].filter(def => def.consoleLevels && isTitleModified(def.key)).map(def => def.key)
 }
 
 export function resetEngineOverrides(): void {
-  const settings = Object.fromEntries(engineOverrides().map(key => [key, resetValue(key)]))
+  const settings = Object.fromEntries(changedTweaks().map(key => [key, resetValue(key)]))
   applyEdit({ launch: {}, settings }, 'Reset')
   views.refreshSettingsViewPreservingFocus()
 }

@@ -815,11 +815,11 @@ mod tests {
     }
 
     #[test]
-    fn engine_tweaks_take_no_default() {
+    fn a_reset_engine_tweak_gets_the_level_octumbra_comes_with() {
         let text = "[engine]\nmirror_quality = default\nbvh_quality = Default ; note\n";
         assert!(parse(text).is_empty());
         let edit = |value: &str| Values::from([("mirror_quality".into(), value.into())]);
-        assert!(rewrite(text, &edit("default")).is_err());
+        assert_eq!(rewrite(text, &edit("default")).unwrap(), "[engine]\nmirror_quality = high\n; note\n");
         assert_eq!(rewrite(text, &edit("low")).unwrap(), "[engine]\nmirror_quality = low\n; note\n");
     }
 

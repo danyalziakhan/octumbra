@@ -30,7 +30,7 @@ function fixture(arch = 'ampere') {
     config: { launch: { console: 'series-s', resolution: 'default',
       useMfgUnlocker: false, dlssInt8: 'off' }, paths: { dataDir: 'data', larpExe: 'test' } },
     settingsLoaded: true, hardwarePending: false, hardware: { arch, vramBytes: 12 * 2 ** 30, displayWidth: 1920, displayHeight: 1080 },
-    definitions: new Map(advanced.map(([, key]) => [key, { key, advanced: true, consoleLevels: levels[key] }])),
+    definitions: new Map(advanced.map(([, key]) => [key, { key, advanced: true, consoleLevels: levels[key], startChoice: levels[key][2] }])),
     values: { frame_rate: '40', motion_blur_strength: '5', depth_of_field: 'off', hdr: 'on', gamma: '10', panel_scale: '75%' },
     hdrSliderFields: [], writes: [], pendingSettingWrites: {}, packages: [], runtimesChecked: true,
     listSeparator: () => ', ', esc: String, icons: {}, launchFields, consoleField: launchFields.find(f => f.key === 'console'),
@@ -63,6 +63,19 @@ test('each console sets every engine tweak to its own level and nothing else, on
     }
     assert.match(app.graphicsSummary(), /^PS5 Pro/)
   }
+})
+
+test('a tweak counts as changed when it is not what Octumbra comes with, on each console', () => {
+  const app = fixture()
+  const changed = { 'ps5-pro': () => false, 'series-x': row => row[1] !== row[2], 'series-s': row => row[0] !== row[2] }
+  for (const [id, differs] of Object.entries(changed)) {
+    app.applyConsoleProfile(id)
+    const expected = Object.keys(levels).filter(key => differs(levels[key]))
+    assert.deepEqual(Array.from(app.changedTweaks()).sort(), expected.sort(), id)
+    assert.equal(app.engineOverrides().length, 0)
+  }
+  app.resetEngineOverrides()
+  for (const [key, row] of Object.entries(levels)) assert.equal(app.values[key], row[2], key)
 })
 
 test('only PS5 Pro traces sun and lamp shadows', () => {

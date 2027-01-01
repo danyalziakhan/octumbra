@@ -209,12 +209,12 @@ function consoleColumn(): 0 | 1 | 2 {
   return pro > 0 ? 2 : 1
 }
 
-/** The value a reset gives. */
+/** What Octumbra comes with, and what a reset gives. F10 takes it from the same list. */
 function resetValue(key: string): string {
   const def = state.definitions.get(key)
   // The card is not known until it has been read.
   if (vendor(state.hardware) === 'unknown' && key !== 'upscaler_mode' && cardChoice(key)) return 'default'
-  return def?.consoleLevels?.[consoleColumn()] ?? def?.startChoice ?? cardChoice(key) ?? 'default'
+  return def?.startChoice ?? cardChoice(key) ?? 'default'
 }
 
 function settingValue(key: string, source: 'effective' | 'saved' = 'effective'): string {

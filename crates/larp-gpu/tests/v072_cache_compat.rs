@@ -253,7 +253,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "02c996e2f9cba5e9df6cde2af7c4fb3aaa211faf4a85374bdcea321f8050e55e",
+        "4d03c8d74917a2ab7cb58ab1442841ae1696b2ae95d95413f58859bcb823df15",
     );
 }
 
@@ -308,7 +308,7 @@ fn shipped_replacements() {
             (name, digest)
         })
         .collect();
-    assert_eq!(expected.len(), 198);
+    assert_eq!(expected.len(), 203);
     let mut names = Vec::new();
     for path in files(&dir) {
         let name = path
@@ -496,6 +496,9 @@ b8f5f9bcf479824b1c1b5048e3c82e74fd054e95841475d6ecc51b676f0a406b  a10179ab7eda0d
 eac80916daf5f2e219aba86bd6ffd70c66c7a930180b407d244274b8c6a05214  a25ed0e3d4d521ba.compute.dxil
 4b51a9d7bfc8907caee7bc855ac56f1ade488377563ee6314de3299a94bb8985  a41f0b553a07e79d.compute.dxil
 1ef7a318a7708b89dacd840f5daefd0b86b8079c3025b8ac75e6325ca52025db  a41f0b553a07e79d.compute.views
+dd4af32fb33991269b9993c64756512b3f42353824ce5cfae7189b4540c1103b  a6a6702e5c2a8ba9.mesh.dxil
+6520f4a5c504b6f3b247033425c3c2ce4271e1b82f01d1d21d482aa622db0dcd  a6a6702e5c2a8ba9.mesh.srvs
+0659259c18242616cea5c0602bd6766b699f5deea3e144a9898249b823494982  a6a6702e5c2a8ba9.mesh.tsrvs
 889892c62b63cef3873727a6ddc78581ed1fdde7dcad37f84b4afea2a4d6d6af  a74a0746279f960d.compute.dxil
 36d34a66e2a89bb7e188a36582918c12d393a00448f8aa86ef84fe0153457b9e  a74a0746279f960d.compute.views
 6b3f6fa9dfc887f741f67ed20c82da71b95457631602878171e8424922f4fedd  a96bb7e19625fc8d.compute.dxil
@@ -539,6 +542,8 @@ b7b10ce45f054ac86f7d5e4c524d55e67a01d48d0c2b350028c74867930dc70e  d5f6125b52723f
 e70d0d45452ee829a8895fb7fc68aeec432cf9a0bab381408132e4d2120a6aa0  dbdbf36298727135.compute.dxil
 9b8f516fc98e901b055893712d5806bb4ab8550315e24a0f9098a0d2d1d12dc5  dbdbf36298727135.compute.interface
 ec1d216bf4128d1c3d74126bf2194cdcfc591cb677ce8b28e6051b5af8a4f8c4  dbdbf36298727135.compute.views
+838a6c058d8d4bdf1c76d18ed6effc4d4cec733a44e8144a3360b0efb09ba182  df4b2c7798c14c90.mesh.dxil
+4f3e5fff696e1c94edb878b80305d9b84ffc683aeefa26401327cb4d197c2357  df4b2c7798c14c90.mesh.tsrvs
 b2ef31a9f01a0d4f6145d119919a80e33bb303b0b4673832b047652577e9ab6a  e4a9f58e3acfcf7b.compute.dxil
 7f318032e5f6a62eb156563074d8ed66bcf99a68d4fed2962250dae683037124  e4a9f58e3acfcf7b.compute.interface
 f21bb37e3d7eda0e7c734a3f67a81ef08e78b9533b40a164d95fb02ba11eab97  e8c962358d862e3f.compute.dxil

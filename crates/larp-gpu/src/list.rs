@@ -332,6 +332,15 @@ pub(crate) fn with_recording<R>(
     this: This,
     f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State) -> R,
 ) -> Option<R> {
+    with_recording_after(this, crate::host::HostList::note_gpu_work, f)
+}
+
+/// As [`with_recording`], with `note` to note the work.
+pub(crate) fn with_recording_after<R>(
+    this: This,
+    note: impl FnOnce(&crate::host::HostList),
+    f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State) -> R,
+) -> Option<R> {
     // A title list written down (its table is not one of the two below): the list of ours.
     let this = if this.is_null() { this } else { thin::for_external(this) };
     if this.is_null() {
@@ -346,7 +355,7 @@ pub(crate) fn with_recording<R>(
     // SAFETY: one of our lists, by its table; exclusively recorded on this thread.
     let list = unsafe { recording(this) };
     let host = list.host.as_ref()?;
-    host.note_gpu_work();
+    note(host);
     host.bump_indirect_epoch();
     Some(f(host, &mut list.state))
 }

@@ -1,0 +1,5 @@
+# shift <ud dword>, then <t register> <table root parameter> <entry> <shape>
+shift 18
+0 0 83 raw
+1 0 32 raw
+2 0 62 raw

@@ -5368,6 +5368,9 @@ pub(crate) struct HostList {
     /// or list close (`HostList::queue_barriers` / `flush_pending_barriers`).
     has_pending_barriers: std::sync::atomic::AtomicBool,
     pending_barriers: Mutex<crate::barriers::Batch>,
+    /// Structure builds whose closing wait is held back, so that the next
+    /// call's builds can overlap them. Goes out with the pending barriers.
+    held_builds: Mutex<Option<crate::rt::BuildBatch>>,
     /// A logically closed title recording whose worker left the native list
     /// open. Only the submitter can append commands after that handoff.
     close_state: Mutex<closing::State>,
@@ -13896,6 +13899,7 @@ impl Host {
                 barrier_batches: Mutex::default(),
                 has_pending_barriers: std::sync::atomic::AtomicBool::new(false),
                 pending_barriers: Mutex::default(),
+                held_builds: Mutex::default(),
                 close_state: Mutex::new(if open { closing::State::Open } else { closing::State::Closed }),
                 segments: std::sync::atomic::AtomicU32::new(u32::from(open)),
                 writing: std::sync::atomic::AtomicBool::new(open),
@@ -19238,6 +19242,7 @@ impl HostList {
         }
         if self.has_pending_barriers.swap(false, Ordering::Relaxed) {
             self.pending_barriers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            *self.held_builds.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         self.indirect_epoch.store(0, Ordering::Relaxed);
         self.compute_run.store(0, Ordering::Relaxed);
@@ -19316,6 +19321,7 @@ impl HostList {
     ) {
         let mut pending = self.pending_barriers.lock().unwrap_or_else(|e| e.into_inner());
         if !pending.try_merge(globals, textures) {
+            self.end_held_builds();
             pending.record(&self.list7);
             pending.clear();
             let _ = pending.try_merge(globals, textures);
@@ -19338,6 +19344,8 @@ impl HostList {
         if !self.has_pending_barriers.swap(false, Ordering::Relaxed) {
             return;
         }
+        // The builds came before the title's barriers.
+        self.end_held_builds();
         // As on a merge conflict, record synchronously while this list
         // owns the batch. Keep both Vec allocations for its next barrier.
         let mut pending = self.pending_barriers.lock().unwrap_or_else(|e| e.into_inner());
@@ -19345,10 +19353,45 @@ impl HostList {
         pending.clear();
     }
 
+    /// Records the wait after the held builds, if there are any.
+    fn end_held_builds(&self) {
+        if self.held_builds.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+            // SAFETY: an open list. A null resource covers every unordered access.
+            unsafe { self.list.ResourceBarrier(&[crate::rt::uav_barrier()]) };
+        }
+    }
+
+    /// Whether `builds` can overlap the held ones. If so they count as held too.
+    pub(crate) fn join_held_builds(&self, builds: &[crate::rt::BuildRange]) -> bool {
+        // A barrier of the title's lies between them.
+        if !self.pending_barriers.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return false;
+        }
+        let mut held = self.held_builds.lock().unwrap_or_else(|e| e.into_inner());
+        held.as_mut().is_some_and(|held| held.join(builds))
+    }
+
+    /// Holds the wait after `builds` back until other work or a barrier follows.
+    pub(crate) fn hold_builds(&self, builds: crate::rt::BuildBatch) {
+        self.held_builds.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(builds);
+        self.has_pending_barriers.store(true, Ordering::Relaxed);
+    }
+
+    /// As [`HostList::note_gpu_work`], for builds that decide themselves
+    /// whether the held wait has to come first.
+    pub(crate) fn note_builds(&self) {
+        self.note_commands(|| false);
+    }
+
     /// Commands that cannot modify either twin can retain a synchronized depth region.
     #[inline(always)]
     pub(crate) fn note_gpu_commands(&self, preserves_twin: impl FnOnce() -> bool) {
         self.flush_pending_barriers();
+        self.note_commands(preserves_twin);
+    }
+
+    #[inline(always)]
+    fn note_commands(&self, preserves_twin: impl FnOnce() -> bool) {
         let work = self.gpu_work.load(Ordering::Relaxed);
         let next = work_after_command(work, preserves_twin);
         if next != work {
@@ -26369,6 +26412,27 @@ mod group_plan_tests {
         assert!(!gap.allows(20, 8, 4, |_, _| None));
         assert!(gap.allows(20, 8, 4, |_, _| Some((10, 40))));
         assert!(!gap.allows(9, 8, 4, |_, _| None));
+    }
+
+    #[test]
+    #[ignore = "requires an isolated D3D12 device"]
+    fn held_builds_end_before_other_work_and_a_title_barrier_keeps_calls_apart() {
+        let list = host().expect("D3D12 host").new_list().unwrap();
+        let held = || list.held_builds.lock().unwrap().is_some();
+        assert!(!list.join_held_builds(&[]));
+        list.note_builds();
+        list.hold_builds(crate::rt::BuildBatch::default());
+        list.note_builds();
+        assert!(held() && list.join_held_builds(&[]));
+        list.note_gpu_work();
+        assert!(!held() && !list.join_held_builds(&[]));
+
+        list.hold_builds(crate::rt::BuildBatch::default());
+        list.queue_barriers(&[crate::barriers::Global { sync: [1, 1], access: [0, 0] }], &[]);
+        assert!(held() && !list.join_held_builds(&[]));
+        list.close();
+        assert!(!held());
+        list.release();
     }
 
     #[test]

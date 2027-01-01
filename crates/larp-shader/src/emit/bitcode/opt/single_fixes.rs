@@ -41,6 +41,90 @@ impl Module {
         }
     }
 
+    /// Buffer reads as early as their addresses are known, so that they are fetched together.
+    pub(super) fn reads_together(&mut self) {
+        self.move_up(0, Self::is_load);
+    }
+
+    /// The same, and the texture reads behind them.
+    pub(super) fn textures_together(&mut self) {
+        self.move_up(0, |m, id| m.is_load(id) || m.is_texel(id));
+        self.move_up(0, Self::is_sample);
+    }
+
+    /// A loop takes the texture of one lane, reads it, and goes on with the lanes that have another
+    /// one. The card can read another texture in each lane, so all read their own in one go.
+    ///
+    /// A quad has one texture, as its index does not vary within a triangle. So it stays whole.
+    pub(super) fn read_own_textures(&mut self) {
+        let yes = self.bool(true);
+        let mut repl = vec![None; self.insts.len()];
+        for n in 0..self.blocks.len() {
+            let Some(Term::CondBr(_, next, out)) = self.blocks[n].term else {
+                continue;
+            };
+            let body = &self.blocks[n].body;
+            let handle = body.iter().find(|&&id| self.called(id) == "dx.op.createHandleFromHeap");
+            let (Some(&handle), true) = (handle, next == n) else {
+                continue;
+            };
+            // `chosen >> 5`, with `chosen = helper ? own : first` and `taken = chosen == own && waiting`.
+            let mut index = self.operands_of(handle)[1];
+            if let V::Inst(held) = index
+                && self.called(held) == "dx.op.binary.i32"
+            {
+                // Held to the size of the heap.
+                index = self.operands_of(held)[1];
+            }
+            let Some(&Op::Bin(Bin::LShr, chosen, _)) = self.op_of(index) else {
+                continue;
+            };
+            let Some(&Op::Select(_, own, _)) = self.op_of(chosen) else {
+                continue;
+            };
+            let same = Op::Cmp(pred::EQ, chosen, own);
+            let Some(taken) = body.iter().copied().find(|&id| {
+                matches!(self.insts[id as usize].op, Op::Bin(Bin::And, a, _)
+                    if self.op_of(a) == Some(&same))
+            }) else {
+                continue;
+            };
+            for &phi in &self.blocks[n].phis {
+                let Op::Phi(from) = &self.insts[phi as usize].op else {
+                    continue;
+                };
+                for &(v, block) in from {
+                    if block != n {
+                        repl[phi as usize] = Some(v);
+                    } else if let V::Inst(kept) = v
+                        && let Op::Select(c, read, _) = self.insts[kept as usize].op
+                        && c == V::Inst(taken)
+                    {
+                        repl[kept as usize] = Some(read);
+                    }
+                }
+            }
+            let V::Inst(chosen) = chosen else { continue };
+            repl[chosen as usize] = Some(own);
+            if let Op::Call(_, args) = &mut self.insts[handle as usize].op {
+                args[3] = yes;
+            }
+            self.blocks[n].term = Some(Term::Br(out));
+        }
+        self.rewrite_values(&repl);
+        self.drop_dead();
+    }
+
+    fn is_texel(&self, id: u32) -> bool {
+        let name = self.called(id);
+        name.starts_with("dx.op.textureLoad.") || name.starts_with("dx.op.bufferLoad.")
+    }
+
+    fn is_load(&self, id: u32) -> bool {
+        let name = self.called(id);
+        name.starts_with("dx.op.rawBufferLoad.") || name.starts_with("dx.op.cbufferLoadLegacy.")
+    }
+
     fn dx_args(&self, v: V, name: &str, code: u32) -> Option<&[V]> {
         let Op::Call(f, args) = self.op_of(v)? else {
             return None;
@@ -429,9 +513,9 @@ impl Module {
         order
     }
 
-    /// Moves texture samples up to the first block that has their coordinates, so that they are
-    /// fetched together. Only to a block that the same pixels run, at `floor` or behind it.
-    fn sample_early(&mut self, floor: usize) {
+    /// Moves reads up to the first block that has their operands. Only to a block that the same
+    /// pixels run, at `floor` or behind it.
+    fn move_up(&mut self, floor: usize, is_read: fn(&Self, u32) -> bool) {
         let idom = self.dominator_tree().idom;
         let mut home = HashMap::new();
         for (n, block) in self.blocks.iter().enumerate() {
@@ -448,7 +532,7 @@ impl Module {
         };
         let mut to = HashMap::<u32, usize>::new();
         for n in (0..self.blocks.len()).filter(|&n| idom[n] != usize::MAX) {
-            for &id in self.blocks[n].body.iter().filter(|&&id| self.is_sample(id)) {
+            for &id in self.blocks[n].body.iter().filter(|&&id| is_read(self, id)) {
                 let mut at = n;
                 let mut best = n;
                 while at != floor && Self::dominates(&idom, floor, at) {
@@ -460,7 +544,7 @@ impl Module {
                         if !seen.insert(i) || Self::dominates(&idom, home[&i], at) {
                             continue;
                         }
-                        ready &= self.is_sample(i) || self.is_plain(i);
+                        ready &= is_read(self, i) || self.is_plain(i);
                         todo.extend(inputs(i));
                     }
                     if !ready {
@@ -484,14 +568,20 @@ impl Module {
             }
         }
         // Outer blocks first, so that what moves keeps its order.
-        let order = Self::outer_first(&idom);
-        for &n in &order {
+        for n in Self::outer_first(&idom) {
             for id in std::mem::take(&mut self.blocks[n].body) {
                 let at = to.get(&id).copied().unwrap_or(n);
                 self.blocks[at].body.push(id);
             }
         }
-        // In each block the samples and what they need go before the rest.
+    }
+
+    /// Moves texture samples up, so that they are fetched together. In each block they and what
+    /// they need go before the rest.
+    fn sample_early(&mut self, floor: usize) {
+        self.move_up(floor, Self::is_sample);
+        let idom = self.dominator_tree().idom;
+        let order = Self::outer_first(&idom);
         for &n in order.iter().filter(|&&n| Self::dominates(&idom, floor, n)) {
             let body = std::mem::take(&mut self.blocks[n].body);
             let mut needed = HashSet::new();

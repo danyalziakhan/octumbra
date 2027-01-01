@@ -345,6 +345,10 @@ impl File {
 // system memory on Blackwell with the 616-620 Windows drivers (#552, #576).
 const SHADOW: ReplacementKey = (ReplacementHash(0x191e_caed_66ee_a3b1), "compute");
 
+// Ray tracing tile lists. AMD keeps the translation, which types their flags as R32_UINT.
+const TILE_LISTS: [ReplacementKey; 2] =
+    [(ReplacementHash(0x6735_3810_417f_6c19), "compute"), (ReplacementHash(0x4e9b_58cc_637d_9272), "compute")];
+
 // iws322112 via lucasreis1 (vodka-rdna #51) and m0rsec (VODKA #1192,
 // RX 7900 GRE on RADV). The portable CS_FormulaOperation uses the
 // null slot and shared constant-buffer view from view_heap_layout.hlsli.
@@ -431,12 +435,41 @@ const RAW_MATERIAL: ReplacementKey = (ReplacementHash(0xf0c9_1b4d_2578_f5bf), "c
 
 /// The container digest of the bundled `b1eb5db361c10621`.
 const LAMP_SHADOWS: [u8; 16] = 0x3a6b_be29_3088_7718_9d87_c8cb_fc5b_d143_u128.to_be_bytes();
-/// Its form for `lamp_shadow_smoothing`.
+/// Its form for `rt_local_shadows_smoothing`.
 static SMOOTH_LAMPS: &[u8] = include_bytes!("../../../shaders/forms/b1eb5db361c10621.compute.dxil");
 
-/// What stands in for `code` with `lamp_shadow_smoothing`. None where `code` is a player's own file.
+/// What stands in for `code` with `rt_local_shadows_smoothing`. None where `code` is a player's own file.
 pub(crate) fn smooth_lamps(code: &[u8]) -> Option<&'static [u8]> {
     (code.get(4..20)? == LAMP_SHADOWS).then_some(SMOOTH_LAMPS)
+}
+
+/// The tracers of lamp shadows with new noise in each frame, with the digest of the bundled file each stands for.
+static MOVING_NOISE: [([u8; 16], &[u8]); 5] = [
+    (
+        0x2dbc_fe9e_88b2_8860_5608_c41b_6368_d481_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/96ccb14ef981fd85.compute.dxil"),
+    ),
+    (
+        0xb535_99b8_410e_019c_52aa_98a9_bf2d_b850_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/0e64f14fae060d04.compute.dxil"),
+    ),
+    (
+        0xd2e4_aba6_4a36_15a2_3f3c_e653_7cc9_b01a_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/002e93a6cc2aa355.compute.dxil"),
+    ),
+    (
+        0x0ce9_f7a8_4987_e8d7_624a_b6f4_8e04_41b5_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/07c93bfb77fecebb.compute.dxil"),
+    ),
+    (
+        0x440e_edaf_e5be_3e31_89af_1c00_76cb_3cf0_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/dbdbf36298727135.compute.dxil"),
+    ),
+];
+
+/// What stands in for `code` under Ray Reconstruction. None where `code` is a player's own file.
+pub(crate) fn moving_noise(code: &[u8]) -> Option<&'static [u8]> {
+    MOVING_NOISE.iter().find(|(bundled, _)| code.get(4..20) == Some(bundled)).map(|(_, form)| *form)
 }
 
 /// The container digest of the bundled `34fb51b8a0312e82`.
@@ -650,6 +683,9 @@ impl Replacements {
         }
         // rr-raw:end
         if base.uses_promoted_bindings() && !larp_shader::emit::promote_bindings_enabled() {
+            return None;
+        }
+        if TILE_LISTS.contains(&key) && larp_shader::emit::classifier_uint() {
             return None;
         }
         if key == FACE_RIG && !face_rig_supported(
@@ -1993,8 +2029,12 @@ mod tests {
         }
         hash.update(super::SMOOTH_LAMPS);
         hash.update(super::RAW_BOUNCED_LIGHT);
-        for (_, form) in &super::SECOND_LOOK {
+        for (_, form) in super::SECOND_LOOK.iter().chain(&super::MOVING_NOISE) {
             hash.update(form);
+        }
+        for program in ["96ccb14ef981fd85", "0e64f14fae060d04", "002e93a6cc2aa355", "07c93bfb77fecebb", "dbdbf36298727135"] {
+            let source = format!("{}/../../shaders/replace/{program}.compute.hlsl", env!("CARGO_MANIFEST_DIR"));
+            hash.update(std::fs::read_to_string(source).unwrap().replace("\r\n", "\n").as_bytes());
         }
         hash.update(include_bytes!("../../../shaders/forms/577248728544d74b.fog.compute.dxil"));
         hash.update(include_str!("../../../shaders/replace/hit_corners.hlsli").as_bytes());
@@ -2003,13 +2043,15 @@ mod tests {
             hash.update(std::fs::read_to_string(source).unwrap().replace("\r\n", "\n").as_bytes());
             hash.update(bytes);
         }
-        assert_eq!(hash.finalize().to_hex().as_str(), "3dbf3ecc24675b0223300d88ab7fa8eb93a18845878c676dc64307552fdb91e3");
+        assert_eq!(hash.finalize().to_hex().as_str(), "1ca07ae8a5abaec16b0d214f0bc59a07583de861c44ae22cd0ae3333687f7c1e");
     }
 
     #[test]
     fn a_form_stands_for_the_bundled_file_and_leaves_a_players_file() {
         type Case = (fn(&[u8]) -> Option<&'static [u8]>, [u8; 16], &'static [u8]);
-        let cases: [Case; 2] = [
+        let (noise, noisy) = super::MOVING_NOISE[2];
+        let cases: [Case; 3] = [
+            (super::moving_noise, noise, noisy),
             (super::raw_bounced_light, super::BOUNCED_LIGHT, super::RAW_BOUNCED_LIGHT),
             (super::smooth_lamps, super::LAMP_SHADOWS, super::SMOOTH_LAMPS),
         ];

@@ -1,5 +1,5 @@
-//! `fog_smoothing` and `lamp_shadow_smoothing`: forms of two programs that leave less grain.
-//! Each is a second pipeline beside the usual one, so the settings work while the title runs.
+//! Forms of programs that leave less grain: `fog_smoothing`, `rt_local_shadows_smoothing`, and the tracers of lamp shadows
+//! under Ray Reconstruction. Each is a second pipeline beside the usual one, so a switch works while the title runs.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -24,11 +24,15 @@ const TABLE_SRVS: [(u8, u8, u32, u8); 12] = [
 ];
 const TABLE_UAVS: [(u8, u8, u32, u8); 1] = [(0, 1, 6, 2)];
 
+/// Trace lamp shadows. Their forms change the noise in every frame, which only Ray Reconstruction evens out.
+const TRACERS: [&str; 5] =
+    ["96ccb14ef981fd85", "0e64f14fae060d04", "002e93a6cc2aa355", "07c93bfb77fecebb", "dbdbf36298727135"];
+
 /// What the settings ask for. Counts from the next time the program is bound.
 pub static FOG_ON: AtomicBool = AtomicBool::new(true);
 pub static LAMPS_ON: AtomicBool = AtomicBool::new(true);
 
-/// The form of a pipeline, and its setting.
+/// The form of a pipeline, and what turns it on.
 pub(crate) struct Smooth {
     pub(crate) pso: ID3D12PipelineState,
     setting: &'static AtomicBool,
@@ -40,12 +44,13 @@ impl Smooth {
         self.setting.load(Ordering::Relaxed)
     }
 
-    /// The form of the program `stage` runs, if it is one of the two and runs as the form expects.
+    /// The form of the program `stage` runs, if it has one and runs as the form expects.
     pub(crate) fn of(stage: &Stage, root: &ID3D12RootSignature) -> Option<Self> {
         let hash = stage.shader.hash.as_str();
         let setting = match hash {
             FOG => &FOG_ON,
             LAMPS => &LAMPS_ON,
+            _ if TRACERS.contains(&hash) => &crate::rr::CLEANS,
             _ => return None,
         };
         let usual = !(stage.quad || stage.fallback || stage.lean);
@@ -60,8 +65,10 @@ impl Smooth {
 }
 
 fn code(stage: &Stage, hash: &str) -> Option<&'static [u8]> {
-    if hash == LAMPS {
-        return crate::shader_replace::smooth_lamps(&stage.shader.dxil_bytes_for(false, false, false)?);
+    if hash != FOG {
+        let code = stage.shader.dxil_bytes_for(false, false, false)?;
+        let form = if hash == LAMPS { crate::shader_replace::smooth_lamps } else { crate::shader_replace::moving_noise };
+        return form(&code);
     }
     let translated = stage.translated();
     (!translated.replaced && fits(&translated.host)).then_some(FOG_FORM)

@@ -109,7 +109,7 @@ void comp_main()
         uint _306 = WaveReadLaneFirst(asuint(_301.x));
         uint _312 = WaveReadLaneFirst(uint(asfloat(asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_119 >> 2u) * 4 + 0))), 12u)).y)));
         uint _314 = (((_106 << 1u) & 2u) | (1u & _103)) + (2147483646u & _186);
-        uint _316 = ((_306 & 2u) == 0u) ? _312 : 0u;
+        uint _316 = (MOVING_NOISE || ((_306 & 2u) == 0u)) ? _312 : 0u;
         heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_176 >> 2u) * 4 + 0))), 999999u))[uint2(_270, _271)] = 0.0f.xxxx;
         uint _333 = min((((_112 + 4384u) >> 5u) << 2u), 2147483584u);
         uint _343 = 63u & _196;

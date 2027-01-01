@@ -1,5 +1,5 @@
 # Compiles shaders/forms/*.hlsl beside their sources, with the options of apps/larp/build.rs.
-# Prints the digest of each bundled file a form stands for (LAMP_SHADOWS, BOUNCED_LIGHT and SECOND_LOOK in crates/larp-gpu/src/shader_replace.rs).
+# Prints the digest of each bundled file a form stands for (LAMP_SHADOWS, MOVING_NOISE, BOUNCED_LIGHT and SECOND_LOOK in crates/larp-gpu/src/shader_replace.rs).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dxc = $env:DXC

@@ -121,7 +121,7 @@ void comp_main()
         uint _335 = min((((_119 + 1728u) >> 5u) << 2u), 2147483584u);
         uint _345 = (_259 & 3u) | (_219 << 2u);
         bool _346 = 1u == (1u & (_320 >> 4u));
-        uint _347 = (0u == (2u & _320)) ? uint(asfloat(asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_126 >> 2u) * 4 + 0))), 12u)).y)) : 0u;
+        uint _347 = (MOVING_NOISE || (0u == (2u & _320))) ? uint(asfloat(asuint(table_cbv(asuint(asfloat(_54.Load<uint>((_126 >> 2u) * 4 + 0))), 12u)).y)) : 0u;
         heap_rwtex2d(min(asuint(asfloat(_54.Load<uint>((_167 >> 2u) * 4 + 0))), 999999u))[uint2(_302, _303)] = 0.0f.xxxx;
         uint _364 = min((((_119 + 4384u) >> 5u) << 2u), 2147483584u);
         uint _393 = _291 << 3u;

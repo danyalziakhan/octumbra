@@ -167,7 +167,7 @@ void comp_main()
         uint _371 = (((_104 << 1u) & 2u) | (1u & _101)) + (2147483646u & _222);
         uint _374 = WaveReadLaneFirst(uint(_219.y));
         bool _377 = (1u & (_366 >> 1u)) == 1u;
-        uint _378 = _377 ? 0u : _374;
+        uint _378 = (!MOVING_NOISE && _377) ? 0u : _374;
         heap_RWTexture2D_float4(min(asuint(asfloat(table_lists.Load<uint>((_185 >> 2u) * 4 + 0))), 999999u))[uint2(_360, _361)] = 0.0f.xxxx;
         uint _395 = min((((_110 + 4384u) >> 5u) << 2u), 2147483584u);
         uint _407 = 63u & _230;

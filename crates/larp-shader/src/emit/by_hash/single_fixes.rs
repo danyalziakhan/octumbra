@@ -45,6 +45,18 @@ const LAYERED_FUR: [u64; 8] = [
     0xe7d7_6f8e_aa6a_0360, 0xa11a_c2e3_83d7_13c2, 0x9c70_7380_b6da_2a2b, 0xa780_9ab1_1aac_4484,
 ];
 
+/// A vehicle paint program whose buffer reads wait for each other, although their addresses are known
+/// early. `Module::reads_together` moves them up. The output is the same.
+const EARLY_READS: [u64; 1] = [0x19ac_d330_dacc_8f32];
+
+/// The same for texture reads as well. A program for lamps.
+const EARLY_TEXTURES: [u64; 1] = [0x48e7_4d16_cbfa_45e3];
+
+/// A program for simple models of far objects. It reads three textures in three loops, each loop once for every texture in the
+/// wave. A helper lane leaves such a loop on its own, and its quad then reads a wrong texture level.
+/// `Module::read_own_textures` lets each lane read its own at once.
+const TEXTURE_LOOPS: [u64; 1] = [0x59b1_ba49_4f18_c894];
+
 /// Products of 0 and infinity or NaN. The console's `v_mul_legacy_f32` gives 0, a plain multiply NaN.
 const EXACT_PRODUCTS: [(u64, &[usize]); 7] = [
     // Deferred lighting divides the diffuse color by 1 - reflectance and multiplies it back.
@@ -74,6 +86,10 @@ thread_local! {
 const ROAD_TAG: u64 = 0x4f43_4649_5800_0003;
 const EXACT_TAG: u64 = 0x4f43_4649_5800_0004;
 const FUR_TAG: u64 = 0x4f43_4649_5800_0005;
+const ARRAY_TAG: u64 = 0x4f43_4649_5800_0007;
+const EARLY_TAG: u64 = 0x4f43_4649_5800_0008;
+const TEXTURES_TAG: u64 = 0x4f43_4649_5800_0009;
+const LOOPS_TAG: u64 = 0x4f43_4649_5800_000a;
 
 thread_local! {
     static NUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -120,6 +136,44 @@ pub(crate) fn layered_fur(hash: u64) -> bool {
     LAYERED_FUR.contains(&hash)
 }
 
+pub(crate) fn early_reads(hash: u64) -> bool {
+    #[cfg(test)]
+    if PLAIN.get() {
+        return false;
+    }
+    EARLY_READS.contains(&hash)
+}
+
+pub(crate) fn early_textures(hash: u64) -> bool {
+    #[cfg(test)]
+    if PLAIN.get() {
+        return false;
+    }
+    EARLY_TEXTURES.contains(&hash)
+}
+
+pub(crate) fn texture_loops(hash: u64) -> bool {
+    #[cfg(test)]
+    if PLAIN.get() {
+        return false;
+    }
+    TEXTURE_LOOPS.contains(&hash)
+}
+
+/// A lamp shadow program that keeps an array of 12 words in registers, v5 to v16. Its index is at most 11, as
+/// `11eeb27c2d15980d` holds the lowest and highest word to that. Without a limit, each access is compared with
+/// all registers behind the array as well.
+const SHORT_ARRAY: u64 = 0x2620_6188_6907_2a85;
+
+/// How many registers an indexed read or write can reach.
+pub(crate) fn array_len(hash: u64) -> u8 {
+    #[cfg(test)]
+    if PLAIN.get() {
+        return u8::MAX;
+    }
+    if hash == SHORT_ARRAY && !crate::emit::host_is_amd() { 12 } else { u8::MAX }
+}
+
 pub(super) fn feed(hash: u64, f: &mut Feed) -> bool {
     let number = NUMBER_OR_MASK.contains(&hash);
     if number {
@@ -143,7 +197,23 @@ pub(super) fn feed(hash: u64, f: &mut Feed) -> bool {
     if fur {
         f.u64(FUR_TAG);
     }
-    number || lit.is_some() || road || exact.is_some() || fur
+    let early = early_reads(hash) && !crate::emit::host_is_amd();
+    if early {
+        f.u64(EARLY_TAG);
+    }
+    let textures = early_textures(hash) && !crate::emit::host_is_amd();
+    if textures {
+        f.u64(TEXTURES_TAG);
+    }
+    let loops = texture_loops(hash) && !crate::emit::host_is_amd();
+    if loops {
+        f.u64(LOOPS_TAG);
+    }
+    let array = array_len(hash) != u8::MAX;
+    if array {
+        f.u64(ARRAY_TAG);
+    }
+    number || lit.is_some() || road || exact.is_some() || fur || early || textures || loops || array
 }
 
 #[cfg(test)]

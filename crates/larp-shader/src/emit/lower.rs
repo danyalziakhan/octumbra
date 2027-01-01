@@ -13865,6 +13865,11 @@ impl<'a> Lower<'a> {
                         let Some(x) = inst.read(Reg::V(sreg + k)) else {
                             break;
                         };
+                        // rr-raw:begin
+                        if k >= super::by_hash::single_fixes::array_len(super::by_hash::current_hash()) {
+                            break;
+                        }
+                        // rr-raw:end
                         let x = self.i32_of(x)?;
                         let kk = self.s.m.i32(u32::from(k));
                         let is = self.s.m.cmp(c, pred::EQ, m0, kk);
@@ -13885,6 +13890,12 @@ impl<'a> Lower<'a> {
                         Some(o) => self.i32_of(o)?,
                         None => self.s.m.i32(0),
                     };
+                    // rr-raw:begin
+                    if k >= super::by_hash::single_fixes::array_len(super::by_hash::current_hash()) {
+                        self.write_placed(inst, Reg::V(dreg + k), old, guard);
+                        continue;
+                    }
+                    // rr-raw:end
                     let kk = self.s.m.i32(u32::from(k));
                     let is = self.s.m.cmp(c, pred::EQ, m0, kk);
                     let x = self.s.m.select(c, is, value, old);

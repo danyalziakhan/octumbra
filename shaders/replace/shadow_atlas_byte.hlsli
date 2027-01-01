@@ -39,3 +39,9 @@ uint packed_byte(uint b)
         q = b == 1u ? 0u : b >= 247u ? 63u : q;
     return (q << 2u) | k;
 }
+
+// The tracers' noise stands still in a tile whose caster or lamp moved. Ray Reconstruction takes such dots for detail.
+// Their forms for it use the frame's noise in every tile.
+#ifndef MOVING_NOISE
+#define MOVING_NOISE false
+#endif

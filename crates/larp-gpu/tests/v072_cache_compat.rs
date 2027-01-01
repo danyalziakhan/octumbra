@@ -163,7 +163,7 @@ fn pipeline_keys() {
     // names of the pipelines without one stay (`places_lookup_encodes_title_and_unlisted_with_generation`),
     // and so do all of them with the option off: measured, 6857 of 6857 were
     // read from an earlier build's cache, and 45 of 6859 made again with it on.
-    // The forms for raw reflections and hit corners moved the identity, because `active` may return one.
+    // The forms for raw reflections and hit corners and the tile lists AMD keeps moved the identity, as `active` decides on them.
     pin(
         "warm identity",
         [
@@ -176,7 +176,7 @@ fn pipeline_keys() {
                 "fn folder()",
             )),
         ],
-        "bd369e06272d5ddb38311afb8e706dd66278caacf781d1f3cfb54540cb32bd91",
+        "fe38f1bde032b005039e3653fce390613c92c1bcaa053e71f44aef3bb2c20b32",
     );
     pin(
         "pipeline keys",
@@ -253,7 +253,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "fb06dd4826831e2a53ba13ade1b1cc840a9a2895787ec795ef80900bea0401d4",
+        "02c996e2f9cba5e9df6cde2af7c4fb3aaa211faf4a85374bdcea321f8050e55e",
     );
 }
 
@@ -308,7 +308,7 @@ fn shipped_replacements() {
             (name, digest)
         })
         .collect();
-    assert_eq!(expected.len(), 196);
+    assert_eq!(expected.len(), 198);
     let mut names = Vec::new();
     for path in files(&dir) {
         let name = path
@@ -446,6 +446,7 @@ c3a36e4999f2fa3c5f1a5836d523b9a617403ba7e40a1c8849f2bde9c2f3e069  41d9434155880e
 060fa5c40fcf96c6e182d1faf2f86309e30d496d0a2b9a2bc4d99f86f90d0ba2  47c46db387f30d7e.compute.views
 ab9179b7f9982c85e9b1a6d3de2e8b2d797c53ec701203514f029f28191b3c5f  4e816e1ef600ddcf.compute.dxil
 8cfd2807ff00c3ec4d7e7eeac31ac2e2f60d720d7e126a84ea4381b4167d18dc  4e816e1ef600ddcf.compute.views
+9d3276e02497ca7ceadc1fffac8e9552faf785367b94fdbe465e62a0f3b290dc  4e9b58cc637d9272.compute.dxil
 f7c5dcd0c02c74228991b845990ebb91e0810d6f746957f48cb7292a2dc9da08  51ada146938b49a2.compute.dxil
 dccf0ad09ae51baa5e15b6336ed72ff4a5e480ee2f0669b3011af419f1b98402  51ada146938b49a2.compute.views
 84d93fff9fe35fcb6d40c24a5a6d64d419409893558f756f67dad91d63bbab9d  534b3645dd344ab2.compute.dxil
@@ -456,6 +457,7 @@ cf45aa5ce4682cc6d060b6293a07d569138f4712c827fe27b2059049eb9ec6fa  5f13c9550dc4ab
 3369e75620ab7bc3534e6e47df2dc0c04177ef81795b969a182a17cd50ec2799  5f13c9550dc4ab39.compute.views
 6fc0aaabcf05bd0b8e3e74ee529b12492f44dcab8792424dee293efee417f42d  645f920002a6a43f.compute.dxil
 2212f5068355d78f487bd3cef85fa88228656504306e7a69de30b790b6693549  645f920002a6a43f.compute.views
+958bc67f03e364b1a5d515ffa7bdfd479bea5fc892408b91232affa483d2246e  67353810417f6c19.compute.dxil
 27dcd10f4e35d36ec092de37afefe3401cea9740cd2c0c211a282273042a947b  6871d6e4b3ac9a10.compute.dxil
 1512e093f2cb573c513293a6099d1cd91eb8b3d4be04f334d9a50e3a741ec4c2  693d1d787d4a22eb.compute.dxil
 3110bc3c3d0a6b2a78599f0fd0a476da24417e9f7ddd08ca7890d584210d67e1  693d1d787d4a22eb.compute.views

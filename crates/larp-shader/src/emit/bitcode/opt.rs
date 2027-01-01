@@ -2378,6 +2378,21 @@ impl Module {
         {
             self.cheaper_fur();
         }
+        if crate::emit::by_hash::single_fixes::early_reads(crate::emit::by_hash::current_hash())
+            && !crate::emit::host_is_amd()
+        {
+            self.reads_together();
+        }
+        if crate::emit::by_hash::single_fixes::early_textures(crate::emit::by_hash::current_hash())
+            && !crate::emit::host_is_amd()
+        {
+            self.textures_together();
+        }
+        if crate::emit::by_hash::single_fixes::texture_loops(crate::emit::by_hash::current_hash())
+            && !crate::emit::host_is_amd()
+        {
+            self.read_own_textures();
+        }
         // rr-raw:end
         placed
     }

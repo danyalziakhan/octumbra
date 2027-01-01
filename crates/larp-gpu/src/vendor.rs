@@ -1500,6 +1500,9 @@ mod tests {
             ),
             ("shader/emit/bitcode/opt.rs", "crate::emit::host_is_amd(),"),
             ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
+            ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
+            ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
+            ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
             (
                 "shader/emit/bitcode/opt/values.rs",
                 "let local_masks = crate::emit::host_is_rdna2() && hash != ACTIVATE_RAYS;",
@@ -1512,6 +1515,22 @@ mod tests {
             (
                 "shader/emit/by_hash/single_fixes.rs",
                 "let fur = layered_fur(hash) && !crate::emit::host_is_amd();",
+            ),
+            (
+                "shader/emit/by_hash/single_fixes.rs",
+                "let early = early_reads(hash) && !crate::emit::host_is_amd();",
+            ),
+            (
+                "shader/emit/by_hash/single_fixes.rs",
+                "let textures = early_textures(hash) && !crate::emit::host_is_amd();",
+            ),
+            (
+                "shader/emit/by_hash/single_fixes.rs",
+                "let loops = texture_loops(hash) && !crate::emit::host_is_amd();",
+            ),
+            (
+                "shader/emit/by_hash/single_fixes.rs",
+                "if hash == SHORT_ARRAY && !crate::emit::host_is_amd() { 12 } else { u8::MAX }",
             ),
             (
                 "shader/emit/key.rs",

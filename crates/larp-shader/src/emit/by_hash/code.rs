@@ -467,6 +467,78 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0x8008_2628,
         ],
     },
+    // CS_IrradianceCache_ShadeVerify (5a51983c7d66607b), its two other loops. Each reads the plane it uses, in place
+    // of planes 1 to 7 before the loop. The output is the same.
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0xc32c,
+        to: 0xc364,
+        every_host: false,
+        words: &[], // s_nop
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x13338,
+        to: 0x13370,
+        every_host: false,
+        words: &[], // s_nop
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0xc368,
+        to: 0xc40c,
+        every_host: false,
+        words: &[
+            0xBF0A_883E, // s_cmp_lt_u32 s62, 8
+            0x8538_813E, // s_cselect_b32 s56, s62, 1
+            0x8F38_8538, // s_lshl_b32 s56, s56, 5
+            0x8138_4C38, // s_add_i32 s56, s56, s76
+            0xB7B8_00A0, // s_addk_i32 s56, 0xa0
+            0xF428_0214, // s_buffer_load_dwordx4 s[8:11], s[40:43], s56
+            0x7000_0000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0xD507_004B, // v_mul_legacy_f32 v75, -v63, s9
+            0x2000_133F,
+            0x813E_813E, // s_add_i32 s62, s62, 1
+            0xD52B_004B, // v_fmac_f32 v75, -v62, s8
+            0x2000_113E,
+            0xBF06_153E, // s_cmp_eq_u32 s62, s21
+            0xD52B_004B, // v_fmac_f32 v75, -v59, s10
+            0x2000_153B,
+            0xD503_804B, // v_add_f32 v75, v75, s11 clamp
+            0x0000_174B,
+        ],
+    },
+    Code {
+        len: 84608,
+        fnv: 0x5b95_f6bb_7c3f_aea3,
+        from: 0x13370,
+        to: 0x13428,
+        every_host: false,
+        words: &[
+            0xBF0A_8843, // s_cmp_lt_u32 s67, 8
+            0x8514_8043, // s_cselect_b32 s20, s67, 0
+            0x8F14_8514, // s_lshl_b32 s20, s20, 5
+            0x8114_3D14, // s_add_i32 s20, s20, s61
+            0xB794_00A0, // s_addk_i32 s20, 0xa0
+            0xF428_0316, // s_buffer_load_dwordx4 s[12:15], s[44:47], s20
+            0x2800_0000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0xD507_0047, // v_mul_legacy_f32 v71, -v56, s13
+            0x2000_1B38,
+            0x8143_8143, // s_add_i32 s67, s67, 1
+            0xD52B_0047, // v_fmac_f32 v71, -v57, s12
+            0x2000_1939,
+            0xBF09_4E43, // s_cmp_ge_u32 s67, s78
+            0xD52B_0047, // v_fmac_f32 v71, -v55, s14
+            0x2000_1D37,
+            0xD503_8047, // v_add_f32 v71, v71, s15 clamp
+            0x0000_1F47,
+        ],
+    },
     // rr-raw:end
     // CS_TemporalResolve2_Water (9a33a94e28209a2f). Nerr/larp-nerr
     // f73e22b, via aqu1nex (VODKA #533). Full resolution dispatches

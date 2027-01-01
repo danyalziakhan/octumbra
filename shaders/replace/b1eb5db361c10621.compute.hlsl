@@ -427,7 +427,7 @@ void comp_main()
         heap_RWTexture2D_float4(min(tl_1_288, 999999u))[uint2(_1076, _1074)] = float4(asfloat(_1069), asfloat(_1079), asfloat(_1078), asfloat(_1077));
     }
 #ifdef SMOOTH_LAMP_SHADOWS
-    // The form for `lamp_shadow_smoothing`, after Vodka Continued's filter (GPL-3.0-or-later).
+    // The form for `rt_local_shadows_smoothing`, after Vodka Continued's filter (GPL-3.0-or-later).
     // The title takes 8 taps in a pattern that repeats every 3 pixels, which leaves grain at one ray a pixel.
     // This takes up to 49 even taps, or 121 for the widest. Taps off the pixel's plane are left out.
     // Taps 2 pixels apart print a grid, so the width ends where they would be.

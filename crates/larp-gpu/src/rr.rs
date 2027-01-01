@@ -44,6 +44,8 @@ fn fresh_frames() -> u64 {
 static ASKED_OVERRIDE: AtomicU8 = AtomicU8::new(0);
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 static FAILED_IN_A_ROW: AtomicU64 = AtomicU64::new(0);
+/// Whether Ray Reconstruction cleaned the last picture.
+pub(crate) static CLEANS: AtomicBool = AtomicBool::new(false);
 static USED: AtomicU64 = AtomicU64::new(0);
 static FELL_BACK: AtomicU64 = AtomicU64::new(0);
 static LAST_TAKEN: AtomicU8 = AtomicU8::new(0);
@@ -600,6 +602,7 @@ pub(crate) fn took(by_rr: bool) {
 
 pub(crate) fn eval_succeeded() {
     FAILED_IN_A_ROW.store(0, Relaxed);
+    CLEANS.store(true, Relaxed);
     USED.fetch_add(1, Relaxed);
 }
 
@@ -628,6 +631,7 @@ pub(crate) fn release_raw_picture() {
 }
 
 pub(crate) fn release_guides() {
+    CLEANS.store(false, Relaxed);
     reset_guides(None);
     convert::release_targets();
     water::release();

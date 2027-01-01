@@ -96,7 +96,7 @@ export async function recordOutcome(event, { file } = {}) {
 
 // Best effort: a local logging problem must never change the verification verdict.
 export async function finishTask(event) {
-  if (process.env.OCTUMBRA_EVIDENCE_FIXTURE === '1' || process.env.CI || process.env.NODE_TEST_CONTEXT || process.env.OCTUMBRA_FIXTURE ||
+  if (process.env.CI || process.env.NODE_TEST_CONTEXT || process.env.OCTUMBRA_FIXTURE ||
       process.env.OCTUMBRA_DRY_RUN || process.env.OCTUMBRA_OUTCOMES_DISABLED === '1') return false
   try { return await recordOutcome(event) }
   catch (error) {

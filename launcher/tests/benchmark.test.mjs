@@ -14,7 +14,7 @@ function load(file, bindings, result) {
 
 function fixture(overrides = {}) {
   const calls = []
-  const idle = { active: false, cacheReady: false, downloading: false, virageInstalled: false, virageVersion: '0.7.3', runs: [] }
+  const idle = { active: false, cacheReady: false, downloading: false, virageInstalled: false, virageVersion: '1.1.2', runs: [] }
   const options = modules.find(module => module.fileName === 'render.ts').statements
     .find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'resolutionOptions')
   const resolutionOptions = runInNewContext(launcherScript(options.getText() + '\n;resolutionOptions'), {
@@ -138,4 +138,17 @@ test('PNG report uses its translated heading and finite chart coordinates for in
   })
   assert.ok(labels.includes('Rapport · Atlantic'))
   assert.ok(labels.some(label => label.startsWith('Avec VIrage')))
+})
+
+test('Runs of two VIrage versions cannot be compared', () => {
+  const run = (id, virage) => ({
+    id, virage, status: 'complete', warmup: false, trackHash: 'a', track: 'atlantic', started: 1, variant: 0, repeat: 1,
+    summary: { fps_mean: 60, frametime_p95_ms: 20, frametime_p99_ms: 25 }, settings: {}, passes: [],
+  })
+  const { page, renderBenchmark } = fixture()
+  page.history.runs = [run('first', '1.1.2'), run('same', '1.1.2'), run('old', '0.7.3')]
+  page.selected = ['first']
+  const pick = id => renderBenchmark().match(new RegExp(`id="bench-pick-${id}"[^>]*>`))[0]
+  assert.doesNotMatch(pick('same'), /disabled/)
+  assert.match(pick('old'), /disabled title="This run used another track or VIrage version."/)
 })

@@ -269,9 +269,6 @@ pub fn clean_exit(code: u32) {
         {
             session_error("Cannot clear the NR session marker", e);
         }
-        if let Some(session) = crate::pipeline::evidence::session() {
-            session.end();
-        }
     }
     // Last, as it only writes to the log.
     crate::ram::end();

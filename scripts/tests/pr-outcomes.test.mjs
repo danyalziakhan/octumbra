@@ -126,7 +126,7 @@ test('stdin terminal callback records explicit dispositions only in an isolated 
   const { file, rows } = log(t)
   if (process.platform !== 'win32' || !/^F:[\\/]/i.test(file)) return t.skip('requires private F: temp')
   const env = { ...process.env, OCTUMBRA_OUTCOMES_PATH: file, OCTUMBRA_MODEL: 'model-a', OCTUMBRA_HARNESS: 'host' }
-  for (const key of ['CI', 'NODE_TEST_CONTEXT', 'OCTUMBRA_EVIDENCE_FIXTURE', 'OCTUMBRA_FIXTURE',
+  for (const key of ['CI', 'NODE_TEST_CONTEXT', 'OCTUMBRA_FIXTURE',
     'OCTUMBRA_DRY_RUN', 'OCTUMBRA_OUTCOMES_DISABLED']) delete env[key]
   const script = fileURLToPath(new URL('../outcomes.mjs', import.meta.url))
   const callback = fields => {

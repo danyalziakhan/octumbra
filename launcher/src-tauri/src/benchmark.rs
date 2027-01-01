@@ -24,13 +24,13 @@ use crate::{
     settings::{self, DEFAULT, SETTINGS, Values},
 };
 
-const VERSION: &str = "0.7.3";
-const PACKAGE: &str = "virage-v0.7.3-win-x64";
+const VERSION: &str = "1.1.2";
+const PACKAGE: &str = "virage-v1.1.2-win-x64";
 // Matches the SHA256SUMS file of the official release.
-const SHA256: &str = "157326c0b9a89ea5d6f0e2a7c1322a75779559e3c521ba218e2f1e714ef6be3d";
+const SHA256: &str = "387703bc62c8e44c2cbf9a6fe3af3fd9f782b0f5963d8e18be1a2893b0bc84b7";
 
 const PACKAGE_URL: &str =
-    "https://github.com/VIrage-bench/VIrage/releases/download/v0.7.3/virage-v0.7.3-win-x64.zip";
+    "https://github.com/VIrage-bench/VIrage/releases/download/v1.1.2/virage-v1.1.2-win-x64.zip";
 
 /// GitHub redirects a download once to a signed address on its own storage.
 fn package_redirect(url: &reqwest::Url) -> bool {
@@ -162,19 +162,45 @@ struct Metadata {
     octumbra: String,
     virage: String,
     adapter: Option<String>,
+    /// All passes together, worked out once after the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    totals: Option<Summary>,
 }
 
+/// The names are those of VIrage 0.7, so that older runs still show. The aliases are for 1.x.
 #[derive(Deserialize, Serialize)]
 struct Summary {
+    #[serde(alias = "avg_fps")]
     fps_mean: f64,
+    #[serde(alias = "p95_ms")]
     frametime_p95_ms: f64,
+    #[serde(alias = "p99_ms")]
     frametime_p99_ms: f64,
+}
+
+/// VIrage 1.x leaves values out or writes null. Such a summary counts as none.
+fn full_summary<'de, D: serde::Deserializer<'de>>(
+    source: D,
+) -> std::result::Result<Option<Summary>, D::Error> {
+    let value = serde_json::Value::deserialize(source)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Deserialize, Serialize)]
 struct Pass {
     name: String,
+    #[serde(default, deserialize_with = "full_summary")]
     summary: Option<Summary>,
+}
+
+#[derive(Deserialize)]
+struct Document {
+    document: String,
+}
+
+#[derive(Deserialize)]
+struct Documents {
+    passes: Vec<Document>,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +217,7 @@ struct Outcome {
 #[derive(Deserialize)]
 struct Report {
     track: Option<Track>,
+    #[serde(default, deserialize_with = "full_summary")]
     summary: Option<Summary>,
     #[serde(default)]
     passes: Vec<Pass>,
@@ -249,6 +276,37 @@ fn report<T: serde::de::DeserializeOwned>(dir: &Path) -> Option<T> {
     directories(dir)
         .into_iter()
         .find_map(|path| read_json(&path.join("run.json")))
+}
+
+/// The frame times of all passes together. The report of VIrage 1.x has them for each pass only.
+/// The frames lie beside each pass's document, and the third column is the frame time.
+fn totals(dir: &Path) -> Option<Summary> {
+    let run = directories(dir)
+        .into_iter()
+        .find(|path| path.join("run.json").is_file())?;
+    let report: Documents = read_json(&run.join("run.json"))?;
+    let mut times = Vec::new();
+    for pass in report.passes {
+        let frames = fs::read_to_string(run.join(pass.document).with_extension("csv")).ok()?;
+        let rows = frames
+            .lines()
+            .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()));
+        for row in rows {
+            times.push(row.split(',').nth(2)?.parse::<f64>().ok()?);
+        }
+    }
+    let duration: f64 = times.iter().sum();
+    if duration <= 0.0 {
+        return None;
+    }
+    times.sort_by(f64::total_cmp);
+    // The nearest rank, as VIrage takes it for a pass.
+    let at = |share: f64| times[((times.len() - 1) as f64 * share).round() as usize];
+    Some(Summary {
+        fps_mean: 1000.0 * times.len() as f64 / duration,
+        frametime_p95_ms: at(0.95),
+        frametime_p99_ms: at(0.99),
+    })
 }
 
 // Translation keys and driver blob names use a two-digit hex shard.
@@ -314,11 +372,12 @@ pub fn overview(base: &Path, control: &Control, cache_dir: &Path) -> Overview {
                     report.passes,
                 )
             });
+            let totals = meta.totals.take();
             Some(Entry {
                 id,
                 meta,
                 track_hash,
-                summary,
+                summary: summary.or(totals),
                 passes,
             })
         })
@@ -372,6 +431,7 @@ pub fn delete_run(base: &Path, id: &str, control: &Control) -> Result<()> {
 fn complete(dir: &Path) -> bool {
     dir.join("virage.exe").is_file()
         && dir.join("tools/virage.dll").is_file()
+        && dir.join("tools/VIrage-App.exe").is_file()
         && dir.join("manifest.json").is_file()
 }
 
@@ -686,6 +746,7 @@ fn execute_run(
     // Preflight failures can have a reason without complete track or pass data.
     let saved = report::<Outcome>(dir);
     meta.duration = Some(now().saturating_sub(meta.started));
+    meta.totals = totals(dir);
     if cancel.is_cancelled() {
         meta.status = "cancelled".into();
     } else if let Err(error) = &result {
@@ -846,6 +907,7 @@ pub fn run(
                 octumbra: crate::version::CURRENT_VERSION.to_owned(),
                 virage: VERSION.to_owned(),
                 adapter: adapter.clone(),
+                totals: None,
             };
             execute_run(runner, cancel, &dir, &mut meta)?;
             if meta.warmup {
@@ -864,21 +926,29 @@ fn isolate_mods(runner: &mut Command, mods: &Path) {
         .env_remove("LARP_NO_MODS");
 }
 
-/// VIrage refuses a mods folder that still holds its DLL. The core can keep
-/// it open for a moment after the previous run's game exits, so wait for it.
+/// A stopped run leaves VIrage's DLL, track and log in the mods folder, and VIrage then refuses it.
+/// The core can keep the DLL open for a moment after the previous run's game exits, so wait for it.
 fn clear_leftover_mod(mods: &Path) -> Result<()> {
-    let dll = mods.join("virage.dll");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        match fs::remove_file(&dll) {
-            Ok(()) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) if std::time::Instant::now() >= deadline => {
-                anyhow::bail!("Cannot remove {}: {e}", dll.display())
+    for name in ["virage.dll", "virage-track", "VIrage"] {
+        let path = mods.join(name);
+        loop {
+            let removed = if path.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            match removed {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) if std::time::Instant::now() >= deadline => {
+                    anyhow::bail!("Cannot remove {}: {e}", path.display())
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
             }
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -899,6 +969,69 @@ mod tests {
                 .get_envs()
                 .any(|(key, value)| key == "LARP_NO_MODS" && value.is_none())
         );
+    }
+
+    #[test]
+    fn what_a_stopped_run_left_is_removed_from_the_benchmark_mods() {
+        let mods = tempfile::tempdir().unwrap();
+        for folder in ["virage-track", "VIrage"] {
+            fs::create_dir(mods.path().join(folder)).unwrap();
+            fs::write(mods.path().join(folder).join("file"), []).unwrap();
+        }
+        fs::write(mods.path().join("virage.dll"), []).unwrap();
+        clear_leftover_mod(mods.path()).unwrap();
+        assert_eq!(fs::read_dir(mods.path()).unwrap().count(), 0);
+        clear_leftover_mod(mods.path()).unwrap();
+    }
+
+    #[test]
+    fn reports_of_both_virage_generations_are_read() {
+        let old: Report = serde_json::from_str(
+            r#"{"summary":{"fps_mean":50.0,"frametime_p95_ms":30.0,"frametime_p99_ms":40.0},"passes":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.summary.unwrap().frametime_p99_ms, 40.0);
+        let new: Report = serde_json::from_str(
+            r#"{"track":{"sha256":"a"},"summary":{"frames":2,"fps_mean":50.0},"passes":[
+                {"name":"day","summary":{"avg_fps":50.0,"p95_ms":30.0,"p99_ms":40.0,"p50_ms":null}},
+                {"name":"night","summary":{"avg_fps":50.0,"p95_ms":null,"p99_ms":null}},
+                {"name":"late"}]}"#,
+        )
+        .unwrap();
+        assert!(new.summary.is_none());
+        assert_eq!(new.passes[0].summary.as_ref().unwrap().fps_mean, 50.0);
+        assert!(new.passes[1].summary.is_none() && new.passes[2].summary.is_none());
+    }
+
+    #[test]
+    fn frame_times_of_all_passes_make_the_totals() {
+        let base = tempfile::tempdir().unwrap();
+        let run = base.path().join("run");
+        for (pass, times) in [("a", [10.0, 20.0]), ("b", [30.0, 40.0])] {
+            let dir = run.join("virage").join(pass);
+            fs::create_dir_all(&dir).unwrap();
+            let rows: String = times
+                .iter()
+                .map(|ms| format!("0,0.000,{ms:.4},0.00,0,0,0,0,1\n"))
+                .collect();
+            fs::write(
+                dir.join("run_01.csv"),
+                format!("# virage_csv: 1\nframe_idx,elapsed_ms,dt_ms,inst_fps\n{rows}"),
+            )
+            .unwrap();
+        }
+        let report = |second: &str| {
+            fs::write(
+                run.join("run.json"),
+                format!(r#"{{"passes":[{{"document":"virage/a/run_01.json"}},{second}]}}"#),
+            )
+            .unwrap();
+            totals(base.path())
+        };
+        let all = report(r#"{"document":"virage/b/run_01.json"}"#).unwrap();
+        assert_eq!(all.fps_mean, 40.0);
+        assert_eq!((all.frametime_p95_ms, all.frametime_p99_ms), (40.0, 40.0));
+        assert!(report(r#"{"name":"b"}"#).is_none());
     }
 
     #[test]
@@ -957,6 +1090,7 @@ mod tests {
                     octumbra: "test".into(),
                     virage: VERSION.into(),
                     adapter: None,
+                    totals: None,
                 };
                 let mut runner = Command::new("cmd.exe");
                 runner.args(["/C", "exit", "1"]);
@@ -1003,6 +1137,7 @@ mod tests {
                 octumbra: "test".into(),
                 virage: VERSION.into(),
                 adapter: None,
+                totals: None,
             };
             write_metadata(&dir, &meta).unwrap();
             fs::write(
@@ -1074,6 +1209,7 @@ mod tests {
                     octumbra: "test".into(),
                     virage: VERSION.into(),
                     adapter: None,
+                    totals: None,
                 };
                 execute_run(runner, &control.reset(), &dir, &mut meta)?;
             }
@@ -1132,7 +1268,12 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let package = base.path().join("benchmark-tools").join(PACKAGE);
         fs::create_dir_all(package.join("tools")).unwrap();
-        for file in ["virage.exe", "tools/virage.dll", "manifest.json"] {
+        for file in [
+            "virage.exe",
+            "tools/virage.dll",
+            "tools/VIrage-App.exe",
+            "manifest.json",
+        ] {
             fs::write(package.join(file), []).unwrap();
         }
         let control = Control::default();
@@ -1207,6 +1348,7 @@ mod tests {
             octumbra: "test".into(),
             virage: VERSION.into(),
             adapter: None,
+            totals: None,
         };
         let mut runner = Command::new("cmd.exe");
         runner.args(["/C", "exit", "1"]);

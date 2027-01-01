@@ -314,6 +314,15 @@ pub(super) fn legacy_pass() -> blake3::Hash {
         )
         .replace("pub(crate) mod inline_v2;\n\n", "")
         .replace("pub(crate) mod headroom;\n", "")
+        // The evidence collector, removed since.
+        .replace(
+            "mod blobs;\nmod created;\n",
+            "mod blobs;\npub(crate) mod evidence;\npub use evidence::{evidence_device, evidence_prepare, install_evidence};\nmod created;\n",
+        )
+        .replace(
+            "?.host, true),\n    };\n",
+            "?.host, true),\n    };\n    if let Some(session) = evidence::session() && !without {\n        session.prepared_shader(container, &host);\n    }\n",
+        )
         .replace(
             "\n/// Whether startup or loading holds the title for pipeline compiles.\npub(crate) fn bulk_building() -> bool {\n    make::bulk_building()\n}\n",
             "",

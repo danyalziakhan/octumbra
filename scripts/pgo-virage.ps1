@@ -2,13 +2,13 @@
 .SYNOPSIS
 Trains the PGO profile for octumbra.exe with VIrage, or compares two builds on the same routes.
 .DESCRIPTION
-The legs follow pgoTrainLegs in scripts/virage/baseline.v1.json, with the same resolutions,
+The legs follow those of upstream, with the same resolutions,
 upscaler, preset and frame cap, apart from the routes marked `own`.
 Console and graphics options are the player's own, so the runs use
 the pipelines already in the cache. A new executable has no startup pipeline list yet, so
 LARP_LAZY_PIPELINES loads pipelines on demand.
 
-fast-drive is upstream's own route. Upstream's two city tracks are not published. Both city legs
+fast-drive is upstream's own route, flown twice at two speeds. Upstream's two city tracks are not published. Both city legs
 fly VIrage's downtown zone instead, one of them at night.
 
 Nothing in the player's installation, settings, saves or cache is written. The runtimes are read
@@ -61,7 +61,7 @@ $mods = Join-Path $work 'mods'
 # and VIrage refuses results below the game's folder.
 $results = Join-Path $WorkDir 'virage'
 
-foreach ($path in "$Virage\virage.exe", $Game, "$Install\D3D12\D3D12Core.dll", "$Install\dlss\nvngx_dlss.dll") {
+foreach ($path in "$Virage\virage.exe", "$Virage\tools\VIrage-App.exe", $Game, "$Install\D3D12\D3D12Core.dll", "$Install\dlss\nvngx_dlss.dll") {
     if (-not (Test-Path -LiteralPath $path)) { throw "Missing '$path'." }
 }
 if (-not $Check -and (Get-Process 'octumbra*', 'vodka*', 'larp*', 'virage*' -ErrorAction SilentlyContinue)) {
@@ -87,12 +87,14 @@ track = "zones/$zone"
 "@
 }
 # One long flight over the other areas, at half their speed, without loading in between.
+# The drive is a leg of its own, so only its slower pass is part of this one.
 $areas = 'port-gellhorn-road', 'jason-house', 'abismo-key-road', 'atlantic-coast', 'emerald-spring', 'vice-city-downtown-1', 'fast-drive'
 $tour = "[override]`nmotion = `"camera`"`ncamera_nudge_s = 25`n"
 foreach ($area in $areas) {
     $zone = Get-Content -Raw -LiteralPath "$tracks\zones\$area.toml"
     Set-Content -LiteralPath "$tracks\zones\tour-$area.toml" -Value ($zone -replace '(?m)^speed_mps\s*=\s*5\.0', 'speed_mps = 2.5') -NoNewline
     $tour += "`n[[include]]`ntrack = `"zones/tour-$area`"`n"
+    if ($area -eq 'fast-drive') { $tour += "passes = [`"150kmh-day-night`"]`n" }
 }
 Set-Content -LiteralPath "$tracks\leg-tour.toml" -Value $tour
 # A copy of the player's settings, so the runs use the pipelines already in the cache.
@@ -116,6 +118,16 @@ function New-Stage([string]$Name, [string]$Exe, [string]$Shaders) {
     if (Test-Path -LiteralPath "$Install\SDL3.dll") { Copy-Item -LiteralPath "$Install\SDL3.dll" -Destination $stage }
     Copy-Item -LiteralPath $Shaders -Destination "$stage\shader-replace" -Recurse
     $stage
+}
+
+# A stopped run leaves these, and VIrage then refuses the mods folder. A game that is just ending still holds the DLL.
+function Clear-Mods {
+    $until = (Get-Date).AddSeconds(30)
+    while ($left = 'virage.dll', 'virage-track', 'VIrage', 'virage.ini' | ForEach-Object { "$mods\$_" } | Where-Object { Test-Path -LiteralPath $_ }) {
+        Remove-Item -LiteralPath $left -Recurse -Force -ErrorAction SilentlyContinue
+        if ((Get-Date) -gt $until) { throw "Cannot empty '$mods'." }
+        Start-Sleep -Milliseconds 200
+    }
 }
 
 function Invoke-Leg([string]$Stage, [hashtable]$Leg, [string]$Runs, [string]$ProfileFile, [datetime]$Deadline = [datetime]::MaxValue) {
@@ -161,6 +173,9 @@ function Invoke-Leg([string]$Stage, [hashtable]$Leg, [string]$Runs, [string]$Pro
         Write-Host "virage.exe $($arguments -join ' ')"
         return $null
     }
+    Clear-Mods
+    # The recording build is slow. By default one loading pause over two seconds ends the whole run.
+    if ($ProfileFile) { Set-Content -LiteralPath "$mods\virage.ini" -Value "[VIrage]`r`nmax_streaming_pause_ms = 0" -Encoding ASCII }
     $before = Get-Date
     $old = @{}
     # No setting of the player's own may leak into a run.
@@ -190,7 +205,10 @@ function Invoke-Leg([string]$Stage, [hashtable]$Leg, [string]$Runs, [string]$Pro
         Pop-Location
         foreach ($name in $environment.Keys) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
         foreach ($name in $old.Keys) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
-        Remove-Item -LiteralPath "$mods\virage.dll" -ErrorAction SilentlyContinue
+        # VIrage logs every 10 seconds of a flight. The log lies in the mods folder until the run has ended.
+        $flew = [bool](Get-ChildItem -LiteralPath $mods, $Runs -Filter VIrage.log -Recurse -File |
+            Where-Object LastWriteTime -GT $before | Select-String -Pattern 'run_\d+: 10 / ')
+        Clear-Mods
     }
     $report = Get-ChildItem -LiteralPath $Runs -Filter run.json -Recurse | Sort-Object LastWriteTime | Select-Object -Last 1
     if (-not $report) { throw "VIrage wrote no report (exit $code)." }
@@ -201,7 +219,7 @@ function Invoke-Leg([string]$Stage, [hashtable]$Leg, [string]$Runs, [string]$Pro
     }
     Write-Host "$($Leg.tag): new pipelines compiled $($made[0]), new shaders translated $($made[1])"
     Write-Host "$($Leg.tag): $($result.status) (exit $code) $($result.reason)"
-    $result
+    $result | Add-Member -NotePropertyName flew -NotePropertyValue $flew -PassThru
 }
 
 if (-not $Check -and -not (Test-Path -LiteralPath "$cache\.seeded")) {
@@ -259,8 +277,8 @@ foreach ($leg in $legs[2], $legs[1], $legs[0], $trainOnly) {
     $took = (Get-Date) - $legStarted
     if ($took -gt $longest) { $longest = $took }
     Write-Host ('{0}: took {1:N1} minutes' -f $leg.tag, $took.TotalMinutes)
-    # "recording" is a flight cut off by the limit. Anything else recorded only the loading.
-    if ($result.status -notin 'complete', 'contaminated', 'recording') {
+    # A flight cut off by the limit counts too. Anything else recorded only the loading.
+    if (-not $result.flew) {
         Write-Host "$($leg.tag): not used, the flight never ran."
         Get-ChildItem -LiteralPath $raw -Filter "$($leg.tag)-*.profraw" | Remove-Item
     }

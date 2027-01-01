@@ -76,8 +76,7 @@ struct AdapterIdentity {
 }
 
 // The journal already resolves the selected device's LUID. Query that exact
-// adapter, including on hybrid systems. The GPU evidence bridge only publishes
-// driver information for opt-in evidence sessions.
+// adapter, including on hybrid systems.
 fn adapter_identity(luid: u64) -> Option<AdapterIdentity> {
     // d3dkmthk.h: D3DKMT_OPENADAPTERFROMLUID and D3DKMT_QUERYADAPTERINFO.
     #[repr(C)]
@@ -207,9 +206,9 @@ struct WarmedPipelines {
 }
 
 impl WarmedPipelines {
-    fn open(dir: &Path, bucket: blake3::Hash, force: Option<&str>, evidence: bool) -> Self {
+    fn open(dir: &Path, bucket: blake3::Hash, force: Option<&str>) -> Self {
         let path = dir.join(format!("{WARM_PREFIX}{}.bin", bucket.to_hex()));
-        let prior = if evidence || force == Some("1") {
+        let prior = if force == Some("1") {
             super::Fingerprints::new()
         } else {
             super::load_fingerprints(&path, bucket)
@@ -746,11 +745,6 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     let paths = shader_files(paths);
     // As for a run: Windows may otherwise slow a preparation in the background.
     larp_hle::runtime::disable_ecoqos();
-    let evidence = if mode == PrepareMode::Full {
-        crate::evidence::begin(&settings, true)?
-    } else {
-        None
-    };
     larp_hle::settings::prepare_options(&settings);
     let cache_dir = cfg.cache_subdir("shaders")?;
     d3d12x::use_shader_cache(cache_dir.clone());
@@ -779,8 +773,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
             &stub_ps.dxil,
         );
         let force = std::env::var("LARP_PREPARE_FORCE_PIPELINES").ok();
-        let proof = evidence.is_some() || std::env::var_os("LARP_EVIDENCE_TELEMETRY").is_some();
-        Some(WarmedPipelines::open(&cache_dir, bucket, force.as_deref(), proof))
+        Some(WarmedPipelines::open(&cache_dir, bucket, force.as_deref()))
     });
     let mesh_support = device
         .as_ref()
@@ -921,10 +914,6 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         let summary = "prepared     0/0 shaders (no shader containers found)";
         tracing::info!("{summary}");
         println!("{summary}");
-        if let Some(launch) = evidence {
-            check_cache_writes(failures)?;
-            launch.finish_full(0, 0, failures)?;
-        }
         return Ok(());
     }
     let s = stats.into_inner().unwrap();
@@ -989,9 +978,6 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     }
     canaries?;
     cache_result?;
-    if let Some(launch) = evidence {
-        launch.finish_full(s.pipelines, s.done - s.skipped, failures)?;
-    }
     if let Some(warmed) = warmed {
         warmed.save();
     }
@@ -1090,12 +1076,12 @@ mod tests {
     }
 
     fn seeded(dir: &Path, bucket: blake3::Hash) -> WarmedPipelines {
-        let cold = WarmedPipelines::open(dir, bucket, None, false);
+        let cold = WarmedPipelines::open(dir, bucket, None);
         for id in 0..12 {
             assert_eq!(attempt(&cold, id, true, 1), PipelineCheck::Attempted(true));
         }
         cold.save();
-        WarmedPipelines::open(dir, bucket, Some("0"), false)
+        WarmedPipelines::open(dir, bucket, Some("0"))
     }
 
     #[test]
@@ -1129,7 +1115,7 @@ mod tests {
         let off = warm_bucket(GPU, "X", true, false, b"stub");
         assert_ne!(on, off);
         let warm = |bucket| {
-            let cache = WarmedPipelines::open(&dir, bucket, None, false);
+            let cache = WarmedPipelines::open(&dir, bucket, None);
             for id in 0..SAMPLE_SIZE as u8 {
                 assert_eq!(attempt(&cache, id, true, 1), PipelineCheck::Attempted(true));
             }
@@ -1185,7 +1171,7 @@ mod tests {
             }
             assert!(matches!(*lock(&cache.driver), DriverCache::Cold));
             cache.save();
-            let saved = WarmedPipelines::open(&dir, bucket, None, false);
+            let saved = WarmedPipelines::open(&dir, bucket, None);
             assert_eq!(saved.prior.len(), if failure { 11 } else { 12 });
             std::fs::remove_dir_all(dir).unwrap();
         }
@@ -1208,14 +1194,12 @@ mod tests {
     }
 
     #[test]
-    fn evidence_and_force_recheck_every_hit() {
+    fn force_rechecks_every_hit() {
         let (dir, bucket) = warm_fixture();
         let _ = seeded(&dir, bucket);
-        for (force, evidence) in [(Some("1"), false), (None, true)] {
-            let cache = WarmedPipelines::open(&dir, bucket, force, evidence);
-            for id in 0..12 {
-                assert_eq!(attempt(&cache, id, true, 1), PipelineCheck::Attempted(true));
-            }
+        let cache = WarmedPipelines::open(&dir, bucket, Some("1"));
+        for id in 0..12 {
+            assert_eq!(attempt(&cache, id, true, 1), PipelineCheck::Attempted(true));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1252,7 +1236,7 @@ mod tests {
         journal.finish().unwrap();
         drop(journal);
         cache.save();
-        assert_eq!(WarmedPipelines::open(&dir, bucket, None, false).prior.len(), 8);
+        assert_eq!(WarmedPipelines::open(&dir, bucket, None).prior.len(), 8);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1280,7 +1264,7 @@ mod tests {
         cache.save();
         assert!(!old.exists() && !tmp.exists());
         assert!(other.exists() && unrelated.exists() && newer.exists());
-        let next = WarmedPipelines::open(&dir, bucket, None, false);
+        let next = WarmedPipelines::open(&dir, bucket, None);
         assert_eq!(next.prior.len(), 10);
         for id in 0..8 {
             assert_eq!(attempt(&next, id, true, 1), Attempted(true));
@@ -1302,11 +1286,11 @@ mod tests {
         bad[32] ^= 1;
         for bytes in [&bad[..], &bad[..64], &bad[..10], &[]] {
             std::fs::write(&path, bytes).unwrap();
-            let cache = WarmedPipelines::open(&dir, bucket, None, false);
+            let cache = WarmedPipelines::open(&dir, bucket, None);
             assert!(cache.prior.is_empty());
             assert_eq!(attempt(&cache, 0, true, 1), PipelineCheck::Attempted(true));
             cache.save();
-            assert_eq!(WarmedPipelines::open(&dir, bucket, None, false).prior.len(), 1);
+            assert_eq!(WarmedPipelines::open(&dir, bucket, None).prior.len(), 1);
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1317,7 +1301,7 @@ mod tests {
         use PipelineCheck::Attempted;
         let (dir, bucket) = warm_fixture();
         let unavailable = dir.join("missing");
-        let cache = WarmedPipelines::open(&unavailable, bucket, None, false);
+        let cache = WarmedPipelines::open(&unavailable, bucket, None);
         for storage in [None, Some(&cache)] {
             let check = WarmedPipelines::check(storage, HwStage::Cs, b"dxil", || (Attempted(true), Duration::ZERO));
             assert_eq!(check, Attempted(true));

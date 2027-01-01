@@ -147,7 +147,10 @@ pub(crate) fn dlss_chosen() -> bool {
 
 /// The backend Auto would use with the runtimes already prepared for this run.
 pub fn default_upscaler() -> u32 {
-    evidence_upscaler(None, false)
+    if !wanted() || NOT_USED.get().is_some() {
+        return OWN;
+    }
+    resolve_upscaler(DEFAULT, ready)
 }
 
 fn resolve_upscaler(requested: u32, available: impl Fn(u32) -> bool) -> u32 {
@@ -159,28 +162,13 @@ fn resolve_upscaler(requested: u32, available: impl Fn(u32) -> bool) -> u32 {
 }
 
 #[test]
-fn evidence_resolves_auto_and_explicit_backends_like_play() {
+fn auto_and_explicit_backends_need_their_runtime() {
     assert_eq!(resolve_upscaler(DEFAULT, |_| true), DLSS);
     assert_eq!(resolve_upscaler(DEFAULT, |u| u == FSR), FSR);
     assert_eq!(resolve_upscaler(DEFAULT, |u| u == XESS), OWN);
     assert_eq!(resolve_upscaler(DLSS, |u| u == FSR), OWN);
     assert_eq!(resolve_upscaler(XESS, |u| u == XESS), XESS);
     assert_eq!(resolve_upscaler(OWN, |_| true), OWN);
-}
-
-// Play has already probed the runtimes. Full only needs to probe the
-// requested candidates, once, after offline preparation has finished.
-pub(crate) fn evidence_upscaler(requested: Option<u32>, offline: bool) -> u32 {
-    if !wanted() || NOT_USED.get().is_some() {
-        return OWN;
-    }
-    resolve_upscaler(requested.unwrap_or(DEFAULT), |u| {
-        ready(u) || (offline && match u {
-            DLSS => prepare().is_ok(),
-            FSR => crate::fsr::prepare().is_ok(),
-            _ => false,
-        })
-    })
 }
 
 /// The settled output, only after the host has enlarged the write-combined

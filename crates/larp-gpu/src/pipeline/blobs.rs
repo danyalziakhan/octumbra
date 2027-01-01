@@ -1252,9 +1252,6 @@ pub(super) fn cache_summary() -> CacheSummary {
 /// Report cumulative totals at both, without draining counters or flushing the writer.
 pub(super) fn report_cache_reuse(checkpoint: &'static str) {
     let summary = cache_summary();
-    if let Some(session) = super::evidence::session() {
-        session.checkpoint(checkpoint);
-    }
     // Normal launcher logs use info. Distinguish a manifest refresh
     // from driver refusals or a cache that cannot be persisted.
     tracing::info!(

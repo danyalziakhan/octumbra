@@ -156,9 +156,6 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RESIDENCY_IDLE_LOW",
     "LARP_RR_MENU_PLAIN",
     "LARP_PLACED_DROP_EVICT",
-    "LARP_EVIDENCE_TELEMETRY",
-    "LARP_EVIDENCE_INVENTORY",
-    "LARP_EVIDENCE_TEST_SOURCE_FALLBACK",
     "LARP_TEX_BLOCK_MB",
     "LARP_RECORD_PRIORITY",
     "LARP_PRIORITY_BOOST",
@@ -241,8 +238,6 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FASTER_STARTUP",
     // Hooks the title's map (`apps/larp`, `map_zoom`). No shader changes.
     "LARP_MAP_ZOOM_OUT", "LARP_MAP_ZOOM_IN",
-    // Chooses a form of a replacement, which `shader_replace::identity` covers.
-    "LARP_LAMP_SHADOW_SMOOTHING",
     // These change which levels of detail are loaded, not how they are drawn.
     "LARP_TEXTURE_CUT", "LARP_TEXTURE_CUT_NEAREST", "LARP_TEXTURE_CUT_NEAR", "LARP_TEXTURE_CUT_MIDDLE",
     "LARP_TEXTURE_CUT_FARTHER", "LARP_TEXTURE_CUT_FAR",
@@ -630,9 +625,6 @@ pub(crate) fn load() {
     if MANIFEST.set(loaded).is_err() {
         return;
     }
-    if super::evidence::session().is_some() && found == "current" {
-        let _ = ORIGINAL_ENTRIES.set(count);
-    }
     let ms = began.elapsed().as_millis() as u64;
     if count > 0 {
         tracing::info!(
@@ -697,14 +689,6 @@ fn active() -> Option<&'static Loaded> {
     MANIFEST.get().filter(|loaded| {
         loaded.generation == larp_shader::emit::settings_generation() && crate::shader_cache::warm_index_allowed()
     })
-}
-
-// Never count entries built or published during this run as warm reuse.
-static ORIGINAL_ENTRIES: OnceLock<usize> = OnceLock::new();
-
-pub(super) fn original_entries() -> Option<usize> {
-    active()?;
-    ORIGINAL_ENTRIES.get().copied()
 }
 
 /// The mode of a loaded manifest; [`Mode::Off`] without one.
@@ -1369,7 +1353,6 @@ mod tests {
             "LARP_SAFECOPY_SSE2_CUTOFF", "LARP_DSTORAGE_STARVATION_GUARD", "LARP_OPUS_AVX2_SILK", "LARP_HOT_FLAGS_CACHE",
             "LARP_THIN_BOOST_CAP_STREAMING", "LARP_THIN_STEAL_SMALLEST", "LARP_THIN_PREFIX_FLUSH",
             "LARP_STAGE_QUICK_META", "LARP_COPY_SIMPLE_FAST_WRITE", "LARP_COMPACT_TRANSIENT_CACHE",
-            "LARP_EVIDENCE_TELEMETRY", "LARP_EVIDENCE_INVENTORY", "LARP_EVIDENCE_TEST_SOURCE_FALLBACK",
             "LARP_CARD_HEAP_MB", "LARP_TEX_BLOCK_MB", "LARP_COMPACT_TIMING", "LARP_COMPACT_TEXTURES",
             "LARP_PREPARE_FORCE_PIPELINES", "LARP_WEATHER",
             "LARP_PRELOAD", "LARP_PRELOAD_FLUSH_S", "LARP_KEEP_GRAPHICS_PIPELINES", "LARP_KEEP_DRAWN_PIPELINES",
@@ -1583,7 +1566,7 @@ mod tests {
             "LARP_PLACE_MOVE", "LARP_COPY_ADMIT_RESERVE_MB", "LARP_COPY_SLAB_BUDGET", "LARP_COPY_SLAB_BINS", "LARP_COPY_SLAB_REUSE",
             "LARP_BIND_SPARE_TRIM", "LARP_IDLE_INDIRECT_CAP_MB",
             "LARP_ASYNC_CLOSE", "LARP_CBV_SCRATCH_REUSE", "LARP_SECONDARY_MIP_BIAS", "LARP_ANISO_16",
-            "LARP_SMALL_GEOMETRY_BLOCKS", "LARP_FASTER_STARTUP", "LARP_MAP_ZOOM_OUT", "LARP_MAP_ZOOM_IN", "LARP_LAMP_SHADOW_SMOOTHING", "LARP_TEXTURE_CUT_NEAREST", "LARP_TEXTURE_CUT_NEAR", "LARP_TEXTURE_CUT_MIDDLE", "LARP_TEXTURE_CUT_FARTHER", "LARP_TEXTURE_CUT_FAR",
+            "LARP_SMALL_GEOMETRY_BLOCKS", "LARP_FASTER_STARTUP", "LARP_MAP_ZOOM_OUT", "LARP_MAP_ZOOM_IN", "LARP_TEXTURE_CUT_NEAREST", "LARP_TEXTURE_CUT_NEAR", "LARP_TEXTURE_CUT_MIDDLE", "LARP_TEXTURE_CUT_FARTHER", "LARP_TEXTURE_CUT_FAR",
         ] {
             assert!(affects_blobs(OsStr::new(&format!("{key}_EXTRA"))));
             for spelling in [key.to_owned(), key.to_ascii_lowercase()] {

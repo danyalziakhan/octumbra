@@ -187,6 +187,11 @@ function comparable(run: BenchmarkRun): run is Measured {
   return run.status === 'complete' && !run.warmup && !!run.trackHash && run.summary !== null
 }
 
+/** VIrage 0.7 counted presented frames and 1.x counts rendered ones, so versions are not mixed. */
+function sameTest(a: BenchmarkRun, b: BenchmarkRun): boolean {
+  return a.trackHash === b.trackHash && a.virage === b.virage
+}
+
 function selectedRuns(): BenchmarkRun[] {
   return page.selected.flatMap(id => page.history.runs.find(run => run.id === id) ?? [])
 }
@@ -194,13 +199,13 @@ function selectedRuns(): BenchmarkRun[] {
 function selectable(run: BenchmarkRun): boolean {
   const first = selectedRuns()[0]
   return page.selected.includes(run.id) ||
-    (comparable(run) && page.selected.length < MAX_SELECTION && (!first || first.trackHash === run.trackHash))
+    (comparable(run) && page.selected.length < MAX_SELECTION && (!first || sameTest(first, run)))
 }
 
 function unavailableReason(run: BenchmarkRun): string {
   if (!comparable(run)) return 'Only finished runs can be compared.'
   if (page.selected.length >= MAX_SELECTION) return 'Select at most 3 runs.'
-  return 'This run used another track.'
+  return 'This run used another track or VIrage version.'
 }
 
 /** A report uses one to three finished runs of the same track. */
@@ -208,7 +213,7 @@ function reportRuns(): Measured[] | undefined {
   const chosen = selectedRuns()
   const runs = chosen.filter(comparable)
   const first = runs[0]
-  return first && runs.length >= 1 && runs.length === chosen.length && runs.every(run => run.trackHash === first.trackHash)
+  return first && runs.length >= 1 && runs.length === chosen.length && runs.every(run => sameTest(first, run))
     ? runs
     : undefined
 }
@@ -442,7 +447,7 @@ function renderBenchmark(): string {
       <div><h1 id="bench-title">Benchmark</h1><button type="button" class="bench-link" data-bench-link>${brand} · The VIrage Team · GPLv3+</button></div>
       <div class="bench-actions">${head}</div>
     </div>
-    ${version && !busy && !page.history.virageInstalled ? `<p class="setting-desc">First run downloads VIrage (~6.4 MB) from GitHub.</p>` : ''}
+    ${version && !busy && !page.history.virageInstalled ? `<p class="setting-desc">First run downloads VIrage (~11.6 MB) from GitHub.</p>` : ''}
     ${status ? `<div class="page-cols"><div class="page-main bench-main">${options}</div><div class="bench-aside">${status}</div></div>` : `<div class="bench-main">${options}</div>`}
     ${renderLatest()}
     ${renderHistory()}

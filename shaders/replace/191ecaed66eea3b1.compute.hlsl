@@ -948,6 +948,10 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
                         bias_mul = fadd(k_ang, jitter);
                         extra_bias = mul_legacy(k_ang, b_lo);
                     }
+#ifdef SMOOTH_SUN_SHADOWS
+                    // The opposite half turn, with the depth bias that belongs to it.
+                    float sm_z_opp = fmad(fneg(slope_bias), fadd(fsub(bias_mul, jitter), fract_(fadd(jitter, 0.5f))), fsub(sm_z, extra_bias));
+#endif
                     sm_z = fmad(fneg(slope_bias), bias_mul, fsub(sm_z, extra_bias));
 
                     // ---- Atmospheric / cloud-layer shadow attenuation (0x17dc..0x1b1c) ----
@@ -1076,6 +1080,17 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
                     }
 
                     // ---- 3-tap hardware PCF compare (0x1cb0..0x1d60) ----
+#ifdef SMOOTH_SUN_SHADOWS
+                    // The title reads at 2, 1 and 0.5 texels at one turn. Reads in opposite pairs cancel most of the noise.
+                    // One pair at 0.79 texels stands for the two smaller rings and keeps the width of the edge.
+                    Texture2D<float4> sun_map = tex(e_0_360);
+                    float2 sm_at = float2(sm_u, sm_v);
+                    float2 outer_d = float2(p336_2 * (2.0f * j_sin), p336_3 * (0.5f * j_cos));
+                    float outer = sun_map.SampleCmpLevelZero(samp_3, sm_at + outer_d, sm_z) + sun_map.SampleCmpLevelZero(samp_3, sm_at - outer_d, sm_z_opp);
+                    float2 inner_d = float2(p336_2 * (-0.79f * j_cos), p336_3 * (0.1975f * j_sin));
+                    float inner = sun_map.SampleCmpLevelZero(samp_3, sm_at + inner_d, sm_z) + sun_map.SampleCmpLevelZero(samp_3, sm_at - inner_d, sm_z_opp);
+                    float cmp_sum = 0.5f * (outer + 2.0f * inner);
+#else
                     float cmp0 = tex(e_0_360).SampleCmpLevelZero(samp_3,
                         float2(fmad(p336_2, fadd(j_sin, j_sin), sm_u), fmad(p336_3, fmul(0.5f, j_cos), sm_v)), sm_z);
                     float cmp1 = tex(e_0_360).SampleCmpLevelZero(samp_3,
@@ -1083,6 +1098,7 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
                     float cmp2 = tex(e_0_360).SampleCmpLevelZero(samp_3,
                         float2(fmad(p336_2, fmul(0.5f, j_sin), sm_u), fmad(p336_3, fmul(-0.125f, j_cos), sm_v)), sm_z);
                     float cmp_sum = fadd(fadd(cmp0, cmp1), cmp2);
+#endif
                     float sm_vis = fmul(0.333333343f, cmp_sum);
 
                     // ---- 12-tap PCSS blocker search + penumbra rings (0x1d64..0x2564) ----

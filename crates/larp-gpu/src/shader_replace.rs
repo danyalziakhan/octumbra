@@ -443,6 +443,45 @@ pub(crate) fn smooth_lamps(code: &[u8]) -> Option<&'static [u8]> {
     (code.get(4..20)? == LAMP_SHADOWS).then_some(SMOOTH_LAMPS)
 }
 
+/// The container digest of the bundled `191ecaed66eea3b1`.
+const SUN_SHADOWS: [u8; 16] = 0x15cb_477a_26a5_d61a_dc9e_3169_5e45_278b_u128.to_be_bytes();
+/// Its form for `directional_shadows_smoothing`.
+static SMOOTH_SUN: &[u8] = include_bytes!("../../../shaders/forms/191ecaed66eea3b1.compute.dxil");
+
+/// What stands in for `code` with `directional_shadows_smoothing`. None where `code` is a player's own file or that for a faulty driver.
+pub(crate) fn smooth_sun(code: &[u8]) -> Option<&'static [u8]> {
+    (code.get(4..20)? == SUN_SHADOWS).then_some(SMOOTH_SUN)
+}
+
+/// The tracers of the sun's shadows that read the texture of leaves and fences, with the digest of the bundled file each stands for.
+static SUN_LEAVES: [([u8; 16], &[u8]); 5] = [
+    (
+        0xe748_fdc8_2380_7cc3_648b_0031_21f2_3043_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/1250dc0656b3c091.leaves.compute.dxil"),
+    ),
+    (
+        0x57a9_d8e6_d802_f856_175f_4c28_1303_87f1_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/fb515ca95d694c18.leaves.compute.dxil"),
+    ),
+    (
+        0x8042_5d34_c294_c94d_a942_0486_6d51_013e_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/ffd9788ba9fec033.leaves.compute.dxil"),
+    ),
+    (
+        0x02d5_ca8b_b3bc_faef_e170_c7aa_1139_998e_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/693d1d787d4a22eb.leaves.compute.dxil"),
+    ),
+    (
+        0x0179_d108_5399_0b3b_5cdf_8f9f_1548_a8cf_u128.to_be_bytes(),
+        include_bytes!("../../../shaders/forms/7ec122fc9eedf367.leaves.compute.dxil"),
+    ),
+];
+
+/// What stands in for `code` with `rt_directional_shadows_outlines`. None where `code` is a player's own file.
+pub(crate) fn sun_leaves(code: &[u8]) -> Option<&'static [u8]> {
+    SUN_LEAVES.iter().find(|(bundled, _)| code.get(4..20) == Some(bundled)).map(|(_, form)| *form)
+}
+
 /// The tracers of lamp shadows with new noise in each frame, with the digest of the bundled file each stands for.
 static MOVING_NOISE: [([u8; 16], &[u8]); 5] = [
     (
@@ -1685,9 +1724,9 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
             with.root_srvs.push(larp_shader::emit::SLOT_TABLES);
         }
         with.promoted_srvs.clear();
-        with.promoted_table_srvs.clear();
     }
-    with.promoted_bundle = 0;
+    let bundled = std::mem::take(&mut with.promoted_table_srvs);
+    let bundle = std::mem::take(&mut with.promoted_bundle);
     with.promoted_samplers.clear();
     with.promoted_table_uavs.clear();
     if had_abi_opt {
@@ -1754,6 +1793,11 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         with.promoted_table_srvs.push((t_reg, table_slot, entry, shape));
     }
     with.promoted_table_uavs.extend_from_slice(&file.tuavs);
+    // With a table each, the stage could push its pipeline over the root signature's 64 DWORDs. All stages
+    // would then lose their promoted bindings.
+    if with.promoted_table_srvs == bundled && with.root_dwords() > larp_shader::emit::stage_root_cap(with.stage) {
+        with.promoted_bundle = bundle;
+    }
     let undeclared = file.bindings.iter().find_map(|b| {
         let unbounded = b.upper < b.lower || b.upper - b.lower >= 256;
         (unbounded || (b.lower..=b.upper).any(|r| !declared(&with, b, r))).then_some(b)
@@ -2024,15 +2068,20 @@ mod tests {
             include_str!("../../../shaders/replace/940c2635dc1312f4.compute.hlsl"),
             include_str!("../../../shaders/forms/577248728544d74b.fog.compute.hlsl"),
             include_str!("../../../shaders/replace/view_heap_layout.hlsli"),
+            include_str!("../../../shaders/replace/sun_leaf_outline.hlsli"),
         ] {
             hash.update(source.replace("\r\n", "\n").as_bytes());
         }
         hash.update(super::SMOOTH_LAMPS);
         hash.update(super::RAW_BOUNCED_LIGHT);
-        for (_, form) in super::SECOND_LOOK.iter().chain(&super::MOVING_NOISE) {
+        hash.update(super::SMOOTH_SUN);
+        for (_, form) in super::SECOND_LOOK.iter().chain(&super::MOVING_NOISE).chain(&super::SUN_LEAVES) {
             hash.update(form);
         }
-        for program in ["96ccb14ef981fd85", "0e64f14fae060d04", "002e93a6cc2aa355", "07c93bfb77fecebb", "dbdbf36298727135"] {
+        for program in [
+            "96ccb14ef981fd85", "0e64f14fae060d04", "002e93a6cc2aa355", "07c93bfb77fecebb", "dbdbf36298727135", "191ecaed66eea3b1",
+            "1250dc0656b3c091", "fb515ca95d694c18", "ffd9788ba9fec033", "693d1d787d4a22eb", "7ec122fc9eedf367",
+        ] {
             let source = format!("{}/../../shaders/replace/{program}.compute.hlsl", env!("CARGO_MANIFEST_DIR"));
             hash.update(std::fs::read_to_string(source).unwrap().replace("\r\n", "\n").as_bytes());
         }
@@ -2043,14 +2092,17 @@ mod tests {
             hash.update(std::fs::read_to_string(source).unwrap().replace("\r\n", "\n").as_bytes());
             hash.update(bytes);
         }
-        assert_eq!(hash.finalize().to_hex().as_str(), "1ca07ae8a5abaec16b0d214f0bc59a07583de861c44ae22cd0ae3333687f7c1e");
+        assert_eq!(hash.finalize().to_hex().as_str(), "6f4716fa6a1154aa00bb27b154ae3df1c5d3323786c32759a041e22a169f0a35");
     }
 
     #[test]
     fn a_form_stands_for_the_bundled_file_and_leaves_a_players_file() {
         type Case = (fn(&[u8]) -> Option<&'static [u8]>, [u8; 16], &'static [u8]);
         let (noise, noisy) = super::MOVING_NOISE[2];
-        let cases: [Case; 3] = [
+        let (tracer, outlined) = super::SUN_LEAVES[2];
+        let cases: [Case; 5] = [
+            (super::smooth_sun, super::SUN_SHADOWS, super::SMOOTH_SUN),
+            (super::sun_leaves, tracer, outlined),
             (super::moving_noise, noise, noisy),
             (super::raw_bounced_light, super::BOUNCED_LIGHT, super::RAW_BOUNCED_LIGHT),
             (super::smooth_lamps, super::LAMP_SHADOWS, super::SMOOTH_LAMPS),
@@ -2256,6 +2308,64 @@ mod tests {
         assert_eq!(told(), before);
         assert!(!crate::host::hardware_host_attempted());
         assert!(!crate::vendor::selected());
+    }
+
+    /// The leaves' layout: five tables in one bundle and five root views. The folder is the process's, so this
+    /// runs in a child of its own.
+    #[test]
+    fn a_replacement_keeps_the_bundle_only_where_its_own_tables_would_not_fit() {
+        const CHILD: &str = "LARP_TEST_REPLACEMENT_BUNDLE";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        use larp_shader::RootType;
+        use larp_shader::emit::{PROMOTED_CBV_BASE, PROMOTED_SRV_BASE, USER_PROMOTED_SRV_SHIFTS, UserData, stage_root_cap};
+        let tables = |n: u8| (0..n).map(|t| (t, 0, u32::from(t) + 9, 11)).collect::<Vec<_>>();
+        let views = |n: u8| (0..n).map(|t| (PROMOTED_SRV_BASE + t, 0, u32::from(t), 16)).collect::<Vec<_>>();
+        // Tables, root views, whether the file asks for the same tables, the bundle left.
+        let cases = [(5, 5, true, 5), (5, 5, false, 0), (3, 1, true, 0)];
+        let mut files = std::collections::HashMap::new();
+        for (n, &(t, v, same, _)) in cases.iter().enumerate() {
+            let mut file = test_file(1);
+            file.cbvs = vec![(PROMOTED_CBV_BASE, 1, 0), (PROMOTED_CBV_BASE + 1, 1, 1)];
+            file.srvs = views(v);
+            file.tsrvs = tables(t);
+            if !same {
+                file.tsrvs[0].2 = 99;
+            }
+            file.srv_shift_dword = Some(18);
+            files.insert((ReplacementHash(n as u64 + 1), "pixel"), file);
+        }
+        assert!(super::FOLDER.set(Ok(Replacements { files, shadow_od: OnceLock::new(), corners: OnceLock::new() })).is_ok());
+        for (n, &(t, v, _, bundle)) in cases.iter().enumerate() {
+            let mut host = larp_shader::emit::host::stub_ps();
+            host.user_data = vec![UserData {
+                index: 18,
+                slot: 0,
+                root: RootType::Other(USER_PROMOTED_SRV_SHIFTS),
+                dword: 0,
+            }];
+            host.promoted_srvs = views(v);
+            host.promoted_table_srvs = tables(t);
+            host.promoted_bundle = t;
+            assert!(super::apply(&ReplacementHash(n as u64 + 1).to_string(), "pixel", &mut host).is_some());
+            assert_eq!(host.promoted_bundle, bundle);
+            assert_eq!(host.promoted_table_srvs.len(), usize::from(t));
+            if bundle != 0 {
+                assert!(host.root_dwords() <= stage_root_cap(host.stage));
+            }
+        }
     }
 
     /// The game's first lookup of any program waits for the probe, before the

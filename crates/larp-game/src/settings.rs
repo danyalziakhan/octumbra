@@ -105,9 +105,12 @@ pub enum Target {
     /// The block size of large 3D model buffers (`larp_gpu::pieces`
     /// `ask_small_geometry_blocks`): 0 chosen for the card (default), 1 always 1 MB.
     SmallGeometryBlocks,
-    /// Less grain in fog and in ray-traced lamp shadows (`larp_gpu::smoothing`): 0 as the title, 1 on (default).
+    /// Less grain in fog, in ray-traced lamp shadows and at the sun's shadow edges, and the real outline of leaves and
+    /// fences in its ray-traced ones (`larp_gpu::smoothing`): 0 as the title, 1 on (default).
     FogSmoothing,
     LampShadowSmoothing,
+    SunShadowSmoothing,
+    SunShadowOutlines,
     /// Whether the camera flight after loading a save is left out (`apps/larp` `startup`):
     /// 0 as the title (default), 1 left out.
     FasterStartup,
@@ -212,7 +215,7 @@ impl Target {
             Target::TextureSharpness => Some("sharp"),
             Target::AnisotropicFiltering => Some("on"),
             Target::SmallGeometryBlocks => Some("off"),
-            Target::FogSmoothing | Target::LampShadowSmoothing => Some("on"),
+            Target::FogSmoothing | Target::LampShadowSmoothing | Target::SunShadowSmoothing | Target::SunShadowOutlines => Some("on"),
             Target::FasterStartup => Some("off"),
             Target::MapZoomOut | Target::MapZoomIn => Some("1x"),
             Target::RawReflections => Some("on"),
@@ -302,6 +305,8 @@ impl Target {
             | Target::SmallGeometryBlocks
             | Target::FogSmoothing
             | Target::LampShadowSmoothing
+            | Target::SunShadowSmoothing
+            | Target::SunShadowOutlines
             | Target::FasterStartup
             | Target::MapZoomOut
             | Target::MapZoomIn
@@ -948,6 +953,8 @@ pub const CONSOLE_LEVELS: &[(&str, [&str; 3])] = &[
     ("lens_flares_screen_res_div_exponent", ["2", "2", "2"]),
     ("ped_prop_max_texture_quality", ["ultra", "ultra", "ultra"]),
     ("rt_directional_shadows", ["low", "low", "medium"]),
+    // Not a field of the title. Its programs for PS5 Pro read the texture of leaves and fences, the others do not.
+    ("rt_directional_shadows_outlines", ["off", "off", "on"]),
     ("rt_local_shadows", ["low", "low", "medium"]),
     ("rt_lod_light_shadows", ["off", "off", "on"]),
     ("rt_dynamic_shadows", ["on", "on", "on"]),
@@ -1634,6 +1641,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "directional_shadows_smoothing",
+        page: Page::Picture,
+        label: "Smoother sun shadows",
+        about: "Reduces the noise at the edges of sun shadows.",
+        target: Target::SunShadowSmoothing,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
@@ -2015,6 +2032,16 @@ pub const SETTINGS: &[Setting] = &[
     // The title takes a new level only when it makes its renderer, at the start or at a frame reset.
     // Changing this field does not ask for a reset, so a live change has no effect.
     engine_field("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun.", 0x588, Kind::I32, UP_TO_MEDIUM, When::Start("the title takes it up only when it makes its renderer")),
+    Setting {
+        key: "rt_directional_shadows_outlines",
+        page: Page::Engine,
+        label: "Detailed leaf and fence shadows",
+        about: "Leaves and fences cast their real shape in ray-traced sun shadows. Has no effect while Ray-traced sun shadows is set to Low.",
+        target: Target::SunShadowOutlines,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
     // The scene these are traced in (0x84CEA58) is made once, at the start, with 33 instance lists above Low and
     // one at Low. The title reads the field again at any frame reset (0x5B28110), and between Low and the rest it
     // does not hold: turned up, the passes read past the one list (0x4EAB820); turned down, the bit lists shrink to

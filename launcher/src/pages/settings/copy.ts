@@ -152,6 +152,8 @@ export const settingCopy: Record<string, SettingCopy> = {
   },
   heat_haze: { label: 'Heat haze', description: 'Shimmer above hot roads and engines.' },
   film_grain: { label: 'Film grain', description: 'Fine noise over the picture, like on film. Only some scenes and effects use it. Usually off in normal play.' },
+  rt_directional_shadows_outlines: { label: 'Detailed leaf and fence shadows', description: 'Leaves and fences cast their real shape in ray-traced sun shadows. Has no effect while Ray-traced sun shadows is set to Low.' },
+  directional_shadows_smoothing: { label: 'Smoother sun shadows', description: 'Reduces the noise at the edges of sun shadows.' },
   rt_local_shadows_smoothing: { label: 'Smoother ray-traced local shadows', description: 'Reduces the grain in ray-traced local shadows. Has no effect while Ray-traced local shadows is set to Low.' },
   fog_smoothing: { label: 'Smoother fog and clouds', description: 'Removes the grain from fog, clouds and light shafts.' },
   lens_distortion: { label: 'Lens distortion', description: 'Color fringes and bent edges, like from a camera lens. Only some scenes and effects use them. Usually off in normal play.' },

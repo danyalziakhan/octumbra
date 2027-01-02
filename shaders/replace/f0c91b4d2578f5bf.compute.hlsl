@@ -128,6 +128,12 @@ uint raw_off_dyn(uint base_off, uint off)
     return min(max(off, base_off + off), RAW_MAX_OFFSET);
 }
 
+// The title multiplies by rsqrt with 0 * infinity = 0, so the tangents of an empty eye entry stay zero.
+float3 unit(float3 v)
+{
+    return v * rsqrt(max(dot(v, v), 1.17549435e-38f));
+}
+
 float3 decode_oct_snorm2(float2 e)
 {
     float nz = 1.0f - abs(e.x) - abs(e.y);
@@ -537,8 +543,8 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                     float3 eye0 = asfloat(eyeBuf.Load3(raw_off_dyn(eyeBase, eOff)));
                     float3 eye1 = asfloat(eyeBuf.Load3(raw_off_dyn(eyeBase, eOff + 12u)));
                     eyeN = eye1;
-                    eyeT = normalize(eye0 - eye1 * dot(eye0, eye1));
-                    eyeB = normalize(cross(eye0, eye1));
+                    eyeT = unit(eye0 - eye1 * dot(eye0, eye1));
+                    eyeB = unit(cross(eye0, eye1));
 
                     if (gbExt.z < 1.0f)
                     {

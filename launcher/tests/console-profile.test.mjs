@@ -18,7 +18,7 @@ const nodes = [
 ]
 const script = launcherScript(nodes.map(node => node.getText().replace(/^export /, '')).join('\n'))
 const title = readFileSync(new URL('../../crates/larp-game/src/settings.rs', import.meta.url), 'utf8')
-const advanced = [...title.matchAll(/engine_field\("([^"]+)".*/g)]
+const advanced = [...title.matchAll(/engine_field\("([^"]+)".*/g), ...title.matchAll(/key: "([^"]+)",\s*page: Page::Engine/g)]
 const levels = Object.fromEntries([...title.split('CONSOLE_LEVELS:')[1].split('];')[0]
   .matchAll(/\("(\w+)", \["([^"]+)", "([^"]+)", "([^"]+)"\]\)/g)].map(([, key, ...row]) => [key, row]))
 const column = { 'series-s': 0, 'series-x': 1, 'ps5-pro': 2 }
@@ -45,7 +45,7 @@ function fixture(arch = 'ampere') {
 }
 
 test('each console sets every engine tweak to its own level and nothing else, on both vendors', () => {
-  assert.equal(advanced.length, 61)
+  assert.equal(advanced.length, 62)
   for (const arch of ['blackwell', 'rdna3']) {
     const app = fixture(arch)
     app.packages = [{ id: 'streamline', status: 'Verified' }]
@@ -85,6 +85,8 @@ test('only PS5 Pro traces sun and lamp shadows', () => {
 
 test('a tweak that is not in the file shows the level of the console and is never written as default', () => {
   const app = fixture()
+  assert.equal(app.settingValue('rt_directional_shadows_outlines'), 'on')
+  app.values.rt_directional_shadows_outlines = 'off'
   for (const console of ['series-s', 'series-x']) {
     app.config.launch.console = console
     for (const [key, row] of Object.entries(levels)) assert.equal(app.settingValue(key), row[column[console]], key)

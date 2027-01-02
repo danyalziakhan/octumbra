@@ -2393,6 +2393,12 @@ impl Module {
         {
             self.read_own_textures();
         }
+        // The flag is only read again when the module is written.
+        if crate::emit::by_hash::single_fixes::exact_floats(crate::emit::by_hash::current_hash())
+            && !crate::emit::host_is_amd()
+        {
+            self.fast_fp = false;
+        }
         // rr-raw:end
         placed
     }

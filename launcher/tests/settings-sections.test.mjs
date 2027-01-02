@@ -28,8 +28,10 @@ const rust = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const bindings = rust('../src-tauri/src/bindings.rs')
 const title = rust('../../crates/larp-game/src/settings.rs')
 const singles = JSON.parse(bindings.match(/const SINGLE_KEY_ACTIONS:[^=]+= &(\[[^;]+\]);/)[1].replace(/,\s*\]/, ']'))
-const regular = [...title.matchAll(/key: "([^"]+)"[\s\S]*?target: ([^,\n]+)[\s\S]*?when: When::(\w+)/g)]
-const raw = [...title.matchAll(/engine_field\("([^"]+)".*When::(\w+)/g)]
+const described = [...title.matchAll(/key: "([^"]+)"[\s\S]*?target: ([^,\n]+)[\s\S]*?when: When::(\w+)/g)]
+const ownTweaks = described.filter(([text]) => text.includes('page: Page::Engine'))
+const regular = described.filter(setting => !ownTweaks.includes(setting))
+const raw = [...title.matchAll(/engine_field\("([^"]+)".*When::(\w+)/g), ...ownTweaks.map(([text, key, , when]) => [text, key, when])]
 const definitions = [
   ...regular.map(([, key]) => ({ key, advanced: false })),
   ...raw.map(([, key]) => ({ key, advanced: true })),
@@ -131,7 +133,7 @@ test('the search box advertises all three shortcuts', () => {
 test('each editable launcher, title, path and binding setting has exactly one section', () => {
   const sections = settingsSections()
   assert.equal(sections.length, 8)
-  assert.equal(raw.length, 61)
+  assert.equal(raw.length, 62)
   assert.deepEqual(engineGroups.flatMap(([, keys]) => keys).sort(), raw.map(([, key]) => key).sort())
   const actions = [...bindings.match(/const ACTION_KEYS:[^=]+= &(\[[^;]+\]);/)[1].matchAll(/"(\w+)"/g)].map(m => m[1])
   const expected = [

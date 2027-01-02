@@ -14,7 +14,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
     ['Frame generation', ['frame_generation', 'frame_generator', 'useMfgUnlocker']],
     ['Input delay', ['reflex', 'frame_warp']],
     ['Detail', ['texture_detail', 'texture_cut', 'texture_cut_nearest', 'texture_cut_near', 'texture_cut_middle', 'texture_cut_farther', 'texture_cut_far', 'texture_sharpness', 'anisotropic_filtering', 'draw_scale', 'crowd_density', 'traffic_density']],
-    ['Enhancements', ['rt_local_shadows_smoothing', 'fog_smoothing']],
+    ['Enhancements', ['directional_shadows_smoothing', 'rt_local_shadows_smoothing', 'fog_smoothing']],
     ['Effects', ['motion_blur_strength', 'depth_of_field', 'dark_edges', 'vignette', 'aim_vignette', 'yellow_tint', 'bloom', 'lens_flares', 'heat_haze', 'lens_distortion', 'film_grain']],
     ['Experimental', ['small_geometry_blocks', ...neuralRenderingFields]],
   ],
@@ -56,7 +56,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
 // Every engine override that changes something, in the order PC players know. The rest stay out of the menus.
 export const engineGroups: Group[] = [
   ['Motion blur', ['motion_blur_scale', 'motion_blur_limit']],
-  ['Ray tracing', ['rt_directional_shadows', 'rt_local_shadows', 'rt_lod_light_shadows', 'rt_dynamic_shadows', 'bvh_quality']],
+  ['Ray tracing', ['rt_directional_shadows', 'rt_directional_shadows_outlines', 'rt_local_shadows', 'rt_lod_light_shadows', 'rt_dynamic_shadows', 'bvh_quality']],
   ['Lighting', ['lighting_quality', 'global_illumination_quality', 'alpha_transmission', 'subsurface_scatter_quality', 'timecycle_quality', 'lens_flares_screen_res_div_exponent']],
   ['Shadows', ['directional_shadow_quality', 'local_shadow_quality', 'shadow_soft_shadows', 'directional_screen_space_shadow_quality', 'world_height_shadow_quality', 'shadow_grass_shadows', 'shadow_particle_shadows', 'shadow_alpha_shadow_quality', 'shadow_alpha_tinted_shadows']],
   ['Reflections and water', ['reflection_quality', 'mirror_quality', 'water_simulation_quality', 'water_surface_wave_sim_quality', 'water_tessellation_quality']],

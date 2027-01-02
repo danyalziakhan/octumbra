@@ -456,6 +456,7 @@ options! {
             "Fewer moving and parked vehicles take load off the CPU in busy areas.").slider(),
     }
     ENHANCEMENTS("Enhancements") {
+        "directional_shadows_smoothing" => row("Smoother sun shadows", "Reduces the noise at the edges of sun shadows."),
         "rt_local_shadows_smoothing" => row("Smoother ray-traced local shadows",
             "Reduces the grain in ray-traced local shadows. Has no effect while Ray-traced local shadows is set to Low."),
         "fog_smoothing" => row("Smoother fog and clouds", "Removes the grain from fog, clouds and light shafts."),
@@ -601,6 +602,8 @@ options! {
     }
     RAY_TRACING("Ray tracing") {
         "rt_directional_shadows" => row("Ray-traced sun shadows", "Quality of ray-traced shadows cast by the sun."),
+        "rt_directional_shadows_outlines" => row("Detailed leaf and fence shadows",
+            "Leaves and fences cast their real shape in ray-traced sun shadows. Has no effect while Ray-traced sun shadows is set to Low."),
         "rt_local_shadows" => row("Ray-traced local shadows", "Quality of ray-traced shadows cast by nearby lights."),
         "rt_lod_light_shadows" => row("Ray-traced distant lights",
             "Uses ray tracing for shadows cast by distant lights."),
@@ -867,10 +870,11 @@ pub(super) fn sub(key: &str) -> bool {
 }
 
 /// Why a shown setting cannot be changed now, as its tag. The distances only count with Custom.
-/// The title makes no ray-traced local shadows on Low.
+/// On Low the title makes no ray-traced local shadows, and its ray-traced sun shadows are distant only.
 pub(super) fn locked(key: &str, value: &dyn Fn(&str) -> f64) -> Option<&'static str> {
     match key {
         "rt_local_shadows_smoothing" if value("rt_local_shadows") == 0.0 => Some("Off on Low"),
+        "rt_directional_shadows_outlines" if value("rt_directional_shadows") == 0.0 => Some("Off on Low"),
         _ if key.starts_with("texture_cut_") && value("texture_cut") != 2.0 => Some("Custom only"),
         _ => None,
     }
@@ -1132,10 +1136,15 @@ mod tests {
                 assert_eq!(locked(def.key, &|_| mode).is_none(), open, "{}", def.key);
             }
         }
-        for (level, open) in [(0.0, false), (1.0, true)] {
-            let value = |key: &str| if key == "rt_local_shadows" { level } else { panic!("unexpected dependency {key}") };
-            assert_eq!(locked("rt_local_shadows_smoothing", &value).is_none(), open);
-            assert!(relevant("rt_local_shadows_smoothing", &value));
+        for (shadows, key) in [
+            ("rt_local_shadows", "rt_local_shadows_smoothing"),
+            ("rt_directional_shadows", "rt_directional_shadows_outlines"),
+        ] {
+            for (level, open) in [(0.0, false), (1.0, true)] {
+                let value = |read: &str| if read == shadows { level } else { panic!("unexpected dependency {read}") };
+                assert_eq!(locked(key, &value).is_none(), open);
+                assert!(relevant(key, &value));
+            }
         }
         // Only DLSS has Ray Reconstruction, so other cards never see it.
         for upscaler in [0.0, 1.0, 2.0, 3.0] {

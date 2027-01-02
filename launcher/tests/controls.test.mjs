@@ -102,11 +102,16 @@ test('smoother local shadows are dimmed while the ray-traced ones are on Low, an
     config: { launch: {} }, definitions: new Map(), settingValue: key => values[key], hdrSliderFields, percentageKeys, isNvidiaGpu: () => true,
   }
   runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), context)
-  for (const [level, disabled] of [['low', true], ['medium', false]]) {
-    values.rt_local_shadows = level
-    const state = context.getFieldDimState('rt_local_shadows_smoothing')
-    assert.equal(state.disabled, disabled)
-    assert.equal(Boolean(state.offHint), disabled)
+  for (const [shadows, key] of [
+    ['rt_local_shadows', 'rt_local_shadows_smoothing'],
+    ['rt_directional_shadows', 'rt_directional_shadows_outlines'],
+  ]) {
+    for (const [level, disabled] of [['low', true], ['medium', false]]) {
+      values[shadows] = level
+      const state = context.getFieldDimState(key)
+      assert.equal(state.disabled, disabled)
+      assert.equal(Boolean(state.offHint), disabled)
+    }
   }
   for (const [value, text, isDefault] of [['off', 'Off', true], ['default', 'Off', true], ['0.2', '0.2', false]]) {
     const readout = context.formatSliderReadout('upscaler_sharpening', value)

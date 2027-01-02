@@ -1503,6 +1503,7 @@ mod tests {
             ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
             ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
             ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
+            ("shader/emit/bitcode/opt.rs", "&& !crate::emit::host_is_amd()"),
             (
                 "shader/emit/bitcode/opt/values.rs",
                 "let local_masks = crate::emit::host_is_rdna2() && hash != ACTIVATE_RAYS;",
@@ -1527,6 +1528,10 @@ mod tests {
             (
                 "shader/emit/by_hash/single_fixes.rs",
                 "let loops = texture_loops(hash) && !crate::emit::host_is_amd();",
+            ),
+            (
+                "shader/emit/by_hash/single_fixes.rs",
+                "let floats = exact_floats(hash) && !crate::emit::host_is_amd();",
             ),
             (
                 "shader/emit/by_hash/single_fixes.rs",

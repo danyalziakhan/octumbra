@@ -187,6 +187,8 @@ function changesBlocked(): boolean {
 /** What the game itself uses for a key that is not in settings.ini. */
 function titleLevel(key: string): string {
   const def = state.definitions.get(key)
+  // Not a setting of the game, so a file without it gets Octumbra's own start.
+  if (key === 'rt_directional_shadows_outlines') return def?.startChoice ?? 'default'
   return def?.consoleLevels?.[isSeriesS() ? 0 : 1] ?? def?.startChoice ?? 'default'
 }
 
@@ -365,6 +367,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   }
   if (key === 'rt_local_shadows_smoothing' && settingValue('rt_local_shadows') === 'low') {
     return { disabled: true, offHint: 'Set Ray-traced local shadows to Medium first.' }
+  }
+  if (key === 'rt_directional_shadows_outlines' && settingValue('rt_directional_shadows') === 'low') {
+    return { disabled: true, offHint: 'Set Ray-traced sun shadows to Medium first.' }
   }
   if (['motion_blur_scale', 'motion_blur_limit'].includes(key) && settingValue('motion_blur_strength') === '0') {
     return { disabled: true, offHint: `Set Motion blur strength above 0 first.` }

@@ -319,6 +319,7 @@ A field that is missing here has a reader, but its levels have not been followed
 ### Ray-traced shadows
 
 - **`rt_directional_shadows`:** Low is not off. It traces distant shadows at half resolution, and near ones come from shadow maps. From Medium on near shadows are traced too, with a mask at full resolution and the game's own denoiser. The renderer takes the level when it is made, and a live change asks for no reset. (Code, seen)
+- **Leaves and fences in these shadows:** the game's programs take a flat card of leaves for solid and let rays through every other cut-out, so a wire fence casts no ray-traced sun shadow. The programs for PS5 Pro read the texture of both. Bits 0 to 2 of the 116-byte material record name the kind, and the cutoff is at +84. Octumbra reads the texture at the PS5 Pro preset, which is its default. That switch, `rt_directional_shadows_outlines`, is not a field of the title. (Code. For PS5 Pro: a published rewrite of its programs, and footage)
 - **`rt_local_shadows`:** the scene at `0x84CEA58` is made once with 33 instance lists above Low and one at Low. Two switches for nearby lamps are set at the start only above Low (`0x5B28110`), and the passes are skipped without them (`0x142A7E4`, `0x35D7D6D`). (Code, seen)
 - **`rt_lod_light_shadows`:** a pass of its own (`0x3284A00`) that does not look at `rt_local_shadows`. (Code)
 

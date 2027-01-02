@@ -87,7 +87,7 @@ fn layer_default(def: &Setting) -> Option<&'static str> {
         "panel_position" => Some("top-left"),
         "overlay_opacity" => Some("80%"),
         // Without a choice the title's own level stays.
-        _ if def.page == larp_game::settings::Page::Engine => None,
+        _ if def.page == larp_game::settings::Page::Engine && def.target.in_block() => None,
         _ => def.start_choice().or_else(|| def.target.layer_default()),
     }
 }
@@ -448,6 +448,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::SmallGeometryBlocks
         | Target::FogSmoothing
         | Target::LampShadowSmoothing
+        | Target::SunShadowSmoothing
+        | Target::SunShadowOutlines
         | Target::FasterStartup
         | Target::RawReflections => {
             match text.trim().to_ascii_lowercase().as_str() {
@@ -578,6 +580,8 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::AnisotropicFiltering => larp_gpu::ask_aniso16(value != Some(0.0)),
         Target::FogSmoothing => larp_gpu::smoothing::FOG_ON.store(value != Some(0.0), Ordering::Relaxed),
         Target::LampShadowSmoothing => larp_gpu::smoothing::LAMPS_ON.store(value != Some(0.0), Ordering::Relaxed),
+        Target::SunShadowSmoothing => larp_gpu::smoothing::SUN_ON.store(value != Some(0.0), Ordering::Relaxed),
+        Target::SunShadowOutlines => larp_gpu::smoothing::LEAVES_ON.store(value != Some(0.0), Ordering::Relaxed),
         Target::FasterStartup => FASTER_STARTUP.store(value == Some(1.0), Ordering::Relaxed),
         Target::MapZoomOut | Target::MapZoomIn => MAP_ZOOM[usize::from(def.target == Target::MapZoomIn)]
             .store((value.unwrap_or(1.0) * 10.0).round() as u8, Ordering::Relaxed),
@@ -680,6 +684,8 @@ fn ours_status(def: &Setting) -> String {
         | Target::SmallGeometryBlocks
         | Target::FogSmoothing
         | Target::LampShadowSmoothing
+        | Target::SunShadowSmoothing
+        | Target::SunShadowOutlines
         | Target::FasterStartup
         | Target::MapZoomOut
         | Target::MapZoomIn
@@ -1192,6 +1198,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::SmallGeometryBlocks
             | Target::FogSmoothing
             | Target::LampShadowSmoothing
+            | Target::SunShadowSmoothing
+            | Target::SunShadowOutlines
             | Target::FasterStartup
             | Target::MapZoomOut
             | Target::MapZoomIn
@@ -1263,6 +1271,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::SmallGeometryBlocks
             | Target::FogSmoothing
             | Target::LampShadowSmoothing
+            | Target::SunShadowSmoothing
+            | Target::SunShadowOutlines
             | Target::FasterStartup
             | Target::MapZoomOut
             | Target::MapZoomIn

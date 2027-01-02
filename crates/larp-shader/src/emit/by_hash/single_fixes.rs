@@ -52,10 +52,14 @@ const EARLY_READS: [u64; 1] = [0x19ac_d330_dacc_8f32];
 /// The same for texture reads as well. A program for lamps.
 const EARLY_TEXTURES: [u64; 1] = [0x48e7_4d16_cbfa_45e3];
 
-/// A program for simple models of far objects. It reads three textures in three loops, each loop once for every texture in the
-/// wave. A helper lane leaves such a loop on its own, and its quad then reads a wrong texture level.
+/// Two programs for simple models of far objects, the second for burning ones. Each reads three textures in three loops, each loop
+/// once for every texture in the wave. A helper lane leaves such a loop on its own, and its quad then reads a wrong texture level.
 /// `Module::read_own_textures` lets each lane read its own at once.
-const TEXTURE_LOOPS: [u64; 1] = [0x59b1_ba49_4f18_c894];
+const TEXTURE_LOOPS: [u64; 2] = [0x59b1_ba49_4f18_c894, 0xb8ca_32a6_899b_87fb];
+
+/// A material whose float operations are written without the `fast` flag. The driver then keeps their order, which
+/// is more exact and here also faster.
+const EXACT_FLOATS: [u64; 1] = [0x47ec_4323_5084_505f];
 
 /// Products of 0 and infinity or NaN. The console's `v_mul_legacy_f32` gives 0, a plain multiply NaN.
 const EXACT_PRODUCTS: [(u64, &[usize]); 7] = [
@@ -90,6 +94,7 @@ const ARRAY_TAG: u64 = 0x4f43_4649_5800_0007;
 const EARLY_TAG: u64 = 0x4f43_4649_5800_0008;
 const TEXTURES_TAG: u64 = 0x4f43_4649_5800_0009;
 const LOOPS_TAG: u64 = 0x4f43_4649_5800_000a;
+const FLOATS_TAG: u64 = 0x4f43_4649_5800_000b;
 
 thread_local! {
     static NUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -160,6 +165,14 @@ pub(crate) fn texture_loops(hash: u64) -> bool {
     TEXTURE_LOOPS.contains(&hash)
 }
 
+pub(crate) fn exact_floats(hash: u64) -> bool {
+    #[cfg(test)]
+    if PLAIN.get() {
+        return false;
+    }
+    EXACT_FLOATS.contains(&hash)
+}
+
 /// A lamp shadow program that keeps an array of 12 words in registers, v5 to v16. Its index is at most 11, as
 /// `11eeb27c2d15980d` holds the lowest and highest word to that. Without a limit, each access is compared with
 /// all registers behind the array as well.
@@ -209,11 +222,24 @@ pub(super) fn feed(hash: u64, f: &mut Feed) -> bool {
     if loops {
         f.u64(LOOPS_TAG);
     }
+    let floats = exact_floats(hash) && !crate::emit::host_is_amd();
+    if floats {
+        f.u64(FLOATS_TAG);
+    }
     let array = array_len(hash) != u8::MAX;
     if array {
         f.u64(ARRAY_TAG);
     }
-    number || lit.is_some() || road || exact.is_some() || fur || early || textures || loops || array
+    number
+        || lit.is_some()
+        || road
+        || exact.is_some()
+        || fur
+        || early
+        || textures
+        || loops
+        || floats
+        || array
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
-//! Forms of programs that leave less grain: `fog_smoothing`, `rt_local_shadows_smoothing`, and the tracers of lamp shadows
-//! under Ray Reconstruction. Each is a second pipeline beside the usual one, so a switch works while the title runs.
+//! Forms of programs behind a live setting: `fog_smoothing`, `rt_local_shadows_smoothing`, `directional_shadows_smoothing` and
+//! `rt_directional_shadows_outlines`. The tracers of lamp shadows have one under Ray Reconstruction. Each is a second pipeline beside the usual one, so a switch works while the title runs.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,6 +14,13 @@ static FOG_FORM: &[u8] = include_bytes!("../../../shaders/forms/577248728544d74b
 
 /// Filters ray-traced lamp shadows. Its form takes more samples.
 const LAMPS: &str = "b1eb5db361c10621";
+
+/// Reads the shadow maps of the sun. Its form reads in opposite pairs.
+const SUN: &str = "191ecaed66eea3b1";
+
+/// Trace the sun's shadows near and far. Their forms read the texture of leaves and fences.
+const SUN_TRACERS: [&str; 5] =
+    ["1250dc0656b3c091", "fb515ca95d694c18", "ffd9788ba9fec033", "693d1d787d4a22eb", "7ec122fc9eedf367"];
 
 /// Where the fog form finds its views: register, root parameter, entry and shape or size.
 const CBVS: [(u8, u8, u32); 2] = [(128, 0, 101), (129, 1, 7)];
@@ -31,6 +38,8 @@ const TRACERS: [&str; 5] =
 /// What the settings ask for. Counts from the next time the program is bound.
 pub static FOG_ON: AtomicBool = AtomicBool::new(true);
 pub static LAMPS_ON: AtomicBool = AtomicBool::new(true);
+pub static SUN_ON: AtomicBool = AtomicBool::new(true);
+pub static LEAVES_ON: AtomicBool = AtomicBool::new(true);
 
 /// The form of a pipeline, and what turns it on.
 pub(crate) struct Smooth {
@@ -50,6 +59,8 @@ impl Smooth {
         let setting = match hash {
             FOG => &FOG_ON,
             LAMPS => &LAMPS_ON,
+            SUN => &SUN_ON,
+            _ if SUN_TRACERS.contains(&hash) => &LEAVES_ON,
             _ if TRACERS.contains(&hash) => &crate::rr::CLEANS,
             _ => return None,
         };
@@ -67,7 +78,12 @@ impl Smooth {
 fn code(stage: &Stage, hash: &str) -> Option<&'static [u8]> {
     if hash != FOG {
         let code = stage.shader.dxil_bytes_for(false, false, false)?;
-        let form = if hash == LAMPS { crate::shader_replace::smooth_lamps } else { crate::shader_replace::moving_noise };
+        let form = match hash {
+            LAMPS => crate::shader_replace::smooth_lamps,
+            SUN => crate::shader_replace::smooth_sun,
+            _ if SUN_TRACERS.contains(&hash) => crate::shader_replace::sun_leaves,
+            _ => crate::shader_replace::moving_noise,
+        };
         return form(&code);
     }
     let translated = stage.translated();
